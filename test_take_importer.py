@@ -129,9 +129,28 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual([s["alt"] for s in sets], ["", "_1"])
         self.assertEqual([p.name for p in sets[0]["comps"]], ["Flute Comp A.wav"])
         self.assertEqual(len(sets[0]["takes"]), 17)
-        self.assertEqual(sets[0]["takes"][1].name, "Flute Take 2.wav")  # natural order, not 10 after 1
+        self.assertEqual(sets[0]["takes"][1], (2, Path("Flute Take 2.wav")))  # natural order, not 10 after 1
+        self.assertEqual(sets[0]["takes"][-1], (17, Path("Flute Take 17.wav")))
+        self.assertTrue(sets[0]["numbered"])
         self.assertEqual(len(sets[1]["takes"]), 12)
         self.assertEqual([p.name for p in sets[1]["comps"]], ["Flute Comp A_1.wav"])
+
+    def test_take_numbers_are_the_players_own(self):
+        # gaps stay gaps: Take 5 is T05, the last take recorded stays the last
+        sets = ti.group_takes([Path(n) for n in ["Cello Take 1.wav", "Cello Take 2.wav", "Cello Take 5.wav", "Cello COMP final.wav"]])
+        self.assertEqual(len(sets), 1)
+        self.assertEqual([n for n, _ in sets[0]["takes"]], [1, 2, 5])
+        self.assertEqual([p.name for p in sets[0]["comps"]], ["Cello COMP final.wav"])
+
+    def test_underscore_numbers_alone_are_takes_not_a_second_track(self):
+        sets = ti.group_takes([Path(n) for n in ["Flute_1.wav", "Flute_2.wav", "Flute_3.wav"]])
+        self.assertEqual([s["alt"] for s in sets], [""])
+        self.assertEqual([n for n, _ in sets[0]["takes"]], [1, 2, 3])
+
+    def test_names_without_numbers_fall_back_to_file_order_and_say_so(self):
+        sets = ti.group_takes([Path(n) for n in ["take b.wav", "take a.wav"]])
+        self.assertFalse(sets[0]["numbered"])
+        self.assertEqual([(n, p.name) for n, p in sets[0]["takes"]], [(1, "take a.wav"), (2, "take b.wav")])
 
 
 class WavTests(unittest.TestCase):
@@ -220,7 +239,7 @@ class ArchiveTests(unittest.TestCase):
             ev = [o for o in tracks[0].iter("obj") if o.get("class") == "MAudioEvent"]
             vals = [{c.get("name"): c.get("value") for c in e} for e in ev]
             self.assertEqual([v.get("Lane") for v in vals], [None, "1"])  # first lane has no Lane
-            self.assertEqual([v["Priority"] for v in vals], ["2", "1"])  # the first lane plays
+            self.assertEqual([v["Priority"] for v in vals], ["2", "1"])  # default: the first lane plays
             self.assertEqual({v["Start"] for v in vals}, {"0"})
             self.assertEqual([v["Description"] for v in vals], ["T0", "T1"])
             paths = [o for o in tracks[0].iter("obj") if o.get("class") == "FNPath"]
@@ -292,6 +311,27 @@ class PlaceTests(unittest.TestCase):
         # a second delivery for the same day never touches the first folder
         r2 = ti.place_delivery(z, self.delivery, self.root, cfg={})
         self.assertTrue(r2["dest_path"].endswith("2099-01-01 (2)"))
+
+    def test_without_a_comp_the_latest_take_plays_and_numbers_are_kept(self):
+        z = Path(self.tmp.name) / "x.zip"
+        musiversal_zip(z, {"Cello Take 2.wav": wav_bytes(0.6), "Cello Take 5.wav": wav_bytes(0.6), "Cello Take 12.wav": wav_bytes(0.6)})
+        r = ti.place_delivery(z, {**self.delivery, "instrument": "Cello", "instrument_key": "Cello Solo"}, self.root, cfg={})
+        dest = self.root / r["dest_path"]
+        self.assertEqual(sorted(p.name for p in dest.glob("*.wav")),
+                         ["1m02 Cello Solo Yuri Villar T02.wav", "1m02 Cello Solo Yuri Villar T05.wav", "1m02 Cello Solo Yuri Villar T12.wav"])
+        ev = [o for o in E.fromstring((self.root / r["archive_path"]).read_bytes()).iter("obj") if o.get("class") == "MAudioEvent"]
+        vals = [{c.get("name"): c.get("value") for c in e} for e in ev]
+        self.assertEqual([v["Description"][-3:] for v in vals], ["T02", "T05", "T12"])
+        top = max(vals, key=lambda v: int(v["Priority"]))
+        self.assertEqual(top["Description"][-3:], "T12")  # the latest take plays
+
+    def test_with_a_comp_the_comp_plays(self):
+        z = Path(self.tmp.name) / "x.zip"
+        musiversal_zip(z, {"Flute Take 1.wav": wav_bytes(0.6), "Flute Take 2.wav": wav_bytes(0.6), "flute_COMP.wav": wav_bytes(0.6)})
+        r = ti.place_delivery(z, self.delivery, self.root, cfg={})
+        ev = [o for o in E.fromstring((self.root / r["archive_path"]).read_bytes()).iter("obj") if o.get("class") == "MAudioEvent"]
+        vals = [{c.get("name"): c.get("value") for c in e} for e in ev]
+        self.assertEqual(max(vals, key=lambda v: int(v["Priority"]))["Description"], "1m02 Flute Yuri Villar Comp A")
 
     def test_takes_that_match_no_guide_are_flagged(self):
         z = Path(self.tmp.name) / "x.zip"
