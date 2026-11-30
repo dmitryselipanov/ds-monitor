@@ -194,6 +194,43 @@ unchanged. The slim file is what goes to DS Scoring's `pending_imports`.
 
 Orchestration assistant for Cubase. Watches `~/Documents/projects` for CPR saves, extracts active MIDI tracks, and runs them through Claude for orchestration feedback.
 
+## Takes auto-import
+
+Recorded takes from a session land in the cue's Cubase project, ready to import as one Track
+Archive (vault: `10 Projects/DS Scoring/Takes Auto-Import - Spec`).
+
+1. A Musiversal "Session Files Are Ready" email arrives; DS Scoring's Worker finds the cue (or
+   theme) and the bot says *Flute takes ready: 1m02 City Pulse … download the zip into Dropbox ›
+   Takes Inbox*.
+2. Download the zip (Musiversal needs your login) and drop it, unopened, into
+   `~/Library/CloudStorage/Dropbox-Personal/Takes Inbox/`.
+3. Within about a minute of Dropbox finishing, `take_importer.py` matches the zip's name
+   (`<date>-<session no>-<song>-<player>-<instrument>.zip`) to the delivery and files it in
+   `<cue project>/Audio/Takes/<Instrument> - <Player> <date>/`:
+   - `_original/`: the files exactly as delivered (zips inside zips are unpacked);
+   - working copies `1m02 Flute Yuri Villar T01.wav` …, the engineer's `… Comp A.wav`, and
+     Musiversal's `_1` files as a second take set `… (2) T01.wav`;
+   - each working copy stamped with the cue's bar-1 timecode (from the Cue marker of the cue's
+     latest XML export, else the review mixdown's name);
+   - `<cue> <Instrument> <Player> takes.xml`: one track per take set, comp on the first lane,
+     every take on its own lane at bar 1, output to the section DRY bus;
+   - `delivery.json`: names, sizes, SHA-256 of the originals, how each take was placed.
+4. The bot says *Flute takes in …* with the archive's path. In Cubase: File › Import › Track
+   Archive → tick the track · **Import Position: Absolute Position** · untick **Copy to Active
+   Project Folder**.
+
+Placement needs no audio analysis: a take as long as one of the cue's guides (`Guides/`, or
+`Scores/` for older cues; −1.0 s … +2.0 s) was bounced from the session start, so it starts at
+bar 1. Takes that match no guide are still put at bar 1, marked "position unknown", and the
+message says so. The zip moves to `Takes Inbox/_done` (or `_failed`, with the reason on
+Telegram); nothing is ever overwritten or deleted. Archives under `Audio/Takes` are ignored by
+the XML watcher.
+
+Settings (optional) in `~/.ds-monitor-config.json`: `takes_inbox`, `takes_length_tolerance`
+(`[-1.0, 2.0]`), `takes_buses` (`{"oboe": "01a_WW MELODY DRY"}`: instrument → output bus; flute
+and vocals are built in, others keep Cubase's default output until added),
+`takes_preproduction_folder` (where theme projects live).
+
 ## Setup
 
 ```bash
