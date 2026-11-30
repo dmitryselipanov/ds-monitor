@@ -48,6 +48,7 @@ from video_publisher import VideoPublisher, cue_from_filename
 from mixdown_publisher import publish_mixdown, review_folder
 from bwf_check import DEFAULT_RATE, MODES as BWF_MODES, TC_RE, evaluate_mixdown, normalize_rate
 from video_publisher import local_dropbox_project
+from take_importer import TakeImporter, is_takes_path
 
 try:
     import rtmidi
@@ -361,6 +362,8 @@ def schedule_xml(xml_path: Path):
     """Debounce XML events. Cubase fires several create/modify events while it writes
     one export; reading on the first one pushed a cut-off file (plus duplicates).
     Each event restarts a per-file timer, so handle_xml runs once, after writes stop."""
+    if is_takes_path(xml_path):
+        return  # a takes Track Archive (take_importer): never slimmed or pushed
     with _xml_timers_lock:
         old = _xml_timers.pop(xml_path, None)
         if old:
@@ -692,6 +695,9 @@ _xml_active_lock = threading.Lock()
 
 def handle_xml(xml_path: Path):
     """One run per file at a time: a retry timer and a new write event can both fire."""
+    if is_takes_path(xml_path):
+        log(f"[xml] {xml_path.name}: takes archive — left alone")
+        return
     with _xml_active_lock:
         if xml_path in _xml_active:
             log(f"[xml] {xml_path.name} already being handled — skipped")
@@ -1716,6 +1722,8 @@ def watch_loop():
         observer.schedule(handler, str(wd), recursive=True)
     observer.start()
     log("[poll] FSEvents observer started — zero CPU, instant detection")
+    # Takes Inbox → cue projects (take_importer.py), checked every minute.
+    threading.Thread(target=TakeImporter(log, send_telegram).run_forever, daemon=True, name="takes").start()
     try:
         while True:
             time.sleep(60)
