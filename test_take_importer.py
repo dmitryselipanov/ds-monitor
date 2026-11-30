@@ -1,5 +1,7 @@
 import io
 import json
+import os
+import time
 import struct
 import tempfile
 import unittest
@@ -396,6 +398,52 @@ class InboxTests(unittest.TestCase):
             self.assertEqual(len(sent), 1)
             self.assertIn("no waiting delivery fits", sent[0])
             self.assertTrue(z.exists())  # left where it is
+
+
+class RecDeliveryTests(unittest.TestCase):
+    """Takes from anywhere: Telegram /rec makes a waiting delivery; any zip or folder dropped then is it."""
+
+    def setUp(self):
+        self.pt = PlaceTests(); self.pt.setUp()
+        self.inbox = Path(self.pt.tmp.name) / "Takes Inbox"; self.inbox.mkdir()
+        self.d = {**self.pt.delivery, "id": "d0000002-0000-4000-8000-000000000000", "source": "telegram",
+                  "status": "waiting_download", "instrument": "Cello", "instrument_key": "Cello Solo",
+                  "player": "Anna Petrova", "session_date": "2099-01-02"}
+
+    def tearDown(self):
+        self.pt.tearDown()
+
+    def run_inbox(self, deliveries):
+        w = FakeWorker(deliveries)
+        now = [time.time() + 100]
+        imp = ti.TakeImporter(lambda m: None, worker=w, inbox=self.inbox, watch_root=self.pt.root, now=lambda: now[0])
+        imp.tick(); imp.tick()
+        return w
+
+    def test_a_folder_with_any_name_goes_to_the_waiting_rec(self):
+        folder = self.inbox / "from anna"
+        (folder / "sub").mkdir(parents=True)
+        (folder / "Take_1.wav").write_bytes(wav_bytes(0.6))
+        (folder / "sub" / "Take_2.wav").write_bytes(wav_bytes(0.6))
+        (folder / ".DS_Store").write_bytes(b"x")
+        old = time.time() - 100
+        for f in folder.rglob("*"):
+            os.utime(f, (old, old))
+        w = self.run_inbox([self.d])
+        self.assertEqual(w.updates[0]["status"], "placed", w.updates)
+        dest = self.pt.root / w.updates[0]["dest_path"]
+        self.assertEqual(dest.name, "Cello Solo - Anna Petrova 2099-01-02")
+        self.assertEqual(sorted(p.name for p in dest.glob("*.wav")),
+                         ["1m02 Cello Solo Anna Petrova T01.wav", "1m02 Cello Solo Anna Petrova T02.wav"])
+        self.assertTrue((self.inbox / "_done" / "from anna").is_dir())
+
+    def test_a_musiversal_zip_never_goes_to_a_rec(self):
+        self.assertEqual(ti.match_manual("2026-11-16-271990-1m02 City Pulse-Yuri Villar-Flute.zip", [self.d]), [])
+
+    def test_several_waiting_recs_pick_by_cue_number_in_the_name(self):
+        other = {**self.d, "id": "x", "cue_number": "2m17"}
+        self.assertEqual([d["id"] for d in ti.match_manual("2m17 sax.zip", [self.d, other])], ["x"])
+        self.assertEqual(len(ti.match_manual("takes.zip", [self.d, other])), 2)  # still unclear: told on Telegram
 
 
 if __name__ == "__main__":

@@ -219,6 +219,11 @@ Archive (vault: `10 Projects/DS Scoring/Takes Auto-Import - Spec`).
    Archive → tick the track · **Import Position: Absolute Position** · untick **Copy to Active
    Project Folder**.
 
+**Takes from anywhere (not Musiversal):** send the bot `/rec 1m02 Cello Anna Petrova` first, then drop
+the zip **or folder** into the Takes Inbox, named anything. It goes to the waiting `/rec` (with
+several waiting, to the one whose cue number is in the name; otherwise the bot asks). A Musiversal
+zip never goes to a `/rec`.
+
 Placement needs no audio analysis: a take as long as one of the cue's guides (`Guides/`, or
 `Scores/` for older cues; −1.0 s … +2.0 s) was bounced from the session start, so it starts at
 bar 1. Takes that match no guide are still put at bar 1, marked "position unknown", and the
