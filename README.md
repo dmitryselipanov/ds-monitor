@@ -10,6 +10,19 @@ headings (Woodwinds, Strings, …) in track-list order, with how many notes or a
 regions each has. Tracks whose parts are all muted are listed separately at the end.
 **Copy** puts the list on the clipboard. Nothing is loaded in Cubase.
 
+**Select in Cubase.** Tick tracks in the panel and press the button while the Import Tracks from Project
+track list is open. DS Monitor types each name into the dialog's search box and ticks that
+row. Move the mouse to stop (not Esc: that cancels Cubase's dialog). It never presses
+Return or OK. Names it can't find, or finds more than once, stay unticked and turn orange
+in the panel (hover for why). Cubase draws this dialog itself, so it is read from the
+screen: DS Monitor's Python needs Screen Recording as well as Accessibility, and a restart
+after granting it. `diagnose_import_ocr.py` saves pictures of what it can read.
+
+Ticking: click a row to tick or untick it; drag to do the same to every row passed (a drag
+that starts on a ticked row unticks); shift-click for a range; click a heading for its
+section. Keys: ↑ ↓ move, space ticks, shift with arrows or page keys extends, Page Up/Down,
+Home/End or ⌘↑ ⌘↓ jump, ⌘A ticks all, ⇧⌘A none.
+
 It also opens by itself: when Cubase's Import Tracks from Project shows its track list
 (the "Import Options" window), DS Monitor reads which `.cpr` Cubase has open (the cue
 picked) and shows its panel, without taking the focus; it closes with the dialog. Turn

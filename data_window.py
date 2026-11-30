@@ -1,10 +1,15 @@
 """The "Tracks with Data" window: a translucent panel that floats above Cubase and lists the
 tracks of a cue that play (MIDI or audio), under template-section headings in track-list
-order, with fully muted tracks in their own list at the end. Main thread only.
+order, with fully muted tracks in their own list at the end. Tick tracks with the mouse (click,
+drag, shift-click, a heading for its section) or keys (pick_model) and "Select in Cubase" ticks
+the same ones in Import Tracks from Project (import_select). Main thread only, except the
+selecting itself.
 
 Uses AppKit through PyObjC, which rumps already brings in.
 """
 
+import bisect
+import threading
 from pathlib import Path
 
 import AppKit
@@ -12,7 +17,9 @@ import objc
 from AppKit import (NSApp, NSButton, NSColor, NSFont, NSMakeRect, NSOpenPanel, NSPanel, NSScreen,
                     NSPasteboard, NSScrollView, NSTextField, NSView, NSVisualEffectView)
 from Foundation import NSObject, NSURL
+from PyObjCTools.AppHelper import callAfter
 
+from pick_model import Picker
 from tracks_with_data import COLOURS, DARK_TEXT, as_text, detail, report, sections
 
 
@@ -30,6 +37,8 @@ NSViewWidthSizable = _const("NSViewWidthSizable", 2)
 NSViewMinYMargin = _const("NSViewMinYMargin", 8)
 NSViewHeightSizable = _const("NSViewHeightSizable", 16)
 NSTextAlignmentRight = _const("NSTextAlignmentRight", 2)
+NSEventModifierFlagShift = _const("NSEventModifierFlagShift", 1 << 17)
+NSButtonTypeSwitch = _const("NSButtonTypeSwitch", 3)
 NSLineBreakByTruncatingTail = _const("NSLineBreakByTruncatingTail", 4)
 NSControlSizeSmall = _const("NSControlSizeSmall", 1)
 NSWindowCollectionBehaviorCanJoinAllSpaces = _const("NSWindowCollectionBehaviorCanJoinAllSpaces", 1)
@@ -49,11 +58,17 @@ NSFontWeightBold = _const("NSFontWeightBold", 0.4)
 WIDTH = 440
 PAD = 20            # left/right margin
 ROW = 24            # track row height
+BOX = 22            # room for a row's checkbox
+KEY_A, KEY_SPACE, KEY_HOME, KEY_PAGE_UP, KEY_END, KEY_PAGE_DOWN = 0, 49, 115, 116, 119, 121
+KEY_DOWN, KEY_UP = 125, 126
+NSEventModifierFlagCommand = 1 << 20
 HEAD_GAP = 14       # space above a section heading
 HEADING = 26        # section heading height (bar 22 + 4 below)
 TOP = 92            # title area (below the window's traffic lights)
 
 _open = []          # panels and their controllers: kept here so they aren't garbage-collected
+
+log = lambda msg: None      # monitor.py sets this to its log()
 
 
 class _Flipped(NSView):
@@ -67,7 +82,139 @@ class _Controller(NSObject):
         if self is None:
             return None
         self.text = text
+        self.boxes, self.names, self.labels = [], [], []      # one per track row, in order
+        self.sections = []                                    # (first row, end row) per heading
+        self.picker = Picker(0)
+        self.tops, self.heads = [], []                        # y of each row / each heading
+        self.highlight = self.view = None
+        self.button = self.status = self.panel = None
+        self.running = False
         return self
+
+    @objc.python_method
+    def refresh(self, follow=False):
+        """Show the picker's ticks and cursor (follow: scroll the cursor into view)."""
+        for box, on in zip(self.boxes, self.picker.on):
+            if bool(box.state()) != on:
+                box.setState_(1 if on else 0)
+        i = self.picker.cursor
+        self.highlight.setHidden_(i is None)
+        if i is not None:
+            frame = self.highlight.frame()
+            frame.origin.y = self.tops[i]
+            self.highlight.setFrame_(frame)
+            if follow:
+                # with its heading's height above, so a section's first row shows its name
+                self.view.scrollRectToVisible_(
+                    NSMakeRect(0, self.tops[i] - HEADING, 1, ROW + HEADING))
+        self._count()
+
+    @objc.python_method
+    def _count(self):
+        n = len(self.chosen())
+        self.button.setTitle_(f"Select {n} in Cubase" if n else "Select in Cubase")
+        self.button.setEnabled_(bool(n) and not self.running)
+
+    @objc.python_method
+    def chosen(self) -> list[str]:
+        return [name for name, on in zip(self.names, self.picker.on) if on]
+
+    @objc.python_method
+    def row_at(self, y) -> int:
+        """The row at height y, or the nearest one (a drag can leave the list)."""
+        return max(0, bisect.bisect_right(self.tops, y) - 1)
+
+    @objc.python_method
+    def mouse_down(self, y, shift):
+        if self.running:
+            return
+        self.dragging = False
+        for k, top in enumerate(self.heads):
+            if top <= y < top + 22:
+                self.picker.section(*self.sections[k])
+                break
+        else:
+            i = self.row_at(y)
+            if not (self.tops and self.tops[i] <= y < self.tops[i] + ROW):
+                return                                        # between rows: nothing
+            self.picker.press(i, shift)
+            self.dragging = True
+        self.refresh()
+
+    @objc.python_method
+    def mouse_dragged(self, y):
+        if self.dragging and not self.running:
+            self.picker.drag(self.row_at(y))
+            self.refresh()
+
+    @objc.python_method
+    def key_down(self, code, shift, command, page) -> bool:
+        """True if the key was one of the list's."""
+        p, everything = self.picker, len(self.names)
+        step = {KEY_UP: -everything if command else -1, KEY_DOWN: everything if command else 1,
+                KEY_PAGE_UP: -page, KEY_PAGE_DOWN: page,
+                KEY_HOME: -everything, KEY_END: everything}.get(code)
+        if self.running:
+            return False
+        if code == KEY_A and command:
+            p.set_all(not shift)
+        elif step is not None:
+            p.move(step, shift)
+        elif code == KEY_SPACE and not command:
+            p.toggle()
+        else:
+            return False
+        self.refresh(follow=code != KEY_A)
+        return True
+
+    def select_(self, sender):
+        names = self.chosen()
+        if self.running or not names:
+            return
+        self.running = True
+        sender.setEnabled_(False)
+        for label in self.labels:
+            label.setTextColor_(NSColor.labelColor())
+        self.status.setStringValue_("Selecting… move the mouse to stop")
+        self.panel.setIgnoresMouseEvents_(True)     # clicks pass through to the dialog under it
+
+        _hand_to_cubase()
+
+        def progress(i, n, name):
+            callAfter(self.status.setStringValue_, f"{i} of {n} · move the mouse to stop")
+
+        def work():
+            try:
+                import import_select
+                result = import_select.run(names, progress,
+                                           note=lambda text: log(f"[data] select: {text}"))
+            except Exception as e:
+                result = {"done": [], "skipped": [], "stopped": f"Couldn't select: {e}"}
+            callAfter(self.finished, result)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    @objc.python_method
+    def finished(self, result):
+        self.running = False
+        self.panel.setIgnoresMouseEvents_(False)
+        why = dict(result["skipped"])
+        for name, label in zip(self.names, self.labels):
+            if name in why:
+                label.setTextColor_(NSColor.systemOrangeColor())
+                label.setToolTip_(why[name])
+        text = f"{len(result['done'])} selected"
+        if why:
+            text += f" · {len(why)} not (orange)"
+        if result["stopped"]:       # first and orange: the end of a long line is cut off
+            text = f"Stopped, {text}. {result['stopped']}"
+        self.status.setTextColor_(NSColor.systemOrangeColor() if result["stopped"]
+                                  else NSColor.secondaryLabelColor())
+        self.status.setStringValue_(text)
+        self.status.setToolTip_("\n".join([text] + [f"{n}: {w}" for n, w in why.items()]))
+        log(f"[data] select in Cubase: {text}"
+            + "".join(f"; {n}: {w}" for n, w in why.items()))
+        self._count()
 
     def copyList_(self, sender):
         pb = NSPasteboard.generalPasteboard()
@@ -80,6 +227,26 @@ class _Controller(NSObject):
             if ctl is self:
                 _open.pop(i)
                 break
+
+
+def _warm_up():
+    """So Select in Cubase starts straight away."""
+    try:
+        import import_select
+        import_select.warm_up()
+    except Exception as e:
+        log(f"[data] couldn't prepare text reading: {e}")
+
+
+def _hand_to_cubase():
+    """Clicking the panel made DS Monitor the active app; newer macOS only lets the active
+    app hand that on, so do it here (main thread). import_select checks that it worked."""
+    for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
+        if str(app.localizedName() or "").startswith("Cubase"):
+            if NSApp.respondsToSelector_("yieldActivationToApplication:"):
+                NSApp.yieldActivationToApplication_(app)
+            app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+            return
 
 
 def choose_project(start_dir: Path | None) -> Path | None:
@@ -146,14 +313,74 @@ def _place(items):
     return placed, y + 16
 
 
-def _list_view(items, w):
+class _TrackList(_Flipped):
+    """The rows. It takes every click itself (the checkboxes only show the state), so a drag
+    can run across rows, and the keys."""
+    ctl = objc.ivar()
+
+    def hitTest_(self, point):
+        return self if objc.super(_TrackList, self).hitTest_(point) is not None else None
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def acceptsFirstResponder(self):
+        return True
+
+    def mouseDownCanMoveWindow(self):
+        return False                  # a drag selects rows; the title area still moves the window
+
+    @objc.python_method
+    def _y(self, event):
+        return self.convertPoint_fromView_(event.locationInWindow(), None).y
+
+    def mouseDown_(self, event):
+        self.window().makeKeyWindow()
+        self.window().makeFirstResponder_(self)
+        self.ctl.mouse_down(self._y(event), bool(event.modifierFlags() & NSEventModifierFlagShift))
+
+    def mouseDragged_(self, event):
+        self.autoscroll_(event)
+        self.ctl.mouse_dragged(self._y(event))
+
+    @objc.python_method
+    def _key(self, event) -> bool:
+        flags = event.modifierFlags()
+        page = max(1, int(self.visibleRect().size.height // ROW) - 1)
+        return self.ctl.key_down(event.keyCode(), bool(flags & NSEventModifierFlagShift),
+                                 bool(flags & NSEventModifierFlagCommand), page)
+
+    def keyDown_(self, event):
+        if not self._key(event):
+            objc.super(_TrackList, self).keyDown_(event)
+
+    def performKeyEquivalent_(self, event):
+        # a menu bar app has no Edit menu, so ⌘A has to be caught here
+        if (event.keyCode() == KEY_A and event.modifierFlags() & NSEventModifierFlagCommand
+                and self.window().firstResponder() == self):
+            return self._key(event)
+        return False
+
+
+def _list_view(items, w, ctl):
     """The scrolling list: section headings and track rows, laid out top to bottom."""
     placed, list_h = _place(items)
-    doc = _Flipped.alloc().initWithFrame_(NSMakeRect(0, 0, w, list_h))
+    doc = _TrackList.alloc().initWithFrame_(NSMakeRect(0, 0, w, list_h))
     doc.setAutoresizingMask_(NSViewWidthSizable)
+    doc.ctl, ctl.view = ctl, doc
+    cursor = NSView.alloc().initWithFrame_(NSMakeRect(PAD - 6, 0, w - 2 * PAD + 12, ROW))
+    cursor.setWantsLayer_(True)
+    cursor.layer().setCornerRadius_(5)
+    cursor.layer().setBackgroundColor_(NSColor.colorWithWhite_alpha_(0.5, 0.35).CGColor())
+    cursor.setAutoresizingMask_(NSViewWidthSizable)
+    cursor.setHidden_(True)
+    doc.addSubview_(cursor)                  # first, so it lies behind the row's text
+    ctl.highlight = cursor
     secondary, tertiary = NSColor.secondaryLabelColor(), NSColor.tertiaryLabelColor()
     for it, y in placed:
         if it[0] == "heading":
+            ctl.sections.append((len(ctl.boxes), len(ctl.boxes) + it[2]))
+            ctl.heads.append(y)
             _, title, n = it
             hexcol = COLOURS.get(title)
             if hexcol:                        # the family's folder colour as a full-width bar
@@ -185,7 +412,11 @@ def _list_view(items, w):
         else:
             _, r, muted = it
             dw = 130
-            name = _text(r["name"], NSMakeRect(PAD, y + 3, w - 2 * PAD - dw - 8, 18), size=13,
+            box = NSButton.alloc().initWithFrame_(NSMakeRect(PAD, y + 3, 18, 18))
+            box.setButtonType_(NSButtonTypeSwitch)
+            box.setTitle_("")
+            doc.addSubview_(box)
+            name = _text(r["name"], NSMakeRect(PAD + BOX, y + 3, w - 2 * PAD - BOX - dw - 8, 18), size=13,
                          weight=NSFontWeightMedium, color=secondary if muted else None)
             name.setAutoresizingMask_(NSViewWidthSizable)
             info = _text(detail(r), NSMakeRect(w - PAD - dw, y + 5, dw, 16), size=11,
@@ -194,6 +425,11 @@ def _list_view(items, w):
             info.setAutoresizingMask_(NSViewMinXMargin)
             doc.addSubview_(name)
             doc.addSubview_(info)
+            ctl.tops.append(y)
+            ctl.boxes.append(box)
+            ctl.names.append(r["name"])
+            ctl.labels.append(name)
+    ctl.picker = Picker(len(ctl.boxes))
     return doc
 
 
@@ -263,7 +499,7 @@ def show(path: Path, activate: bool = True, rep: dict | None = None, visible: bo
             summary += f"  ·  {len(rep['muted'])} muted"
     else:
         summary = "No export found"
-    sub = _text(summary, NSMakeRect(PAD, h - 78, w - 2 * PAD, 16), size=12,
+    sub = _text(summary, NSMakeRect(PAD, h - 78, w - 2 * PAD - 150, 16), size=12,
                 color=NSColor.secondaryLabelColor())
     sub.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
     bg.addSubview_(sub)
@@ -274,6 +510,15 @@ def show(path: Path, activate: bool = True, rep: dict | None = None, visible: bo
     copy.setFrame_(NSMakeRect(w - PAD - 70, h - 56, 70, 22))
     copy.setAutoresizingMask_(NSViewMinXMargin | NSViewMinYMargin)
     bg.addSubview_(copy)
+
+    pick = NSButton.buttonWithTitle_target_action_("Select in Cubase", ctl, "select:")
+    pick.setControlSize_(NSControlSizeSmall)
+    pick.setFont_(NSFont.systemFontOfSize_(11))
+    pick.setFrame_(NSMakeRect(w - PAD - 140, h - 82, 140, 22))
+    pick.setAutoresizingMask_(NSViewMinXMargin | NSViewMinYMargin)
+    pick.setEnabled_(False)
+    bg.addSubview_(pick)
+    ctl.button, ctl.status, ctl.panel = pick, sub, panel
 
     top = TOP
     if rep["note"]:
@@ -290,11 +535,14 @@ def show(path: Path, activate: bool = True, rep: dict | None = None, visible: bo
     scroll.setDrawsBackground_(False)
     scroll.contentView().setDrawsBackground_(False)
     scroll.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
-    scroll.setDocumentView_(_list_view(items, w))
+    scroll.setDocumentView_(_list_view(items, w, ctl))
     bg.addSubview_(scroll)
 
 
     _open.append((panel, ctl))
+    panel.setInitialFirstResponder_(ctl.view)
+    panel.makeFirstResponder_(ctl.view)
+    threading.Thread(target=_warm_up, daemon=True).start()
     if activate:
         NSApp.activateIgnoringOtherApps_(True)
         panel.makeKeyAndOrderFront_(None)
