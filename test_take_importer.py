@@ -216,6 +216,22 @@ class Bar1Tests(unittest.TestCase):
         self.assertEqual(ti.position_rule({"seconds": 5, "time_reference": 12345}, [], 99), "unknown")
 
 
+class BusTests(unittest.TestCase):
+    def test_template_family_buses(self):
+        bus = lambda key, delivered=None: ti.bus_for({"instrument_key": key, "instrument": delivered or key}, {})
+        self.assertEqual(bus("Flute"), "01a_WW MELODY DRY")
+        self.assertEqual(bus("Saxophone", "Saxophone (Alto)"), "01a_WW MELODY DRY")
+        self.assertEqual(bus("English Horn"), "01a_WW MELODY DRY")      # not brass
+        self.assertEqual(bus(None, "Euphonium"), "02a_BRS MELODY DRY")
+        self.assertEqual(bus("Violin Solo", "Violin"), "07g_STR CHAMBER MELODY DRY")
+        self.assertEqual(bus("Cello Solo"), "07g_STR CHAMBER MELODY DRY")
+        self.assertEqual(bus("Bass Guitar"), "13b_BASS GTR DRY")         # not a double bass
+        self.assertEqual(bus(None, "Vocals (English)"), "13f_VOX LEAD DRY")
+        self.assertEqual(bus("Harp"), "05a_HARP DRY")
+        self.assertIsNone(bus("Taikos"))
+        self.assertEqual(ti.bus_for({"instrument_key": "Oboe"}, {"oboe": "01b_WW HIGH LONGS DRY"}), "01b_WW HIGH LONGS DRY")
+
+
 class ArchiveTests(unittest.TestCase):
     def test_two_tracks_lanes_bus_and_project_start(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -294,9 +310,10 @@ class PlaceTests(unittest.TestCase):
         for name, data in takes.items():  # originals byte-identical
             self.assertEqual((dest / "_original" / name).read_bytes(), data)
         work = sorted(p.name for p in dest.glob("*.wav"))
-        self.assertEqual(work, ["1m02 Flute Yuri Villar (2) T01.wav", "1m02 Flute Yuri Villar Comp A.wav",
-                                "1m02 Flute Yuri Villar T01.wav", "1m02 Flute Yuri Villar T02.wav"])
-        self.assertEqual(ti.wav_info(dest / "1m02 Flute Yuri Villar T01.wav")["time_reference"], 178_638_460)
+        # two take sets: "Flute 1" and "Flute 2", no brackets
+        self.assertEqual(work, ["1m02 Flute 1 Yuri Villar Comp A.wav", "1m02 Flute 1 Yuri Villar T01.wav",
+                                "1m02 Flute 1 Yuri Villar T02.wav", "1m02 Flute 2 Yuri Villar T01.wav"])
+        self.assertEqual(ti.wav_info(dest / "1m02 Flute 1 Yuri Villar T01.wav")["time_reference"], 178_638_460)
         self.assertEqual(r["summary"], "2 takes + 1 on a second track · all at bar 1")
         self.assertEqual(set(r["position_summary"].values()), {"length"})  # 0.4 s shorter than the guide
         self.assertEqual(r["warnings"], [])
@@ -306,7 +323,9 @@ class PlaceTests(unittest.TestCase):
         self.assertEqual(len(tracks), 2)
         first = [next(c for c in e if c.get("name") == "Description").get("value")
                  for e in tracks[0].iter("obj") if e.get("class") == "MAudioEvent"]
-        self.assertEqual(first, ["1m02 Flute Yuri Villar Comp A", "1m02 Flute Yuri Villar T01", "1m02 Flute Yuri Villar T02"])
+        self.assertEqual(first, ["1m02 Flute 1 Yuri Villar Comp A", "1m02 Flute 1 Yuri Villar T01", "1m02 Flute 1 Yuri Villar T02"])
+        names = [next(c for c in t.find("obj[@name='Node']") if c.get("name") == "Name").get("value") for t in tracks]
+        self.assertEqual(names, ["Flute 1 – Yuri Villar", "Flute 2 – Yuri Villar"])
         meta = json.loads((dest / "delivery.json").read_text())
         self.assertEqual(meta["bar1_timecode"], "01.01.57.22")
         self.assertFalse((self.root / ti.STAGING_NAME / self.delivery["id"]).exists())

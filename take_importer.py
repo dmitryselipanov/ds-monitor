@@ -61,13 +61,27 @@ PPQ = 480
 SETTLE_SECONDS = 45            # a zip must be unchanged this long (Dropbox still syncing)
 NO_MATCH_GIVE_UP = 2 * 3600    # a zip no delivery matches: Telegram after this long
 DEFAULT_TOLERANCE = (-1.0, 2.0)  # Musiversal bounces are ~0.46 s shorter than the guide
-# Instrument (lower-case DS Scoring name or delivered name) → section DRY bus. Extend in
-# ~/.ds-monitor-config.json "takes_buses"; unknown instruments keep Cubase's default output.
-DEFAULT_BUSES = {
-    "flute": "01a_WW MELODY DRY",
-    "vocals (english)": "13f_VOX LEAD DRY",
-    "vocals": "13f_VOX LEAD DRY",
-}
+# A recorded player's output: the melody (or the player's own) DRY group of the instrument's family in
+# Dmitry's orchestral template (vault: Cubase Orchestral Template › Template Structure and Setup; the same
+# group names DS Scoring maps back to instruments). Checked in order, first word match wins, so "English
+# horn" is a woodwind before "horn" is brass and "bass guitar" isn't a double bass. Exact names in
+# ~/.ds-monitor-config.json "takes_buses" ({"oboe": "…"}) win over these; no match → Cubase's default output.
+BUS_RULES = [
+    (r"backing vocal|\bbgv|\bbvs?\b", "13g_VOX BGV DRY"),
+    (r"choir|solo voice|soprano|mezzo|\balto voice|tenor voice", "08a_CHOIR MELODY DRY"),
+    (r"vocal|\bvox\b|voice|singer", "13f_VOX LEAD DRY"),
+    (r"bass guitar|electric bass|\bbass gtr", "13b_BASS GTR DRY"),
+    (r"electric guitar|\bgtr el|\bel(ectric)? gtr", "13c_GTR EL DRY"),
+    (r"guitar|\bgtr\b|nylon|ukulele|mandolin|banjo", "13d_GTR AC DRY"),
+    (r"drum ?kit|drum ?set|\bdrums\b", "13a_KIT DRY"),
+    (r"rhodes|wurli|organ|clav|electric piano|\bkeys\b", "13e_KEYS DRY"),
+    (r"english horn|cor anglais|flute|piccolo|oboe|clarinet|bassoon|recorder|sax|whistle|duduk|bansuri|shakuhachi|\bfife\b", "01a_WW MELODY DRY"),
+    (r"horn|trumpet|cornet|flugel|trombone|tuba|euphonium|cimbasso|sackbut|brass", "02a_BRS MELODY DRY"),
+    (r"violin|viola|cello|double bass|contrabass|\bbass solo|fiddle|erhu|string", "07g_STR CHAMBER MELODY DRY"),
+    (r"harp", "05a_HARP DRY"),
+    (r"piano", "06a_PIANO DRY"),
+]
+DEFAULT_BUSES: dict[str, str] = {}
 
 BEXT_SIZE = 602                # BWF v1 bext body: description … coding history (empty)
 BEXT_TIME_REFERENCE = 338
@@ -638,9 +652,15 @@ def build_archive(tracks: list[dict], project_start: float | None = None, tempo=
 # ── Filing one delivery ────────────────────────────────────────────────────────
 
 def bus_for(delivery: dict, buses: dict) -> str | None:
-    for key in (delivery.get("instrument_key"), delivery.get("instrument")):
-        if key and key.strip().lower() in buses:
-            return buses[key.strip().lower()]
+    """Output bus for a delivery: an exact name from "takes_buses", else the template family rule."""
+    names = [k.strip().lower() for k in (delivery.get("instrument_key"), delivery.get("instrument")) if k and k.strip()]
+    for k in names:
+        if k in buses:
+            return buses[k]
+    for k in names:
+        for pattern, bus in BUS_RULES:
+            if re.search(pattern, k):
+                return bus
     return None
 
 
@@ -683,16 +703,18 @@ def place_delivery(zip_path: Path, delivery: dict, watch_root: Path = WATCH_ROOT
     guides = guide_lengths(home, day) if day else []
     records, archive_tracks, rules = [], [], []
     for n, s in enumerate(sets):
-        tag = "" if n == 0 else f" ({n + 1})"
-        track = {"name": f"{instrument}{tag} – {player}".strip(" –"), "bus": bus_for(delivery, buses), "events": []}
+        # one take set: "Flute"; several: "Flute 1", "Flute 2" (Dmitry, 2026-11-30)
+        num = f" {n + 1}" if len(sets) > 1 else ""
+        tag = ""
+        track = {"name": f"{instrument}{num} – {player}".strip(" –"), "bus": bus_for(delivery, buses), "events": []}
         names = []
         for i, f in enumerate(s["comps"]):
-            names.append((f, f"{prefix} {instrument}{who}{tag} Comp {chr(65 + i)}"))
+            names.append((f, f"{prefix} {instrument}{num}{who} Comp {chr(65 + i)}"))
         width = max(2, len(str(max([n for n, _ in s["takes"]], default=0))))
-        for num, f in s["takes"]:
-            names.append((f, f"{prefix} {instrument}{who}{tag} T{num:0{width}d}"))
+        for tn, f in s["takes"]:
+            names.append((f, f"{prefix} {instrument}{num}{who} T{tn:0{width}d}"))
         if not s["numbered"] and s["takes"]:
-            warnings.append(f"take numbers{tag} come from the file order (the names don't number them) — check T01…")
+            warnings.append(f"take numbers{num} come from the file order (the names don't number them) — check T01…")
         for src, name in names:
             original = dest / "_original" / src.name
             shutil.copy2(src, original)
