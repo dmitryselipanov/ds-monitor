@@ -251,25 +251,36 @@ def sha256_file(path: Path) -> str:
 
 # ── Bar 1 ──────────────────────────────────────────────────────────────────────
 
-def bar1_from_slim(xml_text: str) -> str | None:
-    """The bar-1 timecode of a cue export: the name of the marker at tick 0 on its "Cue" track,
-    e.g. '2m29 The Gift 02.48.01.19' → '02.48.01.19'."""
+def bar1_from_slim(xml_text: str, cue_number: str | None = None) -> str | None:
+    """The bar-1 timecode of a cue export: the marker at tick 0 on its "Cue" track, named like
+    '2m29 The Gift 02.48.01.19' → '02.48.01.19'. Works on slim exports (ds_track="Cue") and on
+    plain Cubase exports, where a start marker named '<cue number> … <timecode>' is taken."""
     try:
         root = E.fromstring(xml_text)
     except E.ParseError:
         return None
+    fallback = None
     for o in root.iter("obj"):
         if o.get("class") not in ("MRangeMarkerEvent", "MMarkerEvent"):
             continue
-        if (o.get("ds_track") or "").strip().lower() not in ("cue", "cues"):
-            continue
         vals = {c.get("name"): c.get("value") for c in o}
-        if float(vals.get("Start") or -1) != 0:
+        try:
+            if float(vals.get("Start") or -1) != 0:
+                continue
+        except ValueError:
             continue
-        m = TC_RE.search(vals.get("Name") or "")
-        if m:
+        name = vals.get("Name") or ""
+        m = TC_RE.search(name)
+        if not m:
+            continue
+        track = (o.get("ds_track") or "").strip().lower()
+        if track in ("cue", "cues"):
             return ".".join(m.groups())
-    return None
+        if not track and fallback is None:
+            first = CUE_DIR.match(name.strip())
+            if first and (cue_number is None or first.group("id").lower() == cue_number.lower()):
+                fallback = ".".join(m.groups())
+    return fallback
 
 
 def tc_frames(tc: str, rate: str) -> int:
@@ -290,20 +301,33 @@ def bar1_seconds(tc: str, rate: str) -> float:
     return float(Fraction(tc_frames(tc, rate)) / RATES[rate][1])
 
 
-def find_bar1(cue_dir: Path) -> tuple[str | None, str | None]:
-    """(timecode, where from) for a cue project folder: its newest slim export's Cue marker,
-    else the newest review mixdown's filename timecode."""
-    from xml_slim import is_slim
-    xmls = sorted((p for p in cue_dir.rglob("*.xml") if not is_takes_path(p)),
-                  key=lambda p: p.stat().st_mtime, reverse=True)
-    for p in xmls[:20]:
+MAX_EXPORT_BYTES = 40 * 1024 * 1024  # plain exports bigger than this (full, unslimmed) are skipped
+
+
+def _cue_exports(cue_dir: Path) -> list[Path]:
+    """The cue's own XML exports, newest first (not takes archives, not huge full exports)."""
+    out = []
+    for p in cue_dir.rglob("*.xml"):
+        if is_takes_path(p) or "auto saves" in [x.lower() for x in p.parts]:
+            continue
         try:
-            if is_slim(p):
-                tc = bar1_from_slim(p.read_text(errors="replace"))
-                if tc:
-                    return tc, p.name
+            if p.stat().st_size <= MAX_EXPORT_BYTES:
+                out.append(p)
+        except OSError:
+            pass
+    return sorted(out, key=lambda p: p.stat().st_mtime, reverse=True)[:20]
+
+
+def find_bar1(cue_dir: Path, cue_number: str | None = None) -> tuple[str | None, str | None]:
+    """(timecode, where from) for a cue project folder: the start marker of its newest XML export,
+    else the newest review mixdown's filename timecode ('… V1.1 01.01.57.22.wav')."""
+    for p in _cue_exports(cue_dir):
+        try:
+            tc = bar1_from_slim(p.read_text(errors="replace"), cue_number)
         except OSError:
             continue
+        if tc:
+            return tc, p.name
     wavs = sorted((p for p in cue_dir.rglob("*.wav") if "mixdown" in [x.lower() for x in p.parts]
                    and not is_takes_path(p) and TC_RE.search(p.stem)),
                   key=lambda p: p.stat().st_mtime, reverse=True)
@@ -313,13 +337,10 @@ def find_bar1(cue_dir: Path) -> tuple[str | None, str | None]:
 
 
 def tempo_and_signature(cue_dir: Path) -> tuple[list, list]:
-    """MTempoEvent / MTimeSignatureEvent objects from the cue's newest slim export, or ([], [])."""
-    from xml_slim import is_slim
-    for p in sorted((p for p in cue_dir.rglob("*.xml") if not is_takes_path(p)),
-                    key=lambda p: p.stat().st_mtime, reverse=True)[:20]:
+    """The project's MTempoEvent / MTimeSignatureEvent objects from the cue's newest XML export
+    (audio files' own tempo maps are another class, xMTempoEvent), or ([], [])."""
+    for p in _cue_exports(cue_dir):
         try:
-            if not is_slim(p):
-                continue
             root = E.fromstring(p.read_text(errors="replace"))
         except (OSError, E.ParseError):
             continue
@@ -388,21 +409,26 @@ def new_dest(base: Path) -> Path:
 # ── Position ───────────────────────────────────────────────────────────────────
 
 def guide_lengths(folder: Path, before_day: str) -> list[float]:
-    """Lengths of the WAV guides in the cue's Guides/ (and, for older cues, Scores/) folder
-    saved before the end of the session day."""
-    cutoff = time.mktime(time.strptime(before_day, "%Y-%m-%d")) + 86400
-    out = []
+    """Lengths of the WAV guides in the cue's Guides/ (and, for older cues, Scores/) folder. Guides
+    saved before the end of the session day are preferred; if none is (copied or re-synced files
+    lose their dates), all of them count."""
+    cutoff = time.mktime(time.strptime(before_day, "%Y-%m-%d")) + 86400 if before_day else None
+    before, every = [], []
     for sub in ("Guides", "Scores"):
         d = folder / sub
         if not d.is_dir():
             continue
         for p in d.iterdir():
-            if p.suffix.lower() == ".wav" and not JUNK.match(p.name) and p.stat().st_mtime <= cutoff:
-                try:
-                    out.append(wav_info(p)["seconds"])
-                except Exception:
-                    pass
-    return out
+            if p.suffix.lower() != ".wav" or JUNK.match(p.name):
+                continue
+            try:
+                secs = wav_info(p)["seconds"]
+            except Exception:
+                continue
+            every.append(secs)
+            if cutoff is None or p.stat().st_mtime <= cutoff:
+                before.append(secs)
+    return before or every
 
 
 def position_rule(info: dict, guides: list[float], bar1: int | None, tolerance=DEFAULT_TOLERANCE) -> str:
@@ -593,7 +619,7 @@ def place_delivery(zip_path: Path, delivery: dict, watch_root: Path = WATCH_ROOT
         raise ValueError("no audio files in the zip")
 
     rate = normalize_rate(delivery.get("frame_rate")) or DEFAULT_RATE
-    tc, tc_source = find_bar1(home)
+    tc, tc_source = find_bar1(home, delivery.get("cue_number"))
     warnings = []
     sets = group_takes(files)
     dest = new_dest(home / "Audio" / "Takes" / f"{instrument} - {player} {day}".strip())
