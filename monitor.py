@@ -1809,6 +1809,8 @@ class DSMonitorApp(rumps.App):
         import import_watch
         from tracks_with_data import report
         import_watch.log = log
+        import data_window
+        data_window.log = log
         w = import_watch.Watcher()
         log("[data] watching for Cubase's Import Tracks from Project")
         try:
