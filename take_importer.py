@@ -471,7 +471,7 @@ def build_archive(tracks: list[dict], project_start: float | None = None, tempo=
     """A Cubase Track Archive (File › Import › Track Archive, Reference Media Files layout).
 
     tracks: [{'name', 'bus' (or None), 'events': [{'path', 'name', 'info' (wav_info)}]}].
-    Each event goes on its own lane, in order, at tick 0 (bar 1). project_start: the cue's bar-1
+    Each event goes on its own lane, in order, at tick 0 (bar 1); the first one plays. project_start: the cue's bar-1
     time in seconds since midnight (the import dialog's Project Start Time); tempo/signature:
     the cue's MTempoEvent/MTimeSignatureEvent objects, so bars match the cue project."""
     root = E.parse(template).getroot()
@@ -528,7 +528,9 @@ def build_archive(tracks: list[dict], project_start: float | None = None, tempo=
             next_id = _remap_ids(ev, next_id)
             _child(ev, "float", "Start").set("value", "0")
             _child(ev, "float", "Length").set("value", str(info["frames"]))
-            _child(ev, "int", "Priority").set("value", str(lane + 1))
+            # Cubase plays the clip with the highest priority: the first lane (the engineer's comp,
+            # else T01) is what plays, the takes below it are there to comp from.
+            _child(ev, "int", "Priority").set("value", str(len(t["events"]) - lane))
             for c in [c for c in ev if c.get("name") == "Lane"]:
                 ev.remove(c)
             if lane:

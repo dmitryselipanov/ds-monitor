@@ -220,6 +220,7 @@ class ArchiveTests(unittest.TestCase):
             ev = [o for o in tracks[0].iter("obj") if o.get("class") == "MAudioEvent"]
             vals = [{c.get("name"): c.get("value") for c in e} for e in ev]
             self.assertEqual([v.get("Lane") for v in vals], [None, "1"])  # first lane has no Lane
+            self.assertEqual([v["Priority"] for v in vals], ["2", "1"])  # the first lane plays
             self.assertEqual({v["Start"] for v in vals}, {"0"})
             self.assertEqual([v["Description"] for v in vals], ["T0", "T1"])
             paths = [o for o in tracks[0].iter("obj") if o.get("class") == "FNPath"]
