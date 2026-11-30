@@ -162,6 +162,30 @@ class Bar1Tests(unittest.TestCase):
         self.assertEqual(ti.bar1_samples("01.01.57.22", "23.976", 48000), 178_638_460)
         self.assertAlmostEqual(ti.bar1_seconds("01.01.57.22", "23.976"), 3721.6345833, places=6)
 
+    def test_bar1_from_a_plain_cubase_export(self):
+        plain = """<?xml version="1.0" encoding="utf-8"?><tracklist2>
+<obj class="MRangeMarkerEvent" ID="9"><float name="Start" value="0"/><string name="Name" value="START 02.00.00.00"/></obj>
+<obj class="MRangeMarkerEvent" ID="10"><float name="Start" value="0"/><float name="Length" value="9600"/><string name="Name" value="1m02 City Pulse 01.01.57.22"/></obj>
+</tracklist2>"""
+        self.assertEqual(ti.bar1_from_slim(plain, "1m02"), "01.01.57.22")
+        self.assertIsNone(ti.bar1_from_slim(plain, "2m17"))
+
+    def test_bar1_falls_back_to_the_review_mixdown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cue = Path(tmp)
+            (cue / "Mixdown").mkdir()
+            (cue / "Mixdown" / "1m02 City Pulse - NO SAX.wav").write_bytes(wav_bytes())
+            (cue / "Mixdown" / "1m02 City Pulse V1.1 01.01.57.22.wav").write_bytes(wav_bytes())
+            self.assertEqual(ti.find_bar1(cue, "1m02"), ("01.01.57.22", "1m02 City Pulse V1.1 01.01.57.22.wav"))
+
+    def test_guides_with_newer_dates_still_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cue = Path(tmp)
+            (cue / "Scores").mkdir()
+            (cue / "Scores" / "1m02 City Pulse - FLUTE GUIDE.wav").write_bytes(wav_bytes(1.0, channels=2))
+            # copied today, after the session: none predates it, so all guides count
+            self.assertEqual([round(x, 3) for x in ti.guide_lengths(cue, "2026-11-16")], [1.0])
+
     def test_position_rules(self):
         take = {"seconds": 118.243771, "time_reference": None}
         self.assertEqual(ti.position_rule(take, [118.701688], None), "length")  # Musiversal: 0.46 s shorter
