@@ -160,22 +160,41 @@ def extract_audio(zip_path: Path, dest: Path) -> list[Path]:
     return sorted(out, key=lambda p: natural_key(p.name))
 
 
-TAKE_STEM = re.compile(r"^(?P<base>.*?)(?P<alt>_\d+)?$")
+ALT_SUFFIX = re.compile(r"^(?P<base>.*?)(?P<alt>_\d+)$")
+COMP_WORD = re.compile(r"(?<![a-z])comp", re.I)
 
 
 def group_takes(files: list[Path]) -> list[dict]:
-    """Take sets: Musiversal's 'Flute Take 3' and 'Flute Take 3_1' are different performances on
-    two tracks of the engineer's session. 'Comp' files are the engineer's comps. Returns
-    [{'alt': '', 'comps': [...], 'takes': [...]}, {'alt': '_1', …}], plain set first."""
+    """Take sets and take numbers, from the delivered file names.
+
+    - A file is on a further track only when its partner without the suffix exists too
+      ('Flute Take 3' + 'Flute Take 3_1': Musiversal's second track). 'Flute_1', 'Flute_2' alone
+      are simply takes 1 and 2.
+    - A file with "comp" in its name is a comp (any spelling: 'Comp A', 'flute_COMP_final').
+    - Take numbers are the player's own: the last number in the name ('Flute Take 17' → 17), so
+      gaps stay gaps and the last take recorded stays the last. Only when names carry no usable
+      numbers (missing or repeated) does the file order decide, and 'numbered' is False.
+
+    Returns [{'alt', 'comps': [Path], 'takes': [(number, Path)], 'numbered': bool}], plain set first."""
+    stems = {f.stem.lower() for f in files}
     sets: dict[str, dict] = {}
     for f in files:
-        m = TAKE_STEM.match(f.stem)
-        alt = m.group("alt") or ""
-        s = sets.setdefault(alt, {"alt": alt, "comps": [], "takes": []})
-        (s["comps"] if "comp" in m.group("base").lower() else s["takes"]).append(f)
+        m = ALT_SUFFIX.match(f.stem)
+        alt, base = (m.group("alt"), m.group("base")) if m and m.group("base").lower() in stems else ("", f.stem)
+        s = sets.setdefault(alt, {"alt": alt, "comps": [], "takes": [], "numbered": True})
+        if COMP_WORD.search(base):
+            s["comps"].append(f)
+        else:
+            nums = re.findall(r"\d+", base)
+            s["takes"].append((int(nums[-1]) if nums else None, f))
     for s in sets.values():
         s["comps"].sort(key=lambda p: natural_key(p.name))
-        s["takes"].sort(key=lambda p: natural_key(p.name))
+        numbers = [n for n, _ in s["takes"]]
+        if None in numbers or len(set(numbers)) != len(numbers):
+            ordered = sorted((f for _, f in s["takes"]), key=lambda p: natural_key(p.name))
+            s["takes"], s["numbered"] = [(i + 1, f) for i, f in enumerate(ordered)], False
+        else:
+            s["takes"].sort(key=lambda t: t[0])
     return [sets[k] for k in sorted(sets, key=lambda a: (a != "", natural_key(a)))]
 
 
@@ -470,8 +489,9 @@ def build_archive(tracks: list[dict], project_start: float | None = None, tempo=
                   template: Path = TEMPLATE) -> bytes:
     """A Cubase Track Archive (File › Import › Track Archive, Reference Media Files layout).
 
-    tracks: [{'name', 'bus' (or None), 'events': [{'path', 'name', 'info' (wav_info)}]}].
-    Each event goes on its own lane, in order, at tick 0 (bar 1); the first one plays. project_start: the cue's bar-1
+    tracks: [{'name', 'bus' (or None), 'play' (index of the event that plays, default 0),
+              'events': [{'path', 'name', 'info' (wav_info)}]}].
+    Each event goes on its own lane, in order, at tick 0 (bar 1). project_start: the cue's bar-1
     time in seconds since midnight (the import dialog's Project Start Time); tempo/signature:
     the cue's MTempoEvent/MTimeSignatureEvent objects, so bars match the cue project."""
     root = E.parse(template).getroot()
@@ -528,9 +548,11 @@ def build_archive(tracks: list[dict], project_start: float | None = None, tempo=
             next_id = _remap_ids(ev, next_id)
             _child(ev, "float", "Start").set("value", "0")
             _child(ev, "float", "Length").set("value", str(info["frames"]))
-            # Cubase plays the clip with the highest priority: the first lane (the engineer's comp,
-            # else T01) is what plays, the takes below it are there to comp from.
-            _child(ev, "int", "Priority").set("value", str(len(t["events"]) - lane))
+            # Cubase plays the clip with the highest priority: the one marked to play (the comp, else
+            # the latest take) gets it; the others follow in lane order.
+            play, n = t.get("play", 0), len(t["events"])
+            prio = n if lane == play else n - 1 - (lane if lane < play else lane - 1)
+            _child(ev, "int", "Priority").set("value", str(prio))
             for c in [c for c in ev if c.get("name") == "Lane"]:
                 ev.remove(c)
             if lane:
@@ -635,8 +657,11 @@ def place_delivery(zip_path: Path, delivery: dict, watch_root: Path = WATCH_ROOT
         names = []
         for i, f in enumerate(s["comps"]):
             names.append((f, f"{prefix} {instrument} {player}{tag} Comp {chr(65 + i)}"))
-        for i, f in enumerate(s["takes"]):
-            names.append((f, f"{prefix} {instrument} {player}{tag} T{i + 1:02d}"))
+        width = max(2, len(str(max([n for n, _ in s["takes"]], default=0))))
+        for num, f in s["takes"]:
+            names.append((f, f"{prefix} {instrument} {player}{tag} T{num:0{width}d}"))
+        if not s["numbered"] and s["takes"]:
+            warnings.append(f"take numbers{tag} come from the file order (the names don't number them) — check T01…")
         for src, name in names:
             original = dest / "_original" / src.name
             shutil.copy2(src, original)
@@ -666,6 +691,9 @@ def place_delivery(zip_path: Path, delivery: dict, watch_root: Path = WATCH_ROOT
                 ev_name = work.stem + (" (position unknown)" if rule == "unknown" else "")
                 track["events"].append({"path": work, "name": ev_name, "info": info})
         if track["events"]:
+            # plays by default: the comp if there is one (first lane), else the latest take (last lane)
+            has_comp = bool(s["comps"]) and track["events"][0]["path"].stem.endswith(" Comp A")
+            track["play"] = 0 if has_comp else len(track["events"]) - 1
             archive_tracks.append(track)
 
     shutil.rmtree(staging, ignore_errors=True)
