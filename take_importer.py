@@ -124,13 +124,34 @@ def match_deliveries(name: str, deliveries: list[dict]) -> list[dict]:
     return found
 
 
+def match_manual(name: str, deliveries: list[dict]) -> list[dict]:
+    """A zip or folder that isn't a Musiversal download: the waiting /rec delivery (source telegram).
+    Several waiting → the one whose cue number (or theme name) is in the name."""
+    if MUSIVERSAL_ZIP.match(name):
+        return []  # a Musiversal zip waits for its own email
+    found = [d for d in deliveries if d.get("status") == "waiting_download" and d.get("source") not in (None, "musiversal")]
+    if len(found) > 1:
+        low = name.lower()
+        named = [d for d in found if (d.get("cue_number") and re.search(rf"(?<![0-9a-z]){re.escape(d['cue_number'].lower())}(?![0-9a-z])", low))
+                 or (d.get("theme_name") and d["theme_name"].lower() in low)]
+        found = named or found
+    return found
+
+
 # ── Extracting ─────────────────────────────────────────────────────────────────
 
 def extract_audio(zip_path: Path, dest: Path) -> list[Path]:
-    """Every audio file in the zip, and in zips inside it, written flat into dest (names only,
-    so nothing can escape dest). Mac resource forks and .DS_Store are skipped."""
+    """Every audio file in the zip (or folder), and in zips inside it, written flat into dest (names
+    only, so nothing can escape dest). Mac resource forks and .DS_Store are skipped."""
     dest.mkdir(parents=True, exist_ok=True)
     out: list[Path] = []
+
+    def target_for(name: str) -> Path:
+        target, n = dest / name, 2
+        while target.exists():
+            target = dest / f"{Path(name).stem} ({n}){Path(name).suffix}"
+            n += 1
+        return target
 
     def walk(zf: zipfile.ZipFile, depth: int):
         bad = zf.testzip()
@@ -147,16 +168,25 @@ def extract_audio(zip_path: Path, dest: Path) -> list[Path]:
                 with zf.open(info) as f:
                     walk(zipfile.ZipFile(io.BytesIO(f.read())), depth + 1)
             elif ext in AUDIO_EXT:
-                target, n = dest / name, 2
-                while target.exists():
-                    target = dest / f"{Path(name).stem} ({n}){Path(name).suffix}"
-                    n += 1
+                target = target_for(name)
                 with zf.open(info) as src, open(target, "wb") as dst:
                     shutil.copyfileobj(src, dst, 1 << 20)
                 out.append(target)
 
-    with zipfile.ZipFile(zip_path) as zf:
-        walk(zf, 0)
+    if zip_path.is_dir():  # a folder dropped into the Takes Inbox
+        for f in sorted(zip_path.rglob("*"), key=lambda p: natural_key(str(p))):
+            if not f.is_file() or "__MACOSX" in f.parts or JUNK.match(f.name):
+                continue
+            if f.suffix.lower() == ".zip":
+                with zipfile.ZipFile(f) as zf:
+                    walk(zf, 1)
+            elif f.suffix.lower() in AUDIO_EXT:
+                target = target_for(f.name)
+                shutil.copy2(f, target)
+                out.append(target)
+    else:
+        with zipfile.ZipFile(zip_path) as zf:
+            walk(zf, 0)
     return sorted(out, key=lambda p: natural_key(p.name))
 
 
@@ -646,7 +676,8 @@ def place_delivery(zip_path: Path, delivery: dict, watch_root: Path = WATCH_ROOT
     tc, tc_source = find_bar1(home, delivery.get("cue_number"))
     warnings = []
     sets = group_takes(files)
-    dest = new_dest(home / "Audio" / "Takes" / f"{instrument} - {player} {day}".strip())
+    who = f" {player}" if player else ""   # /rec deliveries may name no player
+    dest = new_dest(home / "Audio" / "Takes" / (f"{instrument} - {player} {day}" if player else f"{instrument} {day}").strip())
     (dest / "_original").mkdir(parents=True)
 
     guides = guide_lengths(home, day) if day else []
@@ -656,10 +687,10 @@ def place_delivery(zip_path: Path, delivery: dict, watch_root: Path = WATCH_ROOT
         track = {"name": f"{instrument}{tag} – {player}".strip(" –"), "bus": bus_for(delivery, buses), "events": []}
         names = []
         for i, f in enumerate(s["comps"]):
-            names.append((f, f"{prefix} {instrument} {player}{tag} Comp {chr(65 + i)}"))
+            names.append((f, f"{prefix} {instrument}{who}{tag} Comp {chr(65 + i)}"))
         width = max(2, len(str(max([n for n, _ in s["takes"]], default=0))))
         for num, f in s["takes"]:
-            names.append((f, f"{prefix} {instrument} {player}{tag} T{num:0{width}d}"))
+            names.append((f, f"{prefix} {instrument}{who}{tag} T{num:0{width}d}"))
         if not s["numbered"] and s["takes"]:
             warnings.append(f"take numbers{tag} come from the file order (the names don't number them) — check T01…")
         for src, name in names:
@@ -711,7 +742,7 @@ def place_delivery(zip_path: Path, delivery: dict, watch_root: Path = WATCH_ROOT
     archive = None
     if archive_tracks:
         tempo, sig = tempo_and_signature(home)
-        archive = dest / f"{prefix} {instrument} {player} takes.xml"
+        archive = dest / f"{prefix} {instrument}{who} takes.xml"
         archive.write_bytes(build_archive(archive_tracks, bar1_seconds(tc, rate) if tc else None, tempo, sig))
 
     (dest / "delivery.json").write_text(json.dumps({
@@ -761,10 +792,16 @@ class TakeImporter:
         self.unmatched: dict[Path, float] = {}
 
     def _settled(self, p: Path) -> bool:
-        st = p.stat()
-        sig = (st.st_size, st.st_mtime)
+        if p.is_dir():  # a folder: every file in it unchanged
+            files = [f for f in p.rglob("*") if f.is_file()]
+            stats = [f.stat() for f in files]
+            sig = (len(files), sum(x.st_size for x in stats), max([x.st_mtime for x in stats], default=0))
+            newest = sig[2]
+        else:
+            st = p.stat()
+            sig, newest = (st.st_size, st.st_mtime), st.st_mtime
         prev, self.sizes[p] = self.sizes.get(p), sig
-        return prev == sig and self.now() - st.st_mtime >= SETTLE_SECONDS
+        return prev == sig and sig[0] > 0 and self.now() - newest >= SETTLE_SECONDS
 
     def _move(self, p: Path, sub: str):
         target = new_dest(self.inbox / sub / p.name)
@@ -776,13 +813,15 @@ class TakeImporter:
     def tick(self):
         if not self.worker.secret or not self.inbox.is_dir():
             return
-        zips = [p for p in self.inbox.iterdir() if p.is_file() and p.suffix.lower() == ".zip"]
-        ready = [p for p in zips if self._settled(p)]
+        # zips and folders; _done/_failed and hidden entries are ours or the system's
+        items = [p for p in self.inbox.iterdir() if not p.name.startswith((".", "_"))
+                 and ((p.is_file() and p.suffix.lower() == ".zip") or p.is_dir())]
+        ready = [p for p in items if self._settled(p)]
         if not ready:
             return
         deliveries = self.worker.waiting()
         for z in ready:
-            found = match_deliveries(z.name, deliveries)
+            found = match_deliveries(z.name, deliveries) or match_manual(z.name, deliveries)
             if len(found) != 1:
                 first = self.unmatched.setdefault(z, self.now())
                 if self.now() - first >= NO_MATCH_GIVE_UP and first > 0:
@@ -794,7 +833,7 @@ class TakeImporter:
             claim = self.worker.claim(d["id"], (parse_zip_name(z.name) or {}).get("session_no"))
             if not claim.get("claimed"):
                 continue
-            self.log(f"[takes] {z.name} → {d.get('cue_number') or d.get('theme_name')} ({d['instrument']}, {d['player']})")
+            self.log(f"[takes] {z.name} → {d.get('cue_number') or d.get('theme_name')} ({d['instrument']}, {d.get('player') or '?'})")
             try:
                 session_no = (claim.get("delivery") or {}).get("session_no")
                 result = place_delivery(z, {**d, "session_no": session_no}, self.watch_root)
