@@ -52,6 +52,7 @@ def read(b: bytes) -> dict:
     outs = cr._positions(b, cr.TRACK_OUT)
     groups = cr.group_names(b)
     routes = cr.track_routes(b)
+    stereo = {uid for uid, typ, _ in cr.buses(b) if typ == cr.STEREO_OUT_TYPE}
 
     def path(pos):
         return tuple(f[2] for f in folders if f[0] < pos < f[1])
@@ -75,6 +76,8 @@ def read(b: bytes) -> dict:
         if o is not None:
             uid = int.from_bytes(b[o + len(cr.TRACK_OUT):o + len(cr.TRACK_OUT) + 8], "big")
             g = cr.resolve_group(groups.get(uid), routes)
+            if not g and uid in stereo and uid not in groups:
+                t["stereo"] = True
         t["group"] = g
         del t["last"]
     return {"folders": [{"path": path(s) + (n,), "at": s, "end": e} for s, e, n in folders],
@@ -124,7 +127,7 @@ def plan(project: dict) -> list[dict]:
         m = SECTION.match(g or "")
         dest, why = None, ""
         if not g:
-            why = "no group output"
+            why = "Stereo Out" if t.get("stereo") else "no group output"
         elif m and m.group(2):
             dest = section.get(m.group(1) + m.group(2))
             why = g if dest else f"{g}: no folder holds it"

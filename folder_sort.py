@@ -137,7 +137,35 @@ class ProjectWindow:
         self.scale = Quartz.CGImageGetWidth(image) / w["kCGWindowBounds"]["Width"]
         return image
 
-    def rows(self, wait=0.3) -> list[dict]:
+    def _strip(self, image) -> bytes:
+        """Some of the track list's pixels (every 4th line of the names), to see it change.
+        Sliced from the whole picture's bytes: a cropped CGImage hands back all of them."""
+        data = memoryview(Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image)))
+        if self.x0 is None:
+            return data.tobytes()[::97]
+        row, bpp = Quartz.CGImageGetBytesPerRow(image), Quartz.CGImageGetBitsPerPixel(image) // 8
+        s = track_list.LEVEL_STEP * self.scale
+        a = int(max(0, self.x0 - s * 4)) * bpp
+        b = int(min(Quartz.CGImageGetWidth(image), self.x0 + s * 20)) * bpp
+        return b"".join(data[y * row + a:y * row + b] for y in range(0, Quartz.CGImageGetHeight(image), 4))
+
+    def signature(self) -> bytes:
+        return self._strip(self._grab())
+
+    def wait_change(self, before: bytes, limit=1.2):
+        """Until the track list differs from `before` and has stopped changing (or `limit` s:
+        a command that had nothing to do changes nothing)."""
+        end = time.time() + limit
+        last, still = before, 0
+        while time.time() < end:
+            time.sleep(0.04)
+            now = self._strip(self._grab())
+            still = still + 1 if now == last else 0
+            if now != before and still >= 3:          # changed, then the same for ~120 ms
+                return
+            last = now
+
+    def rows(self, wait=0.05) -> list[dict]:
         """The track list's rows as shown now (see track_list.rows)."""
         time.sleep(wait)
         image = self._grab()
@@ -168,7 +196,7 @@ class ProjectWindow:
     def _move(self, p):
         self._post(Quartz.kCGEventMouseMoved, p)
         self.mouse = p
-        time.sleep(0.03)
+        time.sleep(0.01)
 
     def click(self, row, add=False):
         """Select a track (add: ⌘-click, keeping the others selected)."""
@@ -179,7 +207,7 @@ class ProjectWindow:
         self._post(Quartz.kCGEventLeftMouseDown, p, flags)
         time.sleep(0.04)
         self._post(Quartz.kCGEventLeftMouseUp, p, flags)
-        time.sleep(0.35)               # never two clicks close together: that would rename
+        time.sleep(0.07)               # each click is on another row, so it can't start a rename
 
     def drag(self, row, onto):
         """Drag a (selected) track onto another row."""
@@ -187,17 +215,17 @@ class ProjectWindow:
         self._move(a)
         self.guard()
         self._post(Quartz.kCGEventLeftMouseDown, a)
-        time.sleep(0.15)
-        steps = 24
+        time.sleep(0.06)
+        steps = 8
         for i in range(1, steps + 1):
             p = (a[0] + (z[0] - a[0]) * i / steps, a[1] + (z[1] - a[1]) * i / steps)
             self._post(Quartz.kCGEventLeftMouseDragged, p)
             self.mouse = p
-            time.sleep(0.02)
-        time.sleep(0.4)                # let Cubase show where it will drop
+            time.sleep(0.012)
+        time.sleep(0.15)               # let Cubase show where it will drop
         self.guard()
         self._post(Quartz.kCGEventLeftMouseUp, z)
-        time.sleep(0.3)
+        time.sleep(0.05)
 
     def close(self):
         if self.mouse is not None:
@@ -237,16 +265,33 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                 by_dest.setdefault(m["dest"], []).append(m["name"])
             else:
                 out["left"].append((m["name"], m["why"]))
+        dragged: list[tuple[dict, dict]] = []      # checked at the next look
+
+        def check(rs):
+            loose = [track_list.match_key(r["name"]) for r in track_list.loose(rs)]
+            for r, m in dragged:
+                if track_list.match_key(m["name"]) in loose and \
+                        sum(1 for x in dragged if x[1]["name"] == m["name"]) == 1:
+                    out["left"].append((m["name"], "still outside the folder after the drag"))
+                else:
+                    out["moved"].append(m["name"])
+            dragged.clear()
+
         for dest, names in by_dest.items():
             if cmd:
                 # fold everything, then open the folder and its parents, so the list is short
                 cubase_commands.write_presets(open_names=dest, show_names=dest)
-                cmd.run(cubase_commands.FOLD_ALL)
-                cmd.run(cubase_commands.OPEN)
+                before = ui.signature()
+                cmd.run(cubase_commands.FOLD_ALL, wait=0)
+                cmd.run(cubase_commands.OPEN, wait=0)
+                ui.wait_change(before)
             rs = ui.rows()
+            check(rs)
             if cmd and folder_row(rs, dest) is None:
-                cmd.run(cubase_commands.SHOW)        # hidden (an empty folder in a data view)
-                cmd.run(cubase_commands.OPEN)
+                before = ui.signature()
+                cmd.run(cubase_commands.SHOW, wait=0)        # hidden (empty, in a data view)
+                cmd.run(cubase_commands.OPEN, wait=0)
+                ui.wait_change(before)
                 rs = ui.rows()
             pairs = [(r, m) for r, m in track_list.pair(track_list.loose(rs), moves)
                      if m["dest"] == dest]
@@ -262,26 +307,25 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
             for i, (r, m) in enumerate(pairs):
                 ui.click(r, add=i > 0)
             note(f"{len(pairs)} → {' › '.join(dest)}")
+            before = ui.signature()
             ui.drag(pairs[0][0], target)
-            after = {track_list.match_key(r["name"]) for r in track_list.loose(ui.rows())}
-            for r, m in pairs:
-                if track_list.match_key(m["name"]) in after and \
-                        sum(1 for x in pairs if x[1]["name"] == m["name"]) == 1:
-                    out["left"].append((m["name"], "still outside the folder after the drag"))
-                else:
-                    out["moved"].append(m["name"])
+            ui.wait_change(before, 0.8)
+            dragged += pairs
             if only_one:
                 break
+        if dragged:
+            check(ui.rows())
     except Stop as e:
         out["stopped"] = str(e)
     return out
 
 
-def run(cpr, only_one=False, note=lambda text: None) -> dict:
+def run(cpr, only_one=False, note=lambda text: None, moves=None) -> dict:
+    """sort() on the open project. moves: the plan (default: folder_plan's for the saved cpr)."""
     from pathlib import Path
     cpr = Path(cpr)
     project = folder_plan.read(cpr.read_bytes())
-    moves = folder_plan.plan(project)
+    moves = moves if moves is not None else folder_plan.plan(project)
     try:
         ui = ProjectWindow(cpr.stem, {f["path"][-1] for f in project["folders"]},
                            {t["name"] for t in project["tracks"]})
