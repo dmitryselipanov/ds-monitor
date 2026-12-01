@@ -28,6 +28,11 @@ def log(msg):
             f.flush()
     except:
         pass
+    try:
+        import activity
+        activity.see(msg)
+    except Exception:
+        pass
 
 try:
     import rumps
@@ -665,6 +670,8 @@ def check_routing_now():
     for i in issues:
         log(f"[routing] {project.stem}: {describe(i)}")
     _routing("issues" if issues else "ok", project.stem, [short(i) for i in issues], secs)
+    log(f"[routing] {project.stem}: " + (f"{len(issues)} routing issue{'s' if len(issues) != 1 else ''}"
+                                         if issues else "routing OK"))
     routing_state["issues"] = issues
     if enabled is None:
         routing_state["note"] = "No XML export next to this project yet, so disabled tracks are included."
@@ -1763,18 +1770,123 @@ STATUS_COLORS = {
 class DSMonitorApp(rumps.App):
     def __init__(self):
         super().__init__("♩", quit_button=None)
-        self.ai_item = rumps.MenuItem("○ AI Analysis: OFF", callback=self.toggle_ai)
-        self.routing_item = rumps.MenuItem("Check Routing (save first)", callback=self.check_routing)
+        self.ai_item = rumps.MenuItem("AI analysis", callback=self.toggle_ai)
+        self.routing_item = rumps.MenuItem("Check Routing", callback=self.check_routing)
         self.data_item = rumps.MenuItem("Tracks with Data…", callback=self.tracks_with_data)
-        self.sort_item = rumps.MenuItem("Sort into Folders… (save first)", callback=self.sort_folders)
-        self.auto_item = rumps.MenuItem("✓ Tracks with Data on Import Tracks", callback=self.toggle_auto)
+        self.sort_item = rumps.MenuItem("Sort into Folders…", callback=self.sort_folders)
+        self.palette_item = rumps.MenuItem("Show Palette", callback=lambda _: self.run_action("palette"))
+        self.auto_item = rumps.MenuItem("Open Tracks with Data on Import Tracks", callback=self.toggle_auto)
+        self.keys_item = rumps.MenuItem("Keyboard Shortcuts…", callback=self.edit_shortcuts)
+        self.log_item = rumps.MenuItem("Open Log", callback=lambda _: os.system(f'open -a Console "{LOG_PATH}"'))
         self._auto = True
         self._import_events = []
         self._auto_panel = None
+        self._hotkeys = None
+        self._cpr_cache = {}            # project name → saved .cpr (Spotlight is slow-ish)
+        self._header = None
+        self.settings_item = None
         threading.Thread(target=self._watch_imports, daemon=True).start()
-        self.menu = ["Idle — waiting for save", None, self.routing_item, self.data_item, self.sort_item, self.auto_item, self.ai_item, None, rumps.MenuItem("Quit DS//Monitor", callback=rumps.quit_application)]
+        self.menu = ["DS//Monitor"]
         self._last_status = "idle"
         self._routing_version = 0
+        self._started = False
+
+    # ── actions: menu, shortcuts, MetaGrid (trigger.py) and the palette all come here ──
+    def run_action(self, action):
+        """Main thread only."""
+        try:
+            import sort_window
+            if action == "sort":
+                open_ = sort_window._open
+                if open_ and not open_[0][1].running:
+                    ctl = open_[0][1]
+                    if sum(ctl.picker.on):
+                        ctl.sort_(ctl.button)           # second press: sort
+                        return
+                self.sort_folders(None)
+            elif action == "rescan":
+                if sort_window._open:
+                    sort_window._open[0][1].rescan_(None)
+                else:
+                    self.sort_folders(None)
+            elif action == "data":
+                self.tracks_with_data(None)
+            elif action == "routing":
+                self.check_routing(None)
+            elif action == "palette":
+                import palette_window
+                palette_window.toggle(self.run_action, self.status_info())
+                self.update_menu()
+        except Exception as e:
+            log(f"[action] {action} failed: {e}")
+
+    def _start_services(self):
+        """Once the app is running: global shortcuts and the MetaGrid trigger."""
+        self._started = True
+        try:
+            import shortcuts
+            self._hotkeys = shortcuts.HotKeys(self.run_action)
+            failed = self._hotkeys.register(shortcuts.load())
+            for a, why in failed.items():
+                log(f"[shortcuts] {a}: {why}")
+        except Exception as e:
+            log(f"[shortcuts] couldn't register: {e}")
+        try:
+            import trigger
+            from PyObjCTools.AppHelper import callAfter
+            trigger.serve(lambda a: callAfter(self.run_action, a), log)
+        except Exception as e:
+            log(f"[trigger] failed: {e}")
+
+    def apply_shortcuts(self, mapping):
+        if self._hotkeys is None:
+            return
+        import shortcuts
+        failed = self._hotkeys.register(mapping or {})
+        for a, why in failed.items():
+            log(f"[shortcuts] {a}: {why}")
+        if mapping is not None:
+            self.update_menu()
+
+    def edit_shortcuts(self, _):
+        import settings_window
+        settings_window.show(self.apply_shortcuts)
+
+    def status_info(self) -> dict:
+        """What the menu header and the palette show about the open project."""
+        import activity
+        info = {"project": None, "saved": None, "routing": ("", ""), "last": ""}
+        try:
+            import folder_sort
+            name = folder_sort.open_project_name()
+        except Exception:
+            name = None
+        if name:
+            info["project"] = name
+            cpr = self._cpr_cache.get(name)
+            if name not in self._cpr_cache:
+                try:
+                    import folder_sort
+                    cpr = self._cpr_cache[name] = folder_sort.find_cpr(name, newest_project())
+                except Exception:
+                    cpr = self._cpr_cache[name] = None
+            if cpr and cpr.exists():
+                info["saved"] = "Saved " + activity.ago(cpr.stat().st_mtime)
+            else:
+                info["saved"] = "Not saved yet"
+            r = routing_state
+            if r.get("project") == name:
+                if r["status"] == "ok":
+                    info["routing"] = ("Routing OK", "ok")
+                elif r["status"] == "issues":
+                    n = len(r["lines"])
+                    info["routing"] = (f"{n} routing issue{'s' if n != 1 else ''}", "issues")
+                elif r["status"] == "checking":
+                    info["routing"] = ("Checking…", "")
+        last = activity.recent(1)
+        if last:
+            info["last"] = f"{last[0]['text']} · {activity.ago(last[0]['t'])}"
+        return info
 
     def check_routing(self, _):
         if routing_state["status"] == "checking":
@@ -1828,7 +1940,7 @@ class DSMonitorApp(rumps.App):
 
     def toggle_auto(self, _):
         self._auto = not self._auto
-        self.auto_item.title = ("✓ " if self._auto else "    ") + "Tracks with Data on Import Tracks"
+        self.auto_item.state = 1 if self._auto else 0
         log(f"[data] automatic panel {'on' if self._auto else 'off'}")
 
     def _watch_imports(self):
@@ -1909,63 +2021,101 @@ class DSMonitorApp(rumps.App):
         elif r["status"] == "error":
             rumps.alert("Check Routing", "\n".join(r["lines"]))
 
-    def routing_items(self):
-        """Just the Check Routing item: results open in their own window (routing_window)."""
-        r = routing_state
-        if r["status"] == "checking":
-            self.routing_item.title = "Checking routing…" + (f" ({r['project']})" if r["project"] else "")
-        else:
-            self.routing_item.title = "Check Routing (save first)"
-        return [self.routing_item]
-
     def toggle_ai(self, _):
         global AI_ENABLED
         AI_ENABLED = not AI_ENABLED
-        self.ai_item.title = f"{'⚡' if AI_ENABLED else '○'} AI Analysis: {'ON' if AI_ENABLED else 'OFF'}"
+        self.ai_item.state = 1 if AI_ENABLED else 0
         print(f"[ai] {'enabled' if AI_ENABLED else 'disabled'}")
 
+    @staticmethod
+    def _decorate(item, symbol=None, shortcut=None):
+        """An SF Symbol icon and the shortcut shown on the right (rumps has neither)."""
+        try:
+            from AppKit import NSImage
+            mi = item._menuitem
+            if symbol and hasattr(NSImage, "imageWithSystemSymbolName_accessibilityDescription_"):
+                img = NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, None)
+                if img is not None:
+                    mi.setImage_(img)
+            if shortcut:
+                import shortcuts
+                p = shortcuts.parse(shortcut)
+                key = shortcuts.NAMES.get(p[0], "") if p else ""
+                if p and len(key) == 1:
+                    mask = ((1 << 18) if p[1] & shortcuts.CONTROL else 0) | \
+                           ((1 << 19) if p[1] & shortcuts.OPTION else 0) | \
+                           ((1 << 17) if p[1] & shortcuts.SHIFT else 0) | \
+                           ((1 << 20) if p[1] & shortcuts.CMD else 0)
+                    mi.setKeyEquivalent_(key)
+                    mi.setKeyEquivalentModifierMask_(mask)
+                else:
+                    mi.setKeyEquivalent_("")
+        except Exception:
+            pass
+        return item
+
+    @staticmethod
+    def _info(text, symbol=None):
+        item = rumps.MenuItem(text, callback=None)
+        return DSMonitorApp._decorate(item, symbol)
+
     def update_menu(self):
+        import activity
+        import shortcuts
         s = state["status"]
-        cue = state.get("cue", "")
-        summary = state.get("summary", "")
-        checks = state.get("checks", [])
-
-        # Update icon
         self.title = STATUS_ICONS.get(s, "♩")
-
-        # Rebuild menu
+        info = self.status_info()
+        keys = shortcuts.load()
         items = []
-        
-        # Header
-        header = cue if cue else "DS//ORCH"
-        if summary:
-            header += f" — {summary[:60]}"
-        items.append(rumps.MenuItem(header, callback=None))
-        items.append(None)
 
-        # Checks
+        # the open project
+        if info["project"]:
+            items.append(self._info(info["project"], "music.note.list"))
+            line = info["saved"]
+            if info["routing"][0]:
+                line += " · " + info["routing"][0]
+            items.append(self._info(line))
+        else:
+            items.append(self._info("No Cubase project open", "music.note.list"))
+        # the AI analysis results, when it's on and has something to say
+        checks = state.get("checks", [])
         if checks:
+            items.append(None)
             for c in checks[:8]:
-                sev = {"ok": "✓", "warning": "⚠", "error": "✗"}.get(c.get("severity",""), "•")
-                track = c.get("track", "")
-                issue = c.get("issue", "")
+                sev = {"ok": "✓", "warning": "⚠", "error": "✗"}.get(c.get("severity", ""), "•")
                 bar = f" bar {c['bar']}" if c.get("bar") else ""
-                label = f"{sev} {track}{bar}: {issue}"[:80]
-                items.append(rumps.MenuItem(label, callback=None))
-        elif s == "ok":
-            items.append(rumps.MenuItem("✓ All clear", callback=None))
-        elif s == "idle":
-            items.append(rumps.MenuItem("Watching ~/Documents/projects", callback=None))
-        elif s == "checking":
-            items.append(rumps.MenuItem(f"Parsing {cue}…", callback=None))
+                items.append(self._info(f"{sev} {c.get('track', '')}{bar}: {c.get('issue', '')}"[:80]))
+        items.append(None)
 
+        # actions
+        r = routing_state
+        self.routing_item.title = ("Checking Routing…" if r["status"] == "checking" else "Check Routing")
+        import palette_window
+        self.palette_item.title = "Hide Palette" if palette_window.visible() else "Show Palette"
+        for item, symbol, action in ((self.sort_item, "folder.badge.gearshape", "sort"),
+                                     (self.data_item, "checklist", "data"),
+                                     (self.routing_item, "arrow.triangle.branch", "routing"),
+                                     (self.palette_item, "rectangle.on.rectangle", "palette")):
+            items.append(self._decorate(item, symbol, keys.get(action)))
         items.append(None)
-        items.extend(self.routing_items())
-        items.append(self.data_item)
-        items.append(self.sort_item)
-        items.append(self.auto_item)
-        items.append(self.ai_item)
-        items.append(None)
+
+        # recent activity
+        recent = activity.recent(5)
+        if recent:
+            items.append(self._info("Recent"))
+            for a in recent:
+                items.append(self._info(f"   {a['text']}  ·  {activity.ago(a['t'])}"))
+            items.append(None)
+
+        # settings
+        if self.settings_item is None:      # built once: an item can only be in one menu
+            self.settings_item = rumps.MenuItem("Settings")
+            for it in (self.keys_item, self.auto_item, self.ai_item, self.log_item):
+                self.settings_item.add(it)
+            self._decorate(self.settings_item, "gearshape")
+        self.auto_item.state = 1 if self._auto else 0
+        self.ai_item.state = 1 if AI_ENABLED else 0
+        items.append(self.settings_item)
         items.append(rumps.MenuItem("Quit DS//Monitor", callback=rumps.quit_application))
 
         self.menu.clear()
@@ -1974,11 +2124,21 @@ class DSMonitorApp(rumps.App):
                 self.menu.add(rumps.separator)
             else:
                 self.menu.add(item)
+        self._header = (info["project"], info["saved"], info["routing"], len(activity.recent(30)),
+                        tuple(sorted(keys.items())), palette_window.visible(), s)
 
     @rumps.timer(2)
     def refresh(self, _):
-        if state["status"] != self._last_status or state.get("checks") or state.get("summary") \
-                or routing_state["version"] != self._routing_version:
+        if not self._started:
+            self._start_services()
+        import activity
+        import palette_window
+        import shortcuts
+        info = self.status_info()
+        palette_window.refresh(info)
+        now = (info["project"], info["saved"], info["routing"], len(activity.recent(30)),
+               tuple(sorted(shortcuts.load().items())), palette_window.visible(), state["status"])
+        if now != self._header or state.get("checks") or routing_state["version"] != self._routing_version:
             self._last_status = state["status"]
             self._routing_version = routing_state["version"]
             self.update_menu()
