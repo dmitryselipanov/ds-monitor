@@ -40,9 +40,13 @@ window says so in orange: export again for an up-to-date list. Command line:
 ## Sort into Folders (after importing tracks)
 
 Imported tracks land below the template's folders. When you're done working on them
-(deleting, renaming, re-routing), **save**, then menu bar → **Sort into Folders**. DS
-Monitor reads the saved `.cpr` of the project Cubase has open and lists where each loose
-track goes; **Sort** moves them.
+(deleting, renaming, re-routing), **save**, then menu bar → **Sort into Folders…**. DS
+Monitor reads the saved `.cpr` of the project Cubase has open and opens a panel with the
+loose tracks under the folders they'd go to, all ticked, and the ones staying put (Stereo
+Out, no group) at the end. Untick what should stay (click, drag, shift-click, a folder
+heading for all of its tracks, ↑ ↓ space, ⌘A / ⇧⌘A), then **Sort**. Tracks that didn't
+move turn orange (hover for why). Fixed some routing? Save in Cubase, then **Rescan**
+rebuilds the list from the file. `sort_window.py`.
 
 Where a track goes comes from its output (`folder_plan.py`): every group channel of the
 template sits inside its folder, so `12m_SYNTH PADS HIGH DRY` means SYNTHETICS & DESIGN ›
@@ -320,7 +324,7 @@ python monitor.py
 - `monitor.py` — main watcher + server + analysis pipeline
 - `orchestration_knowledge.md` — system prompt (edit to refine AI behaviour)
 - `cubasetools/` — CPR binary parser (from github.com/schwifty00/CubaseTools)
-- `folder_plan.py`, `track_list.py`, `folder_sort.py` — Sort into Folders
+- `folder_plan.py`, `track_list.py`, `folder_sort.py`, `sort_window.py` — Sort into Folders
 - `cubase_commands.py`, `ple_binary.py` — Cubase commands over MIDI (Generic Remote + PLE presets)
 - `requirements.txt` — Python dependencies
 

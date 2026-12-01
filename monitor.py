@@ -1766,8 +1766,7 @@ class DSMonitorApp(rumps.App):
         self.ai_item = rumps.MenuItem("○ AI Analysis: OFF", callback=self.toggle_ai)
         self.routing_item = rumps.MenuItem("Check Routing (save first)", callback=self.check_routing)
         self.data_item = rumps.MenuItem("Tracks with Data…", callback=self.tracks_with_data)
-        self.sort_item = rumps.MenuItem("Sort into Folders (save first)", callback=self.sort_folders)
-        self._sorting = False
+        self.sort_item = rumps.MenuItem("Sort into Folders… (save first)", callback=self.sort_folders)
         self.auto_item = rumps.MenuItem("✓ Tracks with Data on Import Tracks", callback=self.toggle_auto)
         self._auto = True
         self._import_events = []
@@ -1788,8 +1787,6 @@ class DSMonitorApp(rumps.App):
     def sort_folders(self, _):
         """Move the loose tracks below the folders of the open Cubase project into the folders
         their outputs belong to (folder_sort.py). Plans from the saved file: save first."""
-        if self._sorting:
-            return
         try:
             import folder_plan
             import folder_sort
@@ -1802,45 +1799,17 @@ class DSMonitorApp(rumps.App):
                 rumps.alert("Sort into Folders", f"Couldn't find {name}.cpr. Save it first.")
                 return
             moves = folder_plan.plan_for(cpr)
-            go = [m for m in moves if m["dest"]]
-            if not go:
+            if not any(m["dest"] for m in moves):
                 rumps.alert("Sort into Folders", f"{name}: no loose tracks with a folder to go to "
                             "in the saved file. Save after importing, then try again.")
                 return
-            age = (time.time() - cpr.stat().st_mtime) / 60
-            lines = [f"{m['name']} → {' › '.join(m['dest'])}" for m in go]
-            stay = [m["name"] for m in moves if not m["dest"]]
-            text = "\n".join(lines[:25]) + (f"\n… and {len(lines) - 25} more" if len(lines) > 25 else "")
-            if stay:
-                text += f"\n\nStaying put (no folder): {', '.join(stay[:10])}"
-            text += (f"\n\nFrom the file saved {age:.0f} min ago. Tracks hidden in Cubase are left. "
-                     "Don't touch the mouse while it works; moving it stops the run.")
-            if rumps.alert(f"Sort {len(go)} track{'s' if len(go) != 1 else ''} into folders?", text,
-                           ok="Sort", cancel="Cancel") != 1:
-                return
+            import sort_window
+            sort_window.log = log
+            sort_window.show(cpr, moves)
+            log(f"[sort] panel for {cpr.name}: {sum(1 for m in moves if m['dest'])} to sort")
         except Exception as e:
             log(f"[sort] failed: {e}")
             rumps.alert("Sort into Folders", f"Couldn't plan the sort: {e}")
-            return
-        self._sorting = True
-        self.sort_item.title = "Sorting into folders…"
-
-        def work():
-            try:
-                r = folder_sort.run(cpr, note=lambda t: log(f"[sort] {t}"))
-            except Exception as e:
-                r = {"moved": [], "left": [], "stopped": f"Error: {e}"}
-            log(f"[sort] {name}: moved {len(r['moved'])}, left {r['left']}, stopped: {r['stopped']}")
-            body = f"Moved {len(r['moved'])}."
-            if r["left"]:
-                body += f" Left {len(r['left'])}: " + ", ".join(f"{n} ({why})" for n, why in r["left"][:4])
-            if r["stopped"]:
-                body += " " + r["stopped"]
-            notify("DS Monitor", f"Sort into Folders: {name}", body)
-            self._sorting = False
-            self.sort_item.title = "Sort into Folders (save first)"
-
-        threading.Thread(target=work, daemon=True).start()
 
     def tracks_with_data(self, _):
         """Pick a cue (.cpr or its XML export) and float a list of its tracks that hold MIDI or
