@@ -1,0 +1,59 @@
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import cubase_commands as cc
+
+
+def names_in(binary):
+    """The track names a preset's filter compares with, in order."""
+    import re
+    return [m.group(1).decode() for m in re.finditer(rb"([^\x00]+)\x00\xef\xbb\xbf", binary)]
+
+
+class PresetTests(unittest.TestCase):
+    def test_open_filters_by_each_folder_name(self):
+        b = cc.binaries(open_names=("SYNTHETICS & DESIGN", "SYNTH PAD & LEAD"))[cc.OPEN]
+        self.assertEqual(names_in(b)[-2:], ["SYNTHETICS & DESIGN", "SYNTH PAD & LEAD"])
+        self.assertEqual(b.count(b"leToken"), 1)               # its name written once
+        self.assertIn((331).to_bytes(4, "little") + (4012).to_bytes(4, "little"), b)
+
+    def test_matches_the_layout_cubase_writes(self):
+        import ple_binary as B
+        b = cc.binaries(select_names=["ABL PRINT A"])[cc.SELECT]
+        sel = B.Obj("leActionTargetTrackOp", ("u16", 0), ("u32", 332), ("u32", 4012),
+                    B.Obj("LeGenericOpValue", ("u32", 0)), B.Obj("UIntValue", ("u32", 0)))
+        self.assertEqual(b, B.encode([sel], [B.token(101), B.name_is("ABL PRINT A"),
+                                             B.token(102)], 6))
+
+    def test_file_is_xml_with_the_binary_part(self):
+        text = cc.presets(show_names=['Piano "H910" <1>'])[cc.SHOW]
+        root = ET.fromstring(text)
+        data = bytes.fromhex("".join(root.find("bin").text.split()))
+        self.assertIn('Piano "H910" <1>', names_in(data))
+
+    def test_writes_only_its_own_presets(self):
+        with tempfile.TemporaryDirectory() as d:
+            mine = Path(d) / "Hide FX Channels.xml"
+            mine.write_text("keep")
+            cc.write_presets(Path(d), open_names=["BAND"])
+            self.assertEqual(mine.read_text(), "keep")
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()),
+                             ["DS Sort - Fold All.xml", "DS Sort - Open.xml", "DS Sort - Select.xml",
+                              "DS Sort - Show.xml", "Hide FX Channels.xml"])
+            self.assertTrue(cc.installed(Path(d)))
+
+
+class RemoteTests(unittest.TestCase):
+    def test_one_cc_per_preset_on_channel_16(self):
+        root = ET.fromstring(cc.remote_xml())
+        ctrls = root.findall("ctrltable/ctrl")
+        self.assertEqual({c.find("chan").text for c in ctrls}, {"15"})
+        self.assertEqual([c.find("addr").text for c in ctrls], ["1", "2", "3", "4"])
+        actions = [e.find("command/action").text for e in root.findall("bank/entry")]
+        self.assertEqual(actions, [cc.PREFIX + n for n in cc.COMMANDS])
+
+
+if __name__ == "__main__":
+    unittest.main()

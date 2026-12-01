@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<remotedescription version="1.1">
+<ctrltable name="Standard MIDI">
+<ctrl><name>DS Sort - Fold All</name><stat>176</stat><chan>15</chan><addr>1</addr><max>127</max><flags>1</flags></ctrl>
+<ctrl><name>DS Sort - Show</name><stat>176</stat><chan>15</chan><addr>2</addr><max>127</max><flags>1</flags></ctrl>
+<ctrl><name>DS Sort - Open</name><stat>176</stat><chan>15</chan><addr>3</addr><max>127</max><flags>1</flags></ctrl>
+<ctrl><name>DS Sort - Select</name><stat>176</stat><chan>15</chan><addr>4</addr><max>127</max><flags>1</flags></ctrl>
+</ctrltable>
+<bank name="DS Monitor">
+<entry ctrl="DS Sort - Fold All">
+<command><category>Process Project Logical Editor</category><action>DS Sort - Fold All</action><flags>1</flags></command>
+</entry>
+<entry ctrl="DS Sort - Show">
+<command><category>Process Project Logical Editor</category><action>DS Sort - Show</action><flags>1</flags></command>
+</entry>
+<entry ctrl="DS Sort - Open">
+<command><category>Process Project Logical Editor</category><action>DS Sort - Open</action><flags>1</flags></command>
+</entry>
+<entry ctrl="DS Sort - Select">
+<command><category>Process Project Logical Editor</category><action>DS Sort - Select</action><flags>1</flags></command>
+</entry>
+</bank>
+</remotedescription>
