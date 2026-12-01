@@ -392,7 +392,7 @@ class InboxTests(unittest.TestCase):
                 musiversal_zip(z, {"Flute Take 1.wav": wav_bytes(0.6)})
                 d = {**pt.delivery, "status": "waiting_download", "cue_label": "1m02 City Pulse"}
                 w, now = FakeWorker([d]), [z.stat().st_mtime + 100]
-                imp = ti.TakeImporter(lambda m: None, worker=w, inbox=inbox, watch_root=pt.root, now=lambda: now[0])
+                imp = ti.TakeImporter(lambda m: None, worker=w, inbox=inbox, watch_root=pt.root, now=lambda: now[0], downloads=False)
                 imp.tick()                       # first sight: not settled yet
                 self.assertEqual(w.claims, [])
                 imp.tick()                       # unchanged and old enough
@@ -409,7 +409,7 @@ class InboxTests(unittest.TestCase):
             z = inbox / "random.zip"
             z.write_bytes(b"PK")
             sent, now = [], [z.stat().st_mtime + 100]
-            imp = ti.TakeImporter(lambda m: None, send_telegram=sent.append, worker=FakeWorker([]), inbox=inbox, now=lambda: now[0])
+            imp = ti.TakeImporter(lambda m: None, send_telegram=sent.append, worker=FakeWorker([]), inbox=inbox, now=lambda: now[0], downloads=False)
             imp.tick(); imp.tick()
             self.assertEqual(sent, [])
             now[0] += ti.NO_MATCH_GIVE_UP + 1
@@ -435,7 +435,7 @@ class RecDeliveryTests(unittest.TestCase):
     def run_inbox(self, deliveries):
         w = FakeWorker(deliveries)
         now = [time.time() + 100]
-        imp = ti.TakeImporter(lambda m: None, worker=w, inbox=self.inbox, watch_root=self.pt.root, now=lambda: now[0])
+        imp = ti.TakeImporter(lambda m: None, worker=w, inbox=self.inbox, watch_root=self.pt.root, now=lambda: now[0], downloads=False)
         imp.tick(); imp.tick()
         return w
 
@@ -463,6 +463,81 @@ class RecDeliveryTests(unittest.TestCase):
         other = {**self.d, "id": "x", "cue_number": "2m17"}
         self.assertEqual([d["id"] for d in ti.match_manual("2m17 sax.zip", [self.d, other])], ["x"])
         self.assertEqual(len(ti.match_manual("takes.zip", [self.d, other])), 2)  # still unclear: told on Telegram
+
+
+class DownloadsTests(unittest.TestCase):
+    """Musiversal zips straight from ~/Downloads: only matching ones, silently otherwise."""
+
+    def setUp(self):
+        self.pt = PlaceTests(); self.pt.setUp()
+        base = Path(self.pt.tmp.name)
+        self.inbox = base / "Takes Inbox"; self.inbox.mkdir()
+        self.dl = base / "Downloads"; self.dl.mkdir()
+        self.d = {**self.pt.delivery, "status": "waiting_download", "cue_label": "1m02 City Pulse", "session_date": "2099-01-01"}
+        self.name = "2099-01-01-271990-1m02 City Pulse-Yuri Villar-Flute"
+
+    def tearDown(self):
+        self.pt.tearDown()
+
+    def run_ticks(self, deliveries, sent=None):
+        w = FakeWorker(deliveries)
+        now = [time.time() + 100]
+        imp = ti.TakeImporter(lambda m: None, send_telegram=(sent.append if sent is not None else None), worker=w,
+                              inbox=self.inbox, watch_root=self.pt.root, now=lambda: now[0], downloads=str(self.dl))
+        imp.tick(); imp.tick()
+        return w
+
+    def age(self, path):
+        old = time.time() - 100
+        for f in [path, *path.rglob("*")] if path.is_dir() else [path]:
+            os.utime(f, (old, old))
+
+    def test_a_downloaded_musiversal_zip_is_filed_and_moved_to_done(self):
+        z = self.dl / f"{self.name}.zip"
+        musiversal_zip(z, {"Flute Take 1.wav": wav_bytes(0.6)})
+        self.age(z)
+        w = self.run_ticks([self.d])
+        self.assertEqual(w.claims, [(self.d["id"], "271990")])
+        self.assertEqual(w.updates[0]["status"], "placed")
+        self.assertFalse(z.exists())
+        self.assertTrue((self.inbox / "_done" / z.name).exists())  # the backup copy in Dropbox
+
+    def test_safari_unzipped_folder_counts_too(self):
+        folder = self.dl / self.name
+        folder.mkdir()
+        musiversal_zip(folder / "inner.zip", {"Flute Take 1.wav": wav_bytes(0.6), "Flute Take 2.wav": wav_bytes(0.6)})
+        self.age(folder)
+        w = self.run_ticks([self.d])
+        self.assertEqual(w.updates[0]["status"], "placed")
+        self.assertEqual(w.updates[0]["take_count"], 2)
+        self.assertTrue((self.inbox / "_done" / self.name).is_dir())
+
+    def test_other_downloads_are_never_touched_or_reported(self):
+        other = self.dl / "invoice.zip"; other.write_bytes(b"PK")
+        stale = self.dl / "2099-01-05-1-Song-Someone-Oboe.zip"; stale.write_bytes(b"PK")  # no waiting delivery
+        self.age(other); self.age(stale)
+        sent = []
+        w = self.run_ticks([self.d], sent)
+        self.assertEqual(w.claims, [])
+        self.assertTrue(other.exists() and stale.exists())
+        self.assertEqual(sent, [])
+
+    def test_no_permission_for_downloads_tells_once(self):
+        sent = []
+        imp = ti.TakeImporter(lambda m: None, send_telegram=sent.append, worker=FakeWorker([]), inbox=self.inbox,
+                              watch_root=self.pt.root, downloads=str(self.dl))
+        orig = Path.iterdir
+        def deny(self_):
+            if self_ == imp.downloads:
+                raise PermissionError("Operation not permitted")
+            return orig(self_)
+        Path.iterdir = deny
+        try:
+            imp.tick(); imp.tick()
+        finally:
+            Path.iterdir = orig
+        self.assertEqual(len(sent), 1)
+        self.assertIn("Files and Folders", sent[0])
 
 
 if __name__ == "__main__":
