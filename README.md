@@ -215,8 +215,12 @@ Archive (vault: `10 Projects/DS Scoring/Takes Auto-Import - Spec`).
 1. A Musiversal "Session Files Are Ready" email arrives; DS Scoring's Worker finds the cue (or
    theme) and the bot says *Flute takes ready: 1m02 City Pulse … download the zip into Dropbox ›
    Takes Inbox*.
-2. Download the zip (Musiversal needs your login) and drop it, unopened, into
-   `~/Library/CloudStorage/Dropbox-Personal/Takes Inbox/`.
+2. Download the zip (Musiversal needs your login). That's all: DS Monitor also watches
+   `~/Downloads` for Musiversal zips (or the folder Safari makes when it unzips one), touching only
+   ones that match a waiting delivery. You can still drop it into
+   `~/Library/CloudStorage/Dropbox-Personal/Takes Inbox/` instead. If macOS blocks DS Monitor from
+   Downloads, the bot says so: allow python3 under System Settings › Privacy & Security › Files and
+   Folders. `"takes_downloads": false` in the config turns this off.
 3. Within about a minute of Dropbox finishing, `take_importer.py` matches the zip's name
    (`<date>-<session no>-<song>-<player>-<instrument>.zip`) to the delivery and files it in
    `<cue project>/Audio/Takes/<Instrument> - <Player> <date>/`:

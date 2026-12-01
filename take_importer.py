@@ -25,6 +25,7 @@ DS Monitor's XML watcher (is_takes_path), so the archive isn't slimmed or pushed
 
 Settings in ~/.ds-monitor-config.json (all optional):
   "takes_inbox": "~/Library/CloudStorage/Dropbox-Personal/Takes Inbox"
+  "takes_downloads": "~/Downloads"            also pick up Musiversal zips there (false: off)
   "takes_length_tolerance": [-1.0, 2.0]       seconds a take may be shorter/longer than a guide
   "takes_buses": {"flute": "01a_WW MELODY DRY"}  instrument → output bus (lower-case keys)
   "takes_preproduction_folder": "Pre-Production"  where theme projects live in a project folder
@@ -50,6 +51,7 @@ from bwf_check import DEFAULT_RATE, RATES, TC_RE, normalize_rate
 
 WATCH_ROOT = Path.home() / "Documents" / "PROJECTS"
 DEFAULT_INBOX = Path.home() / "Library" / "CloudStorage" / "Dropbox-Personal" / "Takes Inbox"
+DEFAULT_DOWNLOADS = Path.home() / "Downloads"
 STAGING_NAME = "_takes_staging"
 TEMPLATE = Path(__file__).with_name("takes_archive_template.xml")
 WORKER_URL = "https://ds-note-worker.drumadima.workers.dev/takes/"
@@ -804,11 +806,15 @@ class Worker:
 
 class TakeImporter:
     def __init__(self, log, send_telegram=None, worker: Worker | None = None, inbox: Path | None = None,
-                 watch_root: Path = WATCH_ROOT, now=time.time):
+                 watch_root: Path = WATCH_ROOT, now=time.time, downloads=None):
         cfg = config()
         self.log, self.send_telegram = log, send_telegram or (lambda text: False)
         self.worker = worker or Worker()
         self.inbox = inbox or Path(os.path.expanduser(cfg.get("takes_inbox") or str(DEFAULT_INBOX)))
+        # Musiversal zips are also picked up straight from Downloads ("takes_downloads": a path, or false)
+        dl = cfg.get("takes_downloads", str(DEFAULT_DOWNLOADS)) if downloads is None else downloads
+        self.downloads = Path(os.path.expanduser(dl)) if dl else None
+        self.downloads_denied = False
         self.watch_root, self.now = watch_root, now
         self.sizes: dict[Path, tuple] = {}
         self.unmatched: dict[Path, float] = {}
@@ -832,17 +838,59 @@ class TakeImporter:
         self.sizes.pop(p, None)
         self.unmatched.pop(p, None)
 
-    def tick(self):
-        if not self.worker.secret or not self.inbox.is_dir():
+    def _process(self, z: Path, d: dict) -> None:
+        """Claim the delivery, file the takes, report back; the zip/folder moves to Takes Inbox/_done."""
+        claim = self.worker.claim(d["id"], (parse_zip_name(z.name if z.suffix.lower() == ".zip" else z.name + ".zip") or {}).get("session_no"))
+        if not claim.get("claimed"):
             return
-        # zips and folders; _done/_failed and hidden entries are ours or the system's
-        items = [p for p in self.inbox.iterdir() if not p.name.startswith((".", "_"))
-                 and ((p.is_file() and p.suffix.lower() == ".zip") or p.is_dir())]
-        ready = [p for p in items if self._settled(p)]
-        if not ready:
+        self.log(f"[takes] {z.name} → {d.get('cue_number') or d.get('theme_name')} ({d['instrument']}, {d.get('player') or '?'})")
+        try:
+            session_no = (claim.get("delivery") or {}).get("session_no")
+            result = place_delivery(z, {**d, "session_no": session_no}, self.watch_root)
+            self.worker.update(id=d["id"], **result)
+            self._move(z, "_done")
+            self.log(f"[takes] placed: {result['dest_path']} ({result['summary']})")
+        except Exception as e:
+            self.log(f"[takes] {z.name} not placed: {e}")
+            self.worker.update(id=d["id"], status="failed", status_message=str(e)[:300])
+            self._move(z, "_failed")
+
+    def _downloads_items(self) -> list[Path]:
+        """Musiversal downloads in ~/Downloads: zips named like a delivery, or the folder Safari
+        leaves when it unzips one. Nothing else there is ever looked at."""
+        if not self.downloads:
+            return []
+        try:
+            entries = list(self.downloads.iterdir())
+        except PermissionError:
+            if not self.downloads_denied:
+                self.downloads_denied = True
+                self.log(f"[takes] no permission to read {self.downloads}")
+                self.send_telegram("🎻 DS Monitor can't read your Downloads folder, so Musiversal zips there aren't picked up. "
+                                   "Allow it in System Settings › Privacy & Security › Files and Folders (python3 → Downloads), "
+                                   "or drop the zips into Takes Inbox.")
+            return []
+        except FileNotFoundError:
+            return []
+        self.downloads_denied = False
+        return [p for p in entries if not p.name.startswith(".") and (
+            (p.is_file() and MUSIVERSAL_ZIP.match(p.name)) or (p.is_dir() and MUSIVERSAL_ZIP.match(p.name + ".zip")))]
+
+    def tick(self):
+        if not self.worker.secret:
+            return
+        # Takes Inbox: zips and folders; _done/_failed and hidden entries are ours or the system's
+        inbox = []
+        if self.inbox.is_dir():
+            inbox = [p for p in self.inbox.iterdir() if not p.name.startswith((".", "_"))
+                     and ((p.is_file() and p.suffix.lower() == ".zip") or p.is_dir())]
+        downloads = self._downloads_items()
+        ready_inbox = [p for p in inbox if self._settled(p)]
+        ready_dl = [p for p in downloads if self._settled(p)]
+        if not ready_inbox and not ready_dl:
             return
         deliveries = self.worker.waiting()
-        for z in ready:
+        for z in ready_inbox:
             found = match_deliveries(z.name, deliveries) or match_manual(z.name, deliveries)
             if len(found) != 1:
                 first = self.unmatched.setdefault(z, self.now())
@@ -851,21 +899,12 @@ class TakeImporter:
                     self.send_telegram(f"🎻 Takes Inbox: {z.name} — {what}. Leaving it there.")
                     self.unmatched[z] = -1.0  # told once
                 continue
-            d = found[0]
-            claim = self.worker.claim(d["id"], (parse_zip_name(z.name) or {}).get("session_no"))
-            if not claim.get("claimed"):
-                continue
-            self.log(f"[takes] {z.name} → {d.get('cue_number') or d.get('theme_name')} ({d['instrument']}, {d.get('player') or '?'})")
-            try:
-                session_no = (claim.get("delivery") or {}).get("session_no")
-                result = place_delivery(z, {**d, "session_no": session_no}, self.watch_root)
-                self.worker.update(id=d["id"], **result)
-                self._move(z, "_done")
-                self.log(f"[takes] placed: {result['dest_path']} ({result['summary']})")
-            except Exception as e:
-                self.log(f"[takes] {z.name} not placed: {e}")
-                self.worker.update(id=d["id"], status="failed", status_message=str(e)[:300])
-                self._move(z, "_failed")
+            self._process(z, found[0])
+        # Downloads: only a zip/folder that matches exactly one waiting Musiversal delivery; silent otherwise
+        for z in ready_dl:
+            found = match_deliveries(z.name if z.suffix.lower() == ".zip" else z.name + ".zip", deliveries)
+            if len(found) == 1:
+                self._process(z, found[0])
 
     def run_forever(self, interval: float = 60):
         while True:
