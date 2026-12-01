@@ -28,11 +28,22 @@ BUS_NAME = re.compile(r"^\d\d[a-z]?_")
 TRACK_OUT = b'OutputBusValue\x00\x00\x02\x00\x06\x00\x00\x00\x01\x00\x00\x00\x06Value\x00\x00\x01'
 
 
+_seen: dict = {"key": None, "found": {}}
+
+
 def _positions(b: bytes, pat: bytes) -> list[int]:
+    """Every position of pat in b. The last file's results are kept: one project is read for
+    several patterns, some more than once, and each scan of a 300 MB file takes ~0.15 s."""
+    key = (id(b), len(b), b[:64], b[-64:])
+    if _seen["key"] != key:
+        _seen["key"], _seen["found"] = key, {}
+    if pat in _seen["found"]:
+        return _seen["found"][pat]
     out, i = [], b.find(pat)
     while i >= 0:
         out.append(i)
         i = b.find(pat, i + 1)
+    _seen["found"][pat] = out
     return out
 
 
