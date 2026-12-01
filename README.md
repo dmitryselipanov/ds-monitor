@@ -37,6 +37,44 @@ listed was enabled at that export. If the project was saved after the export, th
 window says so in orange: export again for an up-to-date list. Command line:
 `python3 tracks_with_data.py "/path/to/cue.cpr"`.
 
+## Sort into Folders (after importing tracks)
+
+Imported tracks land below the template's folders. When you're done working on them
+(deleting, renaming, re-routing), **save**, then menu bar → **Sort into Folders**. DS
+Monitor reads the saved `.cpr` of the project Cubase has open and lists where each loose
+track goes; **Sort** moves them.
+
+Where a track goes comes from its output (`folder_plan.py`): every group channel of the
+template sits inside its folder, so `12m_SYNTH PADS HIGH DRY` means SYNTHETICS & DESIGN ›
+SYNTH PAD & LEAD, `06a_PIANO DRY` means HARP & PIANO › PIANO. A family bus
+(`13_BAND ALL`) goes to that family's folder (BAND). If the template has a track of the
+same name in exactly one subfolder of that folder, it goes there. Tracks to Stereo Out, to
+nothing, or to a family with no folder (`14_ETHNIC ALL`) stay. Command line:
+`python3 folder_plan.py "/path/to/cue.cpr"` prints the plan.
+
+How it moves them (`folder_sort.py`), for each folder: it folds every folder and opens the
+one it needs (with its parents), clicks that folder's tracks (⌘-click for more), drags them
+onto the folder's row, and reads the list again to check. Moving the mouse stops it, as do
+another app coming to the front or the project closing. Hidden tracks are left. It never
+types into Cubase. Afterwards every folder is collapsed; a folder that was hidden (an
+empty one in a data view) is shown, possibly with its hidden buses: run your view macro.
+
+Folding and opening go through Cubase commands, not keystrokes (`cubase_commands.py`,
+idea from Studio Connect): a Generic Remote of its own maps CC 1–4 on MIDI channel 16 of
+the IAC bus **DS Commands** to four Project Logical Editor presets, `DS Sort - Fold All /
+Open / Show / Select`. DS Monitor rewrites those presets before running them. Cubase runs a
+preset from its binary part only, so `ple_binary.py` writes that (checked against presets
+Cubase wrote). It leaves Key Commands, macros, MetaGrid and the other remotes alone.
+
+One-time setup (done 2026-12-01):
+1. Audio MIDI Setup › IAC Driver: a bus named `DS Commands`.
+2. Cubase › Studio Setup › MIDI Port Setup: untick *In 'All MIDI Inputs'* for
+   `IAC Driver DS Commands` (otherwise the CCs reach record-armed tracks).
+3. `python3 cubase_commands.py --install` writes the presets and
+   `DS Monitor Commands (Generic Remote).xml`; Studio Setup › + › Generic Remote › Import
+   that file, MIDI Input `DS Commands`, Output Not Connected.
+4. Restart Cubase (it lists preset files at startup; their contents can change later).
+
 ## Cue stages from your work
 
 **First save → Writing.** Saving a cue's project in Cubase (`1m09 Behind The Glass.cpr`, or any
@@ -282,6 +320,8 @@ python monitor.py
 - `monitor.py` — main watcher + server + analysis pipeline
 - `orchestration_knowledge.md` — system prompt (edit to refine AI behaviour)
 - `cubasetools/` — CPR binary parser (from github.com/schwifty00/CubaseTools)
+- `folder_plan.py`, `track_list.py`, `folder_sort.py` — Sort into Folders
+- `cubase_commands.py`, `ple_binary.py` — Cubase commands over MIDI (Generic Remote + PLE presets)
 - `requirements.txt` — Python dependencies
 
 ## Configuration
