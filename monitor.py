@@ -1783,6 +1783,7 @@ class DSMonitorApp(rumps.App):
         self._auto_panel = None
         self._hotkeys = None
         self._cpr_cache = {}            # project name → saved .cpr (Spotlight is slow-ish)
+        self._cpr_tried = {}            # project name → when Spotlight last found nothing
         self._header = None
         self.settings_item = None
         threading.Thread(target=self._watch_imports, daemon=True).start()
@@ -1852,6 +1853,20 @@ class DSMonitorApp(rumps.App):
         import settings_window
         settings_window.show(self.apply_shortcuts)
 
+    def _prepare_sort(self, cpr):
+        """After each save, work out the Sort into Folders plan in the background, so the panel
+        opens at once (reading a 300 MB project takes about a second)."""
+        key = (str(cpr), cpr.stat().st_mtime_ns)
+        if key == getattr(self, "_prepared", None):
+            return
+        self._prepared = key
+
+        def work():
+            import folder_plan
+            folder_plan.prepare(cpr)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def status_info(self) -> dict:
         """What the menu header and the palette show about the open project."""
         import activity
@@ -1864,14 +1879,18 @@ class DSMonitorApp(rumps.App):
         if name:
             info["project"] = name
             cpr = self._cpr_cache.get(name)
-            if name not in self._cpr_cache:
+            if _last_saved_cpr and _last_saved_cpr.stem == name:
+                cpr = self._cpr_cache[name] = _last_saved_cpr      # just saved (maybe elsewhere)
+            elif name not in self._cpr_cache or (cpr is None and time.time() - self._cpr_tried.get(name, 0) > 20):
+                self._cpr_tried[name] = time.time()               # not saved yet: look again later
                 try:
                     import folder_sort
-                    cpr = self._cpr_cache[name] = folder_sort.find_cpr(name, newest_project())
+                    cpr = self._cpr_cache[name] = folder_sort.find_cpr(name, _last_saved_cpr)
                 except Exception:
                     cpr = self._cpr_cache[name] = None
             if cpr and cpr.exists():
                 info["saved"] = "Saved " + activity.ago(cpr.stat().st_mtime)
+                self._prepare_sort(cpr)
             else:
                 info["saved"] = "Not saved yet"
             r = routing_state
@@ -1906,7 +1925,9 @@ class DSMonitorApp(rumps.App):
             if not name:
                 rumps.alert("Sort into Folders", "Open the project in Cubase first.")
                 return
-            cpr = folder_sort.find_cpr(name, newest_project())
+            cpr = self._cpr_cache.get(name)       # found by the menu's refresh: no search
+            if not (cpr and cpr.exists()):
+                cpr = self._cpr_cache[name] = folder_sort.find_cpr(name, _last_saved_cpr)
             if not cpr:
                 rumps.alert("Sort into Folders", f"Couldn't find {name}.cpr. Save it first.")
                 return

@@ -143,8 +143,26 @@ def plan(project: dict) -> list[dict]:
     return out
 
 
+_ready: dict = {}        # (path, mtime) → plan, worked out ahead (DS Monitor does it on save)
+
+
 def plan_for(cpr: Path) -> list[dict]:
-    return plan(read(Path(cpr).read_bytes()))
+    """The plan for a saved project; instant if prepare() already did it for this save."""
+    cpr = Path(cpr)
+    key = (str(cpr), cpr.stat().st_mtime_ns)
+    if key not in _ready:
+        moves = plan(read(cpr.read_bytes()))
+        _ready.clear()                   # keep only the latest
+        _ready[key] = moves
+    return [dict(m) for m in _ready[key]]
+
+
+def prepare(cpr: Path):
+    """Work the plan out now (in the background) so Sort into Folders opens straight away."""
+    try:
+        plan_for(cpr)
+    except Exception:
+        pass
 
 
 def describe(moves: list[dict]) -> str:
