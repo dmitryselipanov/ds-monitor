@@ -326,6 +326,7 @@ python monitor.py
 - `cubasetools/` — CPR binary parser (from github.com/schwifty00/CubaseTools)
 - `folder_plan.py`, `track_list.py`, `folder_sort.py`, `sort_window.py` — Sort into Folders
 - `cubase_commands.py`, `ple_binary.py` — Cubase commands over MIDI (Generic Remote + PLE presets)
+- `activity.py`, `palette_window.py`, `shortcuts.py`, `settings_window.py`, `trigger.py` — menu activity, palette, shortcuts, MetaGrid trigger
 - `requirements.txt` — Python dependencies
 
 ## Configuration
@@ -334,6 +335,32 @@ Edit `monitor.py`:
 - `WATCH_DIR` — change if your projects folder is elsewhere
 - `PORT` — change if 47291 is in use
 
-## Floating window
+## Menu, palette, shortcuts and MetaGrid
 
-Opens automatically in browser at `http://localhost:47291`. For always-on-top behaviour on Mac, use Safari → Window → Float on Top, or use a dedicated app like [Flotato](https://flotato.com).
+The menu bar menu opens with the project Cubase has open, how long ago it was saved and its
+routing state (after Check Routing), then the actions, the last five things DS Monitor did
+(sorts, ticked tracks, published mixdowns and videos, imported takes, cue stages, slimmed
+XML; `activity.py`), and **Settings** (Keyboard Shortcuts…, the automatic Tracks with Data
+panel, AI analysis, Open Log).
+
+**Palette.** A small panel that floats above Cubase with the same project line, buttons for
+Sort, Tracks with Data and Check Routing, and the last activity. Menu › Show Palette, its
+shortcut, or MetaGrid (`palette_window.py`).
+
+**Keyboard shortcuts.** Global, so they work while Cubase is in front, and DS Monitor takes
+them before Cubase sees them. Defaults, chosen clear of Dmitry's Cubase key commands and
+Keyboard Maestro hot keys (2026-12-01): ⌃⌥⇧S Sort into Folders, ⌃⌥⇧T Tracks with Data,
+⌃⌥⇧K Check Routing, ⌃⌥⇧P palette. Settings › Keyboard Shortcuts… changes them (Change, then
+press the keys; Off; Use defaults). A shortcut that Cubase (`Key Commands.xml`) or Keyboard
+Maestro already uses is named in orange. Stored as `"shortcuts"` in
+`~/.ds-monitor-config.json` (`shortcuts.py`, `settings_window.py`).
+
+**MetaGrid, Keyboard Maestro, Terminal.** DS Monitor listens on 127.0.0.1:47291, on this
+Mac only, for `POST /sort`, `/rescan`, `/data`, `/routing` and `/palette` (`trigger.py`). A
+MetaGrid button: an AppleScript action with
+
+    do shell script "curl -s -X POST http://127.0.0.1:47291/sort"
+
+`/sort` opens the Sort into Folders panel, and sorts if the panel is already open, so one
+button pressed twice does both. To save first, put a ⌘S keystroke to Cubase and a short
+pause before it. Requests from web pages (with an Origin header) are refused.
