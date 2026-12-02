@@ -13,8 +13,10 @@ regions each has. Tracks whose parts are all muted are listed separately at the 
 **Select in Cubase.** Tick tracks in the panel and press the button while the Import Tracks from Project
 track list is open. DS Monitor types each name into the dialog's search box and ticks that
 row. Move the mouse to stop (not Esc: that cancels Cubase's dialog). It never presses
-Return or OK. Names it can't find, or finds more than once, stay unticked and turn orange
-in the panel (hover for why). Cubase draws this dialog itself, so it is read from the
+Return or OK. A name on several rows: the row that fits the panel's track (its place
+among same-named tracks in the export, its audio/MIDI icon, or its synth/sampling folder);
+when nothing settles it, every row of that name is ticked, to sort out afterwards. Names it
+can't find stay unticked and turn orange in the panel (hover for why). Cubase draws this dialog itself, so it is read from the
 screen: DS Monitor's Python needs Screen Recording as well as Accessibility, and a restart
 after granting it. `diagnose_import_ocr.py` saves pictures of what it can read.
 

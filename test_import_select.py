@@ -80,21 +80,20 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(select(ui, ["Rhodes"])["done"], ["Rhodes"])
         self.assertEqual(ui.picked(), ["Rhodes"])
 
-    def test_leaves_duplicates_and_missing_names_alone(self):
+    def test_ticks_every_row_of_a_shared_name_and_leaves_missing_names_alone(self):
         ui = FakeDialog(["Oboe I Trills", "Oboe I Trills", "Cello 1"])
         out = select(ui, ["Oboe I Trills", "Harp", "Cello 1"])
-        self.assertEqual(out["done"], ["Cello 1"])
-        self.assertEqual(out["skipped"], [("Oboe I Trills", "2 rows have that name"),
-                                          ("Harp", "not found")])
-        self.assertEqual(ui.picked(), ["Cello 1"])
+        self.assertEqual(out["done"], ["Oboe I Trills", "Cello 1"])
+        self.assertEqual(out["skipped"], [("Harp", "not found")])
+        self.assertEqual(sorted(ui.ticked), [0, 1, 2])
 
-    def test_scrolls_a_long_result_and_sees_a_duplicate_further_down(self):
+    def test_scrolls_a_long_result_and_ticks_a_duplicate_further_down(self):
         names = [f"Take {c}" for c in "ABCDEFGHJKMN"] + ["Take C"]
         ui = FakeDialog(names)
         out = select(ui, ["Take M", "Take C"])
-        self.assertEqual(out["done"], ["Take M"])
-        self.assertEqual(out["skipped"], [("Take C", "2 rows have that name")])
-        self.assertEqual(ui.picked(), ["Take M"])
+        self.assertEqual(out["done"], ["Take M", "Take C"])
+        self.assertEqual(out["skipped"], [])
+        self.assertEqual(sorted(ui.ticked), [2, 10, 12])        # Take M and both Take C
 
     def test_types_nothing_if_the_search_box_has_no_cursor(self):
         ui = FakeDialog(["Rhodes"], focus=False)

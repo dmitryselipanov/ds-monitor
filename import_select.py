@@ -7,9 +7,10 @@ Apple's Vision framework, clicks that one row's checkbox and looks again to see 
 Rules it keeps (diagnose_import_ocr.py's pictures of Cubase 15, 2026-11-30):
   - never presses Return or Esc (OK is the default button; Esc would cancel the dialog)
   - clicks only the search box, its clear button, and a checkbox next to the exact name
-  - a name found on several rows is picked only when one row fits what the panel knows:
-    the export's same-named tracks in order, else the icon (audio/MIDI), else the folder
-    (synth/sampling sections); otherwise it's left alone
+  - a name found on several rows: the row that fits what the panel knows (the export's
+    same-named tracks in order, else the icon: audio/MIDI, else the folder for synth/sampling
+    sections); when that doesn't settle it, every row of that name is ticked (Dmitry sorts
+    them out afterwards)
   - stops if the mouse is moved, Cubase leaves the front, or the dialog closes
   - ticked tracks stay in later search results, so a long result list is scrolled through
 
@@ -303,12 +304,12 @@ def folder_of(rows: list[dict], i: int, scale: float) -> str:
     return ""
 
 
-def pick(rows: list[dict], hits: list[int], hint: dict | None, icon, scale: float) -> int:
-    """The one row among same-named `hits` that `hint` (tracks_with_data.select_hint) points
-    to. Raises Skip when nothing settles it."""
+def pick(rows: list[dict], hits: list[int], hint: dict | None, icon, scale: float) -> list[int]:
+    """The rows among same-named `hits` that `hint` (tracks_with_data.select_hint) points to:
+    one when something settles it, else all of those still in question (all are ticked)."""
     hint = hint or {}
     if hint.get("of", 1) == len(hits) and hint.get("nth", 0) < len(hits):
-        return hits[hint["nth"]]             # every row of that name was in the export: by order
+        return [hits[hint["nth"]]]           # every row of that name was in the export: by order
     c = list(hits)
     if hint.get("kind"):
         kinds = [icon(rows[i]) for i in c]
@@ -318,11 +319,7 @@ def pick(rows: list[dict], hits: list[int], hint: dict | None, icon, scale: floa
         inside = [i for i in c if folder_of(rows, i, scale).startswith(hint["folder"])]
         if inside:
             c = inside
-    if len(c) == 1:
-        return c[0]
-    where = f' in {hint["folder"]}' if hint.get("folder") else ""
-    kind = f'{hint["kind"].upper() if hint.get("kind") == "midi" else hint.get("kind", "")} ' if hint.get("kind") else ""
-    raise Skip(f"{len(c)} {kind}rows have that name{where}; pick it by hand")
+    return c
 
 
 def stitch(seen: list[dict], page: list[dict]) -> list[dict]:
@@ -347,10 +344,10 @@ def _page_down(ui, f) -> Frame:
     return ui.look()
 
 
-def _find_row(ui, f: Frame, name: str, hint: dict | None = None) -> tuple[Frame, dict]:
-    """The one row called `name` in the search result, scrolled into view. Several rows of that
-    name: the one `hint` points to (only when the whole result is in view, since the icons are
-    read from the screen)."""
+def _find_rows(ui, f: Frame, name: str, hint: dict | None = None) -> tuple[Frame, list[dict] | None]:
+    """The rows to tick for `name` in the search result: (frame, rows), or (frame, None) when
+    the result is too long to see at once and has several rows of that name: then every one of
+    them is ticked while scrolling (_tick_every). A single row is scrolled into view."""
     long = f.scrolls()
     if long:
         f = _to_top(ui, f)
@@ -372,9 +369,11 @@ def _find_row(ui, f: Frame, name: str, hint: dict | None = None) -> tuple[Frame,
     if not hits:
         raise Skip("not found")
     if len(hits) > 1:
-        if long or not hint:
-            raise Skip(f"{len(hits)} rows have that name")
-        return f, rows[pick(rows, hits, hint, lambda r: f.icon(r), f.scale)]
+        if long:
+            return f, None
+        if not hint:
+            return f, [rows[i] for i in hits]
+        return f, [rows[i] for i in pick(rows, hits, hint, lambda r: f.icon(r), f.scale)]
     if long:
         f = _to_top(ui, f)
         for _ in range(200):
@@ -385,7 +384,26 @@ def _find_row(ui, f: Frame, name: str, hint: dict | None = None) -> tuple[Frame,
     hit = matching(now, name)
     if len(hit) != 1:
         raise Skip("lost it while scrolling")
-    return f, now[hit[0]]
+    return f, [now[hit[0]]]
+
+
+def _tick_every(ui, f: Frame, name: str) -> int:
+    """Tick every row called `name` in a result too long to see at once, page by page.
+    Returns how many rows of that name it saw."""
+    f = _to_top(ui, f)
+    seen = []
+    for _ in range(200):
+        page = f.rows()
+        for i in matching(page, name):
+            if f.checked(page[i]["y"]) is False:
+                _tick_row(ui, f, page[i], name)
+                f = ui.glance()
+        more = stitch(seen, page) if seen else page
+        if seen and len(more) == len(seen):
+            break
+        seen = more
+        f = _page_down(ui, f)
+    return len(matching(seen, name))
 
 
 def _fold(text: str) -> str:
@@ -506,10 +524,17 @@ def select(ui, names: list[str], progress=lambda i, n, name: None,
         if name not in pending:
             return
         hint = (hints or {}).get(name)
-        f, row = _find_row(ui, f, name, hint)
+        f, rows = _find_rows(ui, f, name, hint)
         if not ui.unchanged(f):                  # the list moved since it was read: read again
-            f, row = _find_row(ui, ui.look(wait=0.3), name, hint)
-        _tick_row(ui, f, row, name)
+            f, rows = _find_rows(ui, ui.look(wait=0.3), name, hint)
+        if rows is None:
+            n = _tick_every(ui, f, name)
+            note(f'"{name}": ticked all {n} rows of that name')
+        else:
+            for row in rows:
+                _tick_row(ui, f, row, name)
+            if len(rows) > 1:
+                note(f'"{name}": ticked all {len(rows)} rows of that name')
         done(name)
 
     try:

@@ -3,7 +3,7 @@
 import unittest
 from pathlib import Path
 
-from import_select import Frame, Skip, folder_of, pick, select
+from import_select import Frame, folder_of, pick, select
 from test_import_select import FakeDialog
 from tracks_with_data import select_hint, summarize
 
@@ -26,29 +26,26 @@ class PickTests(unittest.TestCase):
     def test_audio_icon_settles_it(self):
         r, icon = rows(MODULAR)
         hits = [i for i, x in enumerate(r) if x["text"] == "Modular"]
-        self.assertEqual(pick(r, hits, {"kind": "audio", "folder": "SYNTH BASS", "nth": 0, "of": 1}, icon, 1), 5)
+        self.assertEqual(pick(r, hits, {"kind": "audio", "folder": "SYNTH BASS", "nth": 0, "of": 1}, icon, 1), [5])
 
     def test_folder_settles_it(self):
         r, icon = rows(MODULAR)
         hits = [i for i, x in enumerate(r) if x["text"] == "Modular"]
-        self.assertEqual(pick(r, hits, {"kind": "midi", "folder": "SYNTH PAD", "nth": 0, "of": 1}, icon, 1), 7)
+        self.assertEqual(pick(r, hits, {"kind": "midi", "folder": "SYNTH PAD", "nth": 0, "of": 1}, icon, 1), [7])
         self.assertEqual(folder_of(r, 5, 1), "SYNTH BASS")
 
     def test_order_when_every_row_was_exported(self):
         r, icon = rows([("SYNTH DRUMS -- PERC", 0, None), ("Drum Mach", 1, "midi"), ("Drum Mach", 1, "midi")])
-        self.assertEqual(pick(r, [1, 2], {"kind": "midi", "folder": "SYNTH DRUMS", "nth": 1, "of": 2}, icon, 1), 2)
+        self.assertEqual(pick(r, [1, 2], {"kind": "midi", "folder": "SYNTH DRUMS", "nth": 1, "of": 2}, icon, 1), [2])
 
-    def test_twins_are_left_alone(self):
+    def test_twins_are_both_ticked(self):
         r, icon = rows([("SYNTH DRUMS -- PERC", 0, None), ("Drum Mach", 1, "midi"), ("Drum Mach", 1, "midi")])
-        with self.assertRaises(Skip) as e:
-            pick(r, [1, 2], {"kind": "midi", "folder": "SYNTH DRUMS", "nth": 0, "of": 1}, icon, 1)
-        self.assertIn("2 MIDI rows have that name in SYNTH DRUMS", str(e.exception))
+        self.assertEqual(pick(r, [1, 2], {"kind": "midi", "folder": "SYNTH DRUMS", "nth": 0, "of": 1}, icon, 1), [1, 2])
 
-    def test_unreadable_icon_doesnt_guess(self):
+    def test_unreadable_icon_ticks_them_all(self):
         r, _ = rows(MODULAR)
         hits = [i for i, x in enumerate(r) if x["text"] == "Modular"]
-        with self.assertRaises(Skip):
-            pick(r, hits, {"kind": "audio", "folder": None, "nth": 0, "of": 1}, lambda row: None, 1)
+        self.assertEqual(pick(r, hits, {"kind": "audio", "folder": None, "nth": 0, "of": 1}, lambda row: None, 1), hits)
 
 
 class HintTests(unittest.TestCase):
@@ -111,15 +108,15 @@ class Dialog(FakeDialog):
 
 
 class SelectTests(unittest.TestCase):
-    def test_ticks_the_audio_modular_and_leaves_twin_drum_machs(self):
+    def test_ticks_the_audio_modular_and_both_drum_machs(self):
         spec = [("SYNTH DRUMS -- PERC", 1, None), ("Drum Mach", 2, "midi"), ("Drum Mach", 2, "midi")] + MODULAR[3:]
         d = Dialog(spec, page=20)
         out = select(d, ["Drum Mach", "Modular"], hints={
             "Drum Mach": {"kind": "midi", "folder": "SYNTH DRUMS", "nth": 0, "of": 1},
             "Modular": {"kind": "audio", "folder": "SYNTH BASS", "nth": 0, "of": 1}})
-        self.assertEqual(out["done"], ["Modular"])
-        self.assertEqual(d.ticked, {5})                       # the audio Modular in SYNTH BASS
-        self.assertEqual([n for n, _ in out["skipped"]], ["Drum Mach"])
+        self.assertEqual(out["done"], ["Drum Mach", "Modular"])
+        self.assertEqual(d.ticked, {1, 2, 5})       # both Drum Machs; only the audio Modular
+        self.assertEqual(out["skipped"], [])
 
 
 if __name__ == "__main__":
