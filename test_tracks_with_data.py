@@ -66,6 +66,19 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual([(h, len(r)) for h, r in sections(summarize(t))],
                          [("Harp & Piano", 2), ("Synthetics & Design", 2)])
 
+    def test_scattered_families_get_one_heading_each(self):
+        g = {"Atmo Low": "12s_SYNTH FX DRY", "PRIM Oboe": "01b_WW HIGH LONGS DRY",
+             "Piano Gongs": "06a_PIANO DRY", "Propheeet": "12l_SYNTH PADS LOW DRY",
+             "SSQ Vla Perf": "07b_STR HIGH LONGS DRY", "Cello": "07c_STR LOW LONGS DRY",
+             "HALion 7": "15a_SAMPLING DRY", "Euphonium pad 1 Take 1": "02c_BRS MID LONGS DRY"}
+        order = ["Atmo Low", "PRIM Oboe", "Piano Gongs", "SSQ Vla Perf", "Propheeet",
+                 "Euphonium pad 1 Take 1", "Cello", "HALion 7"]
+        t = [{"name": n, "g": g[n], "parts": [{"m": 0, "n": [[0, 1, 1, 0]]}]} for n in order]
+        self.assertEqual([(h, [r["name"] for r in rows]) for h, rows in sections(summarize(t))],
+                         [("Woodwinds", ["PRIM Oboe"]), ("Brass", ["Euphonium pad 1 Take 1"]),
+                          ("Harp & Piano", ["Piano Gongs"]), ("Strings", ["SSQ Vla Perf", "Cello"]),
+                          ("Synthetics & Design", ["Atmo Low", "Propheeet", "HALion 7"])])
+
     def test_detail(self):
         vln, zeb1, aud, zeb2 = summarize(TRACKS)
         self.assertEqual(detail(vln), "2 notes")

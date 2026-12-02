@@ -139,14 +139,19 @@ def select_hint(r: dict) -> dict:
             "nth": r.get("nth", 0), "of": r.get("of", 1)}
 
 
+# Headings in the template's folder order; families not listed (Other) come last.
+FAMILY_ORDER = ["Woodwinds", "Brass", "Percussion", "Harp & Piano", "Strings", "Choir",
+                "Synthetics & Design", "Band", "Ethnic & Misc", "Orchestra"]
+
+
 def sections(rows: list[dict]) -> list[tuple[str, list[dict]]]:
-    """Rows grouped under a heading each time the family changes, keeping track-list order."""
-    out = []
+    """One heading per family, in the template's folder order, however scattered its tracks
+    are in the cue (2m25 had Synthetics & Design in five places); track-list order within it."""
+    by = {}
     for r in rows:
-        if not out or out[-1][0] != r["family"]:
-            out.append((r["family"], []))
-        out[-1][1].append(r)
-    return out
+        by.setdefault(r["family"], []).append(r)
+    rank = lambda f: FAMILY_ORDER.index(f) if f in FAMILY_ORDER else len(FAMILY_ORDER)
+    return sorted(by.items(), key=lambda kv: rank(kv[0]))
 
 
 def detail(r: dict) -> str:
