@@ -85,7 +85,13 @@ def summarize(tracks: list[dict]) -> list[dict]:
     {name, group, family, midi, audio, notes, muted (every part muted), same_name}.
     For a track with some unmuted parts, only those are counted."""
     rows, fam = [], None
+    seen = {}                                   # same-named tracks so far, in export order
+    total = {}
     for t in tracks:
+        total[t.get("name")] = total.get(t.get("name"), 0) + 1
+    for t in tracks:
+        nth = seen.get(t.get("name"), 0)
+        seen[t.get("name")] = nth + 1
         parts = t.get("parts") or []
         if not parts:
             continue
@@ -103,6 +109,9 @@ def summarize(tracks: list[dict]) -> list[dict]:
             "audio": audio, "midi": len(counted) - audio,
             "notes": sum(len(p.get("n") or []) for p in counted if not p.get("a")),
             "muted": not live,
+            # position among the export's tracks of this name (empty ones included): all of
+            # them were enabled, so they're the same rows, in the same order, as in Cubase
+            "nth": nth, "of": total[t.get("name")],
         })
     dup = {}
     for r in rows:
@@ -110,6 +119,24 @@ def summarize(tracks: list[dict]) -> list[dict]:
     for r in rows:
         r["same_name"] = dup[r["name"]]
     return rows
+
+
+# Synth and sampling folders follow output sections, so the group says which folder a track
+# is in (older templates write "SYNTH PAD -- LEAD", newer "SYNTH PAD & LEAD": prefixes match both).
+FOLDER_BY_SECTION = {**{s: "SYNTH DRUMS" for s in ("12c", "12d", "12e", "12f", "12g", "12h", "12i", "12j")},
+                     "12k": "SYNTH BASS", "12l": "SYNTH PAD", "12m": "SYNTH PAD", "12n": "SYNTH PAD",
+                     "12o": "SYNTH PAD", "12p": "SYNTH PULSE", "12q": "SYNTH PULSE", "12r": "SYNTH PULSE",
+                     "12a": "SYNTH IMPACT", "12b": "SYNTH IMPACT", "12s": "SYNTH FX", "15a": "SAMPLING"}
+
+
+def select_hint(r: dict) -> dict:
+    """What tells this track's row apart from same-named rows in Cubase's Import Options:
+    kind (its icon: audio or midi), folder (start of its folder's name, synth/sampling only),
+    nth/of (its place among the export's tracks of that name)."""
+    m = re.match(r"(\d\d[a-z]?)_", r.get("group") or "")
+    kind = "audio" if r["audio"] and not r["midi"] else "midi" if r["midi"] and not r["audio"] else None
+    return {"kind": kind, "folder": FOLDER_BY_SECTION.get(m.group(1)) if m else None,
+            "nth": r.get("nth", 0), "of": r.get("of", 1)}
 
 
 def sections(rows: list[dict]) -> list[tuple[str, list[dict]]]:

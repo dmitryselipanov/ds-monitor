@@ -7,7 +7,9 @@ Apple's Vision framework, clicks that one row's checkbox and looks again to see 
 Rules it keeps (diagnose_import_ocr.py's pictures of Cubase 15, 2026-11-30):
   - never presses Return or Esc (OK is the default button; Esc would cancel the dialog)
   - clicks only the search box, its clear button, and a checkbox next to the exact name
-  - a name found twice is left alone
+  - a name found on several rows is picked only when one row fits what the panel knows:
+    the export's same-named tracks in order, else the icon (audio/MIDI), else the folder
+    (synth/sampling sections); otherwise it's left alone
   - stops if the mouse is moved, Cubase leaves the front, or the dialog closes
   - ticked tracks stay in later search results, so a long result list is scrolled through
 
@@ -211,8 +213,30 @@ class Frame:
         items = [f for f in self.found
                  if left < f[2][0] < right
                  and self.list_top + 4 * s < f[2][1] + f[2][3] / 2 < self.list_bottom - 4 * s]
-        return [{"text": re.sub(r"\s*\W?New Track.*$", "", " ".join(f[0] for f in row)),
-                 "y": row[0][2][1] + row[0][2][3] / 2} for row in lines(items)]
+        out = []
+        for row in lines(items):
+            named = [f for f in row if not _JUNK.match(f[0].strip())] or row
+            out.append({"text": re.sub(r"\s*\W?New Track.*$", "", " ".join(f[0] for f in row)),
+                        "y": row[0][2][1] + row[0][2][3] / 2,
+                        "x": named[0][2][0]})           # where the name starts (indent)
+        return out
+
+    def icon(self, row) -> str | None:
+        """"audio" or "midi" from the track icon left of the name, None if it can't tell.
+        The MIDI keyboard fills about 75% of its box, the audio waveform about 40%
+        (measured on a Cubase 15 Import Options screenshot, 2026-12-02)."""
+        s, y0 = self.scale, row["y"]
+        pts = [(x, y) for x in range(int(row["x"] - 45 * s), int(row["x"] - 6 * s))
+               for y in range(int(y0 - 8 * s), int(y0 + 8 * s) + 1)
+               if min(self.pixel(x, y)) > 150]
+        if not pts:
+            return None
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        w, h = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+        if not (6 * s <= w <= 16 * s and 6 * s <= h <= 14 * s):
+            return None
+        fill = len(pts) / (w * h)
+        return "midi" if fill > 0.6 else "audio" if fill < 0.5 else None
 
     def checkbox(self, y) -> tuple[float, float]:
         return self.source[0] + CHECK_DX * self.scale, y
@@ -271,6 +295,36 @@ def matching(rows: list[dict], name: str) -> list[int]:
     return exact + junk
 
 
+def folder_of(rows: list[dict], i: int, scale: float) -> str:
+    """The folder row a search result row sits in: the nearest row above it that's indented less."""
+    for j in range(i - 1, -1, -1):
+        if rows[j].get("x", 0) < rows[i].get("x", 0) - 5 * scale:
+            return without_icon(rows[j]["text"]).upper()
+    return ""
+
+
+def pick(rows: list[dict], hits: list[int], hint: dict | None, icon, scale: float) -> int:
+    """The one row among same-named `hits` that `hint` (tracks_with_data.select_hint) points
+    to. Raises Skip when nothing settles it."""
+    hint = hint or {}
+    if hint.get("of", 1) == len(hits) and hint.get("nth", 0) < len(hits):
+        return hits[hint["nth"]]             # every row of that name was in the export: by order
+    c = list(hits)
+    if hint.get("kind"):
+        kinds = [icon(rows[i]) for i in c]
+        if None not in kinds and hint["kind"] in kinds:
+            c = [i for i, k in zip(c, kinds) if k == hint["kind"]]
+    if len(c) > 1 and hint.get("folder"):
+        inside = [i for i in c if folder_of(rows, i, scale).startswith(hint["folder"])]
+        if inside:
+            c = inside
+    if len(c) == 1:
+        return c[0]
+    where = f' in {hint["folder"]}' if hint.get("folder") else ""
+    kind = f'{hint["kind"].upper() if hint.get("kind") == "midi" else hint.get("kind", "")} ' if hint.get("kind") else ""
+    raise Skip(f"{len(c)} {kind}rows have that name{where}; pick it by hand")
+
+
 def stitch(seen: list[dict], page: list[dict]) -> list[dict]:
     """Add the next scrolled page to the rows seen so far, dropping the overlap."""
     a = [match_key(r["text"]) for r in seen]
@@ -293,8 +347,10 @@ def _page_down(ui, f) -> Frame:
     return ui.look()
 
 
-def _find_row(ui, f: Frame, name: str) -> tuple[Frame, dict]:
-    """The one row called `name` in the search result, scrolled into view."""
+def _find_row(ui, f: Frame, name: str, hint: dict | None = None) -> tuple[Frame, dict]:
+    """The one row called `name` in the search result, scrolled into view. Several rows of that
+    name: the one `hint` points to (only when the whole result is in view, since the icons are
+    read from the screen)."""
     long = f.scrolls()
     if long:
         f = _to_top(ui, f)
@@ -316,7 +372,9 @@ def _find_row(ui, f: Frame, name: str) -> tuple[Frame, dict]:
     if not hits:
         raise Skip("not found")
     if len(hits) > 1:
-        raise Skip(f"{len(hits)} rows have that name")
+        if long or not hint:
+            raise Skip(f"{len(hits)} rows have that name")
+        return f, rows[pick(rows, hits, hint, lambda r: f.icon(r), f.scale)]
     if long:
         f = _to_top(ui, f)
         for _ in range(200):
@@ -425,7 +483,7 @@ def _sweep(ui, f: Frame, query: str, pending: list[str], done):
 
 
 def select(ui, names: list[str], progress=lambda i, n, name: None,
-           note=lambda text: None) -> dict:
+           note=lambda text: None, hints: dict | None = None) -> dict:
     """Tick every name. Returns {done: [names], skipped: [(name, why)], stopped: why | ""}."""
     out = {"done": [], "skipped": [], "stopped": ""}
     pending = list(dict.fromkeys(names))
@@ -447,9 +505,10 @@ def select(ui, names: list[str], progress=lambda i, n, name: None,
         f = search(name)
         if name not in pending:
             return
-        f, row = _find_row(ui, f, name)
+        hint = (hints or {}).get(name)
+        f, row = _find_row(ui, f, name, hint)
         if not ui.unchanged(f):                  # the list moved since it was read: read again
-            f, row = _find_row(ui, ui.look(wait=0.3), name)
+            f, row = _find_row(ui, ui.look(wait=0.3), name, hint)
         _tick_row(ui, f, row, name)
         done(name)
 
@@ -685,13 +744,13 @@ def pixel_reader(rep):
 
 
 def run(names: list[str], progress=lambda i, n, name: None,
-        note=lambda text: None) -> dict:
+        note=lambda text: None, hints: dict | None = None) -> dict:
     """select() on the real dialog."""
     try:
         ui = Cubase()
     except Stop as e:
         return {"done": [], "skipped": [], "stopped": str(e)}
     try:
-        return select(ui, names, progress, note)
+        return select(ui, names, progress, note, hints)
     finally:
         ui.close()

@@ -20,7 +20,7 @@ from Foundation import NSObject, NSURL
 from PyObjCTools.AppHelper import callAfter
 
 from pick_model import Picker
-from tracks_with_data import COLOURS, DARK_TEXT, as_text, detail, report, sections
+from tracks_with_data import COLOURS, DARK_TEXT, as_text, detail, report, sections, select_hint
 
 
 def _const(name, value):
@@ -83,6 +83,7 @@ class _Controller(NSObject):
             return None
         self.text = text
         self.boxes, self.names, self.labels = [], [], []      # one per track row, in order
+        self.hints = {}                                       # name → select_hint (import_select)
         self.sections = []                                    # (first row, end row) per heading
         self.picker = Picker(0)
         self.tops, self.heads = [], []                        # y of each row / each heading
@@ -187,7 +188,8 @@ class _Controller(NSObject):
             try:
                 import import_select
                 result = import_select.run(names, progress,
-                                           note=lambda text: log(f"[data] select: {text}"))
+                                           note=lambda text: log(f"[data] select: {text}"),
+                                           hints={n: self.hints.get(n) for n in names})
             except Exception as e:
                 result = {"done": [], "skipped": [], "stopped": f"Couldn't select: {e}"}
             callAfter(self.finished, result)
@@ -428,6 +430,7 @@ def _list_view(items, w, ctl):
             ctl.tops.append(y)
             ctl.boxes.append(box)
             ctl.names.append(r["name"])
+            ctl.hints.setdefault(r["name"], select_hint(r))
             ctl.labels.append(name)
     ctl.picker = Picker(len(ctl.boxes))
     return doc
