@@ -1651,6 +1651,49 @@ def save_seen_cache(seen):
     except Exception as e:
         log(f"[cache] failed to save: {e}")
 
+def preset_context():
+    """The cue being worked on, for a new track preset's Project and Cue: the .cpr DS Monitor saw
+    saved last (else the newest one), its project folder under the watched folders, and when."""
+    cpr = newest_project()
+    if not cpr:
+        return None
+    for root in ALL_WATCH_DIRS:
+        try:
+            rel = cpr.relative_to(root)
+        except ValueError:
+            continue
+        if len(rel.parts) >= 2:
+            try:
+                return {"cpr": cpr, "project": rel.parts[0], "mtime": cpr.stat().st_mtime}
+            except OSError:
+                return None
+    return None
+
+
+def start_preset_watcher():
+    from preset_watch import PresetWatcher
+    try:
+        from PyObjCTools.AppHelper import callAfter
+        import preset_window
+        preset_window.log = log
+    except Exception as e:
+        log(f"[presets] no prompt window ({e}); presets are indexed only")
+        callAfter = preset_window = None
+    watcher = None
+
+    def ask(model, done):
+        # done runs on the main thread; the file work goes back to a thread of its own
+        def answered(result):
+            threading.Thread(target=done, args=(result,), daemon=True).start()
+        callAfter(preset_window.show, model, answered)
+
+    try:
+        watcher = PresetWatcher(log, ask=ask if preset_window else None, context=preset_context)
+        watcher.run_forever()
+    except Exception as e:
+        log(f"[presets] watcher stopped: {e}")
+
+
 def watch_loop():
     """Use FSEvents (macOS) / inotify (Linux) for zero-CPU instant file detection."""
     seen = load_seen_cache()
@@ -1731,6 +1774,8 @@ def watch_loop():
     log("[poll] FSEvents observer started — zero CPU, instant detection")
     # Takes Inbox → cue projects (take_importer.py), checked every minute.
     threading.Thread(target=TakeImporter(log, send_telegram).run_forever, daemon=True, name="takes").start()
+    # Track presets saved in Cubase → tag and file prompt (preset_watch.py, preset_window.py).
+    threading.Thread(target=start_preset_watcher, daemon=True, name="presets").start()
     try:
         while True:
             time.sleep(60)

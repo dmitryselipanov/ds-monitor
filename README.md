@@ -39,6 +39,46 @@ listed was enabled at that export. If the project was saved after the export, th
 window says so in orange: export again for an up-to-date list. Command line:
 `python3 tracks_with_data.py "/path/to/cue.cpr"`.
 
+## Track presets: tag and file from one prompt
+
+Save a track preset in Cubase as usual (right-click › Save Track Preset), straight into the
+folder Cubase opens (`Instrument/`): type a name, Return. A few seconds later DS Monitor asks:
+
+- **Save under:** Project or Developer, and which folder (your `PROJECTS` and `DEVELOPERS`
+  folders; type a name for a new one). If you saved a cue in the last 4 hours, it's that film,
+  else the developer a plugin points to (SINE Player → OT; presets of that plugin already in one
+  developer folder), else you pick. Kontakt and other shared players never guess.
+- **Tags**, written into the preset exactly where MediaBay keeps them, so MediaBay shows them as
+  if typed there: Project and Cue (the cue's project name, filled in), Category, Sub Category,
+  Style, Sub Style, Character, Comment, Rating, plus Author. The lists offer the values your
+  presets already use (Synth Pad, Synth Comp, Soundtrack|Science Fiction …); type a new one freely.
+
+**Save** (Return) writes the tags and moves the preset into the folder. **Skip** (Esc) writes only
+Author and leaves it where Cubase saved it.
+
+Saved straight into a film or developer folder: same prompt, tags only (the folder decides).
+For a film folder, Skip still writes Author, Project, and the Cue when it's the film you're
+working on. The project name for a folder is what its presets already say (HG → Holiguards);
+folders with none yet use `preset_projects` in `~/.ds-monitor-config.json`, then the built-in
+names (OM → Огненный мальчик, Led → Лёд, Kollektor → Collector, Bratstvo → Братство,
+KOLA → Superdeep), then the folder name.
+
+Without asking:
+- **Saved over an existing preset** (same name, track changed): the tags it had and lost are
+  put back. Tags changed in MediaBay are left as they are.
+- **Moved or renamed in Finder:** the index follows.
+- **Presets found at start-up** (the first run, or saved while DS Monitor was off) are indexed only.
+
+Only the tag block at the end of the file is ever rewritten (via a temporary file, then swapped
+in); the track and its plugins' saved state are copied byte for byte. The index of all presets
+(type, track name, instrument, insert effects, tags) is `~/Library/Caches/ds-monitor/track-presets.json`.
+
+Command line: `python3 trackpreset.py show FILE` prints a preset's tags, instrument and effects;
+`python3 trackpreset.py tag FILE Comment="Dark pad" Rating=4` writes tags (`Field=` removes one).
+Folder setting: `"track_presets"` in `~/.ds-monitor-config.json` (default
+`~/Library/Application Support/Steinberg/Track Presets`). Code: `trackpreset.py` (file format,
+library rules), `preset_watch.py` (watching, prompt answers), `preset_window.py` (the prompt).
+
 ## Sort into Folders (after importing tracks)
 
 Imported tracks land below the template's folders. When you're done working on them
