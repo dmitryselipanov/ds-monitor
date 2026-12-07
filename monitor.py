@@ -1688,7 +1688,8 @@ def start_preset_watcher():
         callAfter(preset_window.show, model, answered)
 
     try:
-        watcher = PresetWatcher(log, ask=ask if preset_window else None, context=preset_context)
+        watcher = PresetWatcher(log, ask=ask if preset_window else None, context=preset_context,
+                                notify=lambda title, body: notify("DS Monitor", title, body))
         watcher.run_forever()
     except Exception as e:
         log(f"[presets] watcher stopped: {e}")

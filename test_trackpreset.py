@@ -184,7 +184,9 @@ class Watcher(unittest.TestCase):
         self.ctx = None
         self.w = pw.PresetWatcher(self.logs.append, ask=lambda m, done: self.asked.append((m, done)),
                                   context=lambda: self.ctx, root=self.root,
-                                  index_path=base / "index.json", cfg={})
+                                  index_path=base / "index.json", cfg={},
+                                  notify=lambda t, b: self.notes.append((t, b)))
+        self.notes = []
         self.w.scan(quiet=True)
 
     def tearDown(self):
@@ -252,6 +254,15 @@ class Watcher(unittest.TestCase):
         self.assertIn("Major", m["projects"])
         done({"kind": "project", "folder": "Major", "fields": m["fields"]})
         self.assertTrue((self.root / "Instrument/PROJECTS/Major/Bass.trackpreset").exists())
+        self.assertEqual([t for t, _ in self.notes], ["New folder: Major"])
+
+    def test_existing_folder_needs_no_rescan_note(self):
+        self.working_on("Holiguards")
+        (self.root / "Instrument/Pad.trackpreset").write_bytes(preset(name="Pad", body="pd"))
+        self.settle()
+        m, done = self.asked[0]
+        done({"kind": "project", "folder": "HG", "fields": m["fields"]})
+        self.assertEqual(self.notes, [])
 
     def test_closing_keeps_loose_preset_in_place(self):
         self.working_on("Holiguards")

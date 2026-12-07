@@ -132,10 +132,12 @@ def apply(path: Path, model: dict, result: dict | None, root: Path, index: dict,
 
 class PresetWatcher:
     def __init__(self, log, ask=None, context=None, root: Path | None = None,
-                 index_path: Path = INDEX_PATH, interval: float = INTERVAL, cfg: dict | None = None):
+                 index_path: Path = INDEX_PATH, interval: float = INTERVAL, cfg: dict | None = None,
+                 notify=None):
         """ask(model, done): show the prompt; done(result or None) from any thread.
         context(): the cue being worked on (see prompt_model) or None."""
         self.log = log
+        self.notify = notify or (lambda title, body: None)   # notify(title, body): Mac notification
         self.ask = ask
         self.context = context or (lambda: None)
         self.cfg = cfg if cfg is not None else tp.config()
@@ -280,11 +282,17 @@ class PresetWatcher:
         with self.lock:
             try:
                 if path.exists():
+                    known = {str(p) for p in self.index}
                     where = apply(path, model, result, self.root, self.index, self.cfg)
                     self.index.pop(str(path), None)
                     self._refresh(where)
                     self._save()
                     self.log(f"[presets] {'saved' if result else 'closed'}: {where.relative_to(self.root)}")
+                    if where.parent != path.parent and not any(
+                            Path(k).parent == where.parent for k in known):
+                        self.notify(f"New folder: {where.parent.name}",
+                                    "MediaBay finds it after a rescan: right-click its parent folder "
+                                    "in MediaBay's File Browser › Rescan Disk")
             except Exception as e:
                 self.log(f"[presets] couldn't save {path.name}: {e}")
             finally:
