@@ -213,6 +213,7 @@ def show(model, done):
     panel.setMovableByWindowBackground_(True)
     panel.setLevel_(dw.NSFloatingWindowLevel)
     panel.setReleasedWhenClosed_(False)
+    panel.setHidesOnDeactivate_(False)      # stays up when Cubase is clicked (panels hide by default)
     ctl = _PromptController.alloc().initWithModel_done_(m, done)
     ctl.panel = panel
     panel.setDelegate_(ctl)
