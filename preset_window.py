@@ -23,6 +23,7 @@ _open = []
 TAG_ROWS = [
     ("project", "Project", "MediaProjectName"),
     ("cue", "Cue", "MediaTrackTitle"),
+    ("author", "Author", "MediaAuthor"),
     ("category", "Category", "MusicalCategory"),
     ("subcategory", "Sub Category", "MusicalInstrument"),
     ("style", "Style", "MusicalStyle"),
@@ -128,7 +129,7 @@ class _PromptController(NSObject):
         if m["fixed"]:
             text = f"In {m['type']} › {'PROJECTS' if m['kind'] == 'project' else 'DEVELOPERS'} › {m['folder']}"
         elif not folder:
-            text = "Pick or type a folder — or Skip to leave it where Cubase saved it"
+            text = "Pick a folder, or type a new name"
         else:
             level = "PROJECTS" if self.kind == "project" else "DEVELOPERS"
             known = m["projects"] if self.kind == "project" else m["developers"]
@@ -153,7 +154,6 @@ class _PromptController(NSObject):
     # ── Save / Skip ──
     def save_(self, sender):
         fields = {k: str(v.stringValue()).strip() for k, v in self.inputs.items()}
-        fields["author"] = self.model["fields"].get("author", "")
         title = str(self.rating.titleOfSelectedItem() or "")
         fields["rating"] = title if title.isdigit() else ""
         result = {"kind": self.kind, "fields": fields,
@@ -247,7 +247,7 @@ def show(model, done):
         items = m["projects"] if m["kind"] == "project" else m["developers"]
         ctl.folder = _combo(NSMakeRect(fx + 196, y, fw - 196, 26), items, m.get("folder"))
         ctl.folder.setDelegate_(ctl)
-        ctl.folder.setPlaceholderString_("Folder (type a new one)")
+        ctl.folder.setPlaceholderString_("Folder")
         bg.addSubview_(ctl.folder)
     y -= 24
     ctl.where = dw._text("", NSMakeRect(pad, y, W - 2 * pad, 16), size=12,
@@ -262,7 +262,7 @@ def show(model, done):
         if field and key not in ("project", "cue"):
             box = _combo(NSMakeRect(fx, y, fw, 26), m["vocab"].get(field, []), value)
             box.setDelegate_(ctl)
-        elif key == "project":
+        elif key in ("project", "author"):
             box = _combo(NSMakeRect(fx, y, fw, 26), m["vocab"].get(field, []), value)
         else:
             box = _field(NSMakeRect(fx, y + 1, fw, 24), value)

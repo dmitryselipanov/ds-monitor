@@ -66,7 +66,7 @@ def prompt_model(path: Path, entry: dict, root: Path, index: dict, ctx: dict | N
         elif guess:
             kind, folder = "developer", guess
         else:
-            kind, folder = ("developer", None) if developers else ("project", None)
+            kind, folder = "project", None      # a synth of no developer folder (Zebra, Serum): pick
     proj_name = tp.project_name(folder, index, cfg) if kind == "project" and folder else None
     cue = None
     if kind == "project" and folder and fresh and folder in (ctx_folder, ctx_new):
