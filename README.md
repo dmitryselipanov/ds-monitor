@@ -73,6 +73,11 @@ Only the tag block at the end of the file is ever rewritten (via a temporary fil
 in); the track and its plugins' saved state are copied byte for byte. The index of all presets
 (type, track name, instrument, insert effects, tags) is `~/Library/Caches/ds-monitor/track-presets.json`.
 
+**In DS Scoring:** the index goes to the app's **Sounds** page (search every tag, cue, plugin and
+insert effect; filter by project, category, instrument, author, effect, rating). `preset_sync.py`
+sends it through the Worker's `/monitor-presets` with `DS_MONITOR_SECRET`: everything on start-up,
+then only what changed.
+
 Command line: `python3 trackpreset.py show FILE` prints a preset's tags, instrument and effects;
 `python3 trackpreset.py tag FILE Comment="Dark pad" Rating=4` writes tags (`Field=` removes one).
 Folder setting: `"track_presets"` in `~/.ds-monitor-config.json` (default

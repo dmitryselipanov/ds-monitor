@@ -5,6 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
+import preset_sync as ps
 import preset_watch as pw
 import trackpreset as tp
 
@@ -334,6 +335,56 @@ class Watcher(unittest.TestCase):
         p.write_bytes(preset(body="h")[:200])
         self.settle()
         self.assertEqual(self.asked, [])
+
+
+class Sync(unittest.TestCase):
+    def setUp(self):
+        self.root = Path("/TP")
+        self.calls = []
+        self.s = ps.PresetSync(lambda m: None, self.root, post=self.calls.append, secret="x")
+        e = {"type": "Instrument", "kind": "project", "folder": "HG", "name": "Pad", "instrument": "Kontakt 8",
+             "effects": ["Pro-Q 4"], "mtime_ns": 1796423988_000_000_000,
+             "meta": {"MediaAuthor": "Dmitry Selipanov", "MediaProjectName": "Holiguards", "MediaRating": 4,
+                      "MusicalCategory": "Synth Pad", "MediaType": "TrackPreset|Instrument"}}
+        self.index = {"/TP/Instrument/PROJECTS/HG/Pad.trackpreset": e,
+                      "/TP/Instrument/DEVELOPERS/OT/Leg.trackpreset": dict(e, kind="developer", folder="OT", meta={})}
+
+    def test_row(self):
+        r = ps.row_for("/TP/Instrument/PROJECTS/HG/Pad.trackpreset",
+                       self.index["/TP/Instrument/PROJECTS/HG/Pad.trackpreset"], self.root)
+        self.assertEqual(r["path"], "Instrument/PROJECTS/HG/Pad.trackpreset")
+        self.assertEqual((r["project"], r["rating"], r["category"], r["author"]),
+                         ("Holiguards", 4, "Synth Pad", "Dmitry Selipanov"))
+        self.assertTrue(r["modified_at"].startswith("2026-"))
+
+    def test_full_then_changes_only(self):
+        self.assertEqual(self.s.push(self.index), {"upserted": 2, "removed": 0, "full": True})
+        self.assertEqual(self.calls[-1], {"sync_id": self.s.sync_id, "finish": 2})
+        self.calls.clear()
+        self.assertEqual(self.s.push(self.index)["upserted"], 0)
+        self.assertEqual(self.calls, [])
+        idx = dict(self.index)
+        del idx["/TP/Instrument/DEVELOPERS/OT/Leg.trackpreset"]
+        idx["/TP/Instrument/PROJECTS/HG/Pad.trackpreset"] = dict(
+            self.index["/TP/Instrument/PROJECTS/HG/Pad.trackpreset"], meta={"MediaComment": "new"})
+        self.assertEqual(self.s.push(idx), {"upserted": 1, "removed": 1, "full": False})
+        self.assertEqual(self.calls[1]["remove"], ["Instrument/DEVELOPERS/OT/Leg.trackpreset"])
+        self.assertNotIn("finish", str(self.calls))
+
+    def test_failed_full_sync_is_tried_again_in_full(self):
+        def boom(body):
+            raise OSError("offline")
+        self.s.post = boom
+        with self.assertRaises(OSError):
+            self.s.push(self.index)
+        self.s.post = self.calls.append
+        self.assertTrue(self.s.push(self.index)["full"])
+
+    def test_batches(self):
+        big = {f"/TP/Instrument/x{i}.trackpreset": dict(self.index["/TP/Instrument/PROJECTS/HG/Pad.trackpreset"])
+               for i in range(ps.BATCH + 5)}
+        self.s.push(big)
+        self.assertEqual([len(c.get("upsert", [])) for c in self.calls], [ps.BATCH, 5, 0])
 
 
 if __name__ == "__main__":

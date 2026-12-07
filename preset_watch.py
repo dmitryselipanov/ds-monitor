@@ -133,11 +133,12 @@ def apply(path: Path, model: dict, result: dict | None, root: Path, index: dict,
 class PresetWatcher:
     def __init__(self, log, ask=None, context=None, root: Path | None = None,
                  index_path: Path = INDEX_PATH, interval: float = INTERVAL, cfg: dict | None = None,
-                 notify=None):
+                 notify=None, on_change=None):
         """ask(model, done): show the prompt; done(result or None) from any thread.
         context(): the cue being worked on (see prompt_model) or None."""
         self.log = log
         self.notify = notify or (lambda title, body: None)   # notify(title, body): Mac notification
+        self.on_change = on_change or (lambda index: None)   # on_change(index): e.g. preset_sync
         self.ask = ask
         self.context = context or (lambda: None)
         self.cfg = cfg if cfg is not None else tp.config()
@@ -239,6 +240,7 @@ class PresetWatcher:
                     del self.vanished[g]
             if actions:
                 self._save()
+                self.on_change(self.index)
         return actions
 
     def _changed(self, path: Path, old: dict, entry: dict, data: bytes) -> tuple:
@@ -287,6 +289,7 @@ class PresetWatcher:
                     self.index.pop(str(path), None)
                     self._refresh(where)
                     self._save()
+                    self.on_change(self.index)
                     self.log(f"[presets] {'saved' if result else 'closed'}: {where.relative_to(self.root)}")
                     if where.parent != path.parent and not any(
                             Path(k).parent == where.parent for k in known):
@@ -305,6 +308,7 @@ class PresetWatcher:
     def run_forever(self):
         try:
             acts = self.scan(quiet=True)
+            self.on_change(self.index)              # the first send is a full sync
             self.log(f"[presets] watching {self.root} ({len(self.index)} presets, "
                      f"{sum(1 for a in acts if a[0] == 'indexed')} newly indexed)")
         except Exception as e:
