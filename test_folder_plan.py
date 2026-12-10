@@ -67,99 +67,39 @@ class PlanTests(unittest.TestCase):
 
 
 
-class RoutedElsewhereTests(unittest.TestCase):
-    """Tracks inside a folder, re-routed to a group another folder holds (with the template)."""
+class WrongFolderTests(unittest.TestCase):
+    """4m42 Sweet Sound, with the template's folder layout only."""
 
     def setUp(self):
-        self.p = project([])
-        # in the template: Sine Bass → 12k (SYNTH BASS), Kit Room → 13a (BAND)
-        self.tmpl = {"Sine Bass": ["12k_SYNTH BASS DRY"], "Kit Room": ["13a_KIT DRY"],
-                     "Odd Pad": ["12l_SYNTH PADS LOW DRY"]}
-        self.p["tracks"] += [
-            {"name": "Kit Room", "path": ("BAND",), "at": 50, "group": "12l_SYNTH PADS LOW DRY"},
-            {"name": "Odd Pad", "path": ("BAND",), "at": 51, "group": "12l_SYNTH PADS LOW DRY"},
-            {"name": "New Thing", "path": ("BAND",), "at": 52, "group": "07a_STR HIGH DRY"},
-            {"name": "Hidden One", "path": ("BAND",), "at": 53, "group": "07a_STR HIGH DRY", "hidden": True},
-        ]
+        cp, orch, dmg = ("PERC", "ORCHESTRAL", "CINEPERC"), ("PERC", "ORCHESTRAL"), ("PERC", "ETHNIC PERC", "DMG 2")
+        pn, sd = ("HARP & PIANO", "PIANO"), ("SYNTHETICS & DESIGN", "SYNTH DRUMS & PERC")
+        self.pn = pn
+        tracks = [{"name": n, "path": p, "at": i, "group": g} for i, (n, p, g) in enumerate([
+            ("CP Celeste", cp, "01d_WW SHORTS DRY"),           # template track, re-routed by mistake
+            ("Bowed Glock", cp, "03h_LOW TUNED ORCH PERC DRY"), # new, its own family
+            ("Piano Plucky", cp, "06a_PIANO DRY"),              # new, piano group: moves
+            ("Piano Gongs", cp, "06a_PIANO DRY"),
+            ("D2 Cassa-BDrum", dmg, "03a_BASS DRUMS DRY"),      # library folder, same family
+            ("D2 Snares", sd, "03d_SNARES DRY"),                # template keeps it in synth drums
+            ("Hidden Piano", cp, "06a_PIANO DRY"),
+            ("01d_WW SHORTS DRY", ("WW",), None), ("03a_BASS DRUMS DRY", orch, None),
+            ("03d_SNARES DRY", orch, None), ("03h_LOW TUNED ORCH PERC DRY", cp, None),
+            ("06a_PIANO DRY", pn, None)])]
+        tracks[6]["hidden"] = True
+        folders = [{"path": p, "at": 0, "end": 99} for p in
+                   [("WW",), ("PERC",), orch, cp, ("PERC", "ETHNIC PERC"), dmg, ("HARP & PIANO",), pn,
+                    ("SYNTHETICS & DESIGN",), sd]]
+        self.project = {"folders": folders, "tracks": tracks}
+        self.where = {"CP Celeste": [list(cp)], "D2 Snares": [list(sd)]}
 
-    def test_re_routed_tracks_move_to_their_groups_folder(self):
-        moves = plan(self.p, self.tmpl)
-        got = {m["name"]: (m["dest"], m["src"]) for m in moves}
-        self.assertEqual(got["Kit Room"], (("SYNTHETICS & DESIGN", "SYNTH PAD & LEAD"), ("BAND",)))
-        self.assertEqual(got["New Thing"], (("STRINGS",), ("BAND",)))     # not in the template
-        self.assertIn("now in BAND", next(m for m in moves if m["name"] == "Kit Room")["why"])
-
-    def test_template_routing_and_tracks_in_place_are_left(self):
-        names = {m["name"] for m in plan(self.p, self.tmpl)}
-        self.assertNotIn("Odd Pad", names)          # routed as in the template, across folders
-        self.assertNotIn("Sine Bass", names)        # in its group's folder
-        self.assertNotIn("Hidden One", names)
-        self.assertNotIn("12k_SYNTH BASS DRY", names)
+    def test_only_new_tracks_sent_to_another_family_move(self):
+        moves = plan(self.project, self.where)
+        self.assertEqual([(m["name"], m["dest"]) for m in moves],
+                         [("Piano Plucky", self.pn), ("Piano Gongs", self.pn)])
+        self.assertEqual(moves[0]["src"], ("PERC", "ORCHESTRAL", "CINEPERC"))
 
     def test_without_the_template_only_loose_tracks(self):
-        self.assertEqual(plan(self.p), [])
-
-
-class CinePercTests(unittest.TestCase):
-    """4m-something: Bowed Glock, Piano Plucky and Piano Gongs, new audio tracks made in
-    PERC › ORCHESTRAL › CINEPERC; the two pianos now go to 06a_PIANO DRY."""
-
-    def test_the_pianos_go_to_the_piano_folder(self):
-        cp, pn = ("PERC", "ORCHESTRAL", "CINEPERC"), ("HARP & PIANO", "PIANO")
-        tracks = [{"name": n, "path": p, "at": i, "group": g} for i, (n, p, g) in enumerate([
-            ("CP Vibes", cp, "03c_PERC TUNED DRY"), ("03c_PERC TUNED DRY", ("PERC",), None),
-            ("Bowed Glock", cp, "03c_PERC TUNED DRY"), ("Piano Plucky", cp, "06a_PIANO DRY"),
-            ("Piano Gongs", cp, "06a_PIANO DRY"), ("Sketch Piano I", pn, "06a_PIANO DRY"),
-            ("06a_PIANO DRY", pn, None), ("06_PIANO ALL", pn, None)])]
-        folders = [{"path": p, "at": 0, "end": 99} for p in
-                   [("PERC",), ("PERC", "ORCHESTRAL"), cp, ("HARP & PIANO",), pn]]
-        tmpl = {"CP Vibes": ["03c_PERC TUNED DRY"], "Sketch Piano I": ["06a_PIANO DRY"]}
-        moves = plan({"folders": folders, "tracks": tracks}, tmpl)
-        self.assertEqual([(m["name"], m["dest"], m["src"]) for m in moves],
-                         [("Piano Plucky", pn, cp), ("Piano Gongs", pn, cp)])
-
-
-class TemplateFolderTests(unittest.TestCase):
-    """4m42: CP Celeste (disabled, no output record in the template) and the D2 kit, kept by
-    the template in DMG 2 though routed to ORCHESTRAL's groups, stay; the new pianos move."""
-
-    def test_template_tracks_where_the_template_keeps_them_stay(self):
-        cp, pn, dmg = ("PERC", "ORCHESTRAL", "CINEPERC"), ("HARP & PIANO", "PIANO"), ("PERC", "ETHNIC PERC", "DMG 2")
-        tracks = [{"name": n, "path": p, "at": i, "group": g} for i, (n, p, g) in enumerate([
-            ("CP Celeste", cp, "01d_WW SHORTS DRY"), ("Piano Plucky", cp, "06a_PIANO DRY"),
-            ("D2 Cassa-BDrum", dmg, "03a_BASS DRUMS DRY"), ("CP Vibes", cp, "06a_PIANO DRY"),
-            ("01d_WW SHORTS DRY", ("WW",), None), ("03a_BASS DRUMS DRY", ("PERC", "ORCHESTRAL"), None),
-            ("06a_PIANO DRY", pn, None)])]
-        folders = [{"path": p, "at": 0, "end": 99} for p in
-                   [("WW",), ("PERC",), ("PERC", "ORCHESTRAL"), cp, ("PERC", "ETHNIC PERC"), dmg,
-                    ("HARP & PIANO",), pn]]
-        routes = {"D2 Cassa-BDrum": ["03a_BASS DRUMS DRY"], "CP Vibes": ["03c_PERC TUNED DRY"]}
-        where = {"CP Celeste": [list(cp)], "D2 Cassa-BDrum": [list(dmg)], "CP Vibes": [list(cp)]}
-        moves = plan({"folders": folders, "tracks": tracks}, routes, where)
-        self.assertEqual([m["name"] for m in moves], ["Piano Plucky", "CP Vibes"])   # Vibes re-routed
-
-
-class SameFamilyTests(unittest.TestCase):
-    """4m42 --why: the D2 kit (not in the template) in PERC › ETHNIC PERC › DMG 2 sends to
-    ORCHESTRAL's groups: same family, stays. CP Celeste re-routed to WW SHORTS and the new
-    pianos to 06a: another family, they move."""
-
-    def test_only_tracks_sent_to_another_family_move(self):
-        orch, cp, dmg = ("PERC", "ORCHESTRAL"), ("PERC", "ORCHESTRAL", "CINEPERC"), ("PERC", "ETHNIC PERC", "DMG 2")
-        pn = ("HARP & PIANO", "PIANO")
-        tracks = [{"name": n, "path": p, "at": i, "group": g} for i, (n, p, g) in enumerate([
-            ("D2 Cassa-BDrum", dmg, "03a_BASS DRUMS DRY"), ("D2 Trash Can-Lid", dmg, "03e_METALS LOW DRY"),
-            ("CP Celeste", cp, "01d_WW SHORTS DRY"), ("Piano Plucky", cp, "06a_PIANO DRY"),
-            ("03a_BASS DRUMS DRY", orch, None), ("03e_METALS LOW DRY", orch, None),
-            ("03h_LOW TUNED ORCH PERC DRY", cp, None),
-            ("01d_WW SHORTS DRY", ("WW",), None), ("06a_PIANO DRY", pn, None)])]
-        folders = [{"path": p, "at": 0, "end": 99} for p in
-                   [("WW",), ("PERC",), orch, cp, ("PERC", "ETHNIC PERC"), dmg, ("HARP & PIANO",), pn]]
-        routes = {"CP Celeste": ["03h_LOW TUNED ORCH PERC DRY"]}
-        where = {"CP Celeste": [list(cp)]}
-        moves = plan({"folders": folders, "tracks": tracks}, routes, where)
-        self.assertEqual([(m["name"], m["dest"]) for m in moves],
-                         [("CP Celeste", ("WW",)), ("Piano Plucky", pn)])
+        self.assertEqual(plan(self.project), [])
 
 
 if __name__ == "__main__":

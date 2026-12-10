@@ -134,18 +134,12 @@ def data_folders(project: dict, rows: list[dict]) -> set[tuple]:
     return out
 
 
-def plan(project: dict, template: dict | None = None, where: dict | None = None) -> list[dict]:
+def plan(project: dict, where: dict | None = None) -> list[dict]:
     """The loose tracks below the folders, in list order, each with "dest" (a folder path, or
-    None to leave it) and "why", "src" None. With `template` (cpr_routing.template_records:
-    {name: its outputs in the template}): also the tracks inside a folder whose output now
-    points to a group another folder holds (re-routed while working: a percussion track sent
-    to the piano group), with "src" = the folder they're in. Only tracks whose output differs
-    from the template's track of that name, or that the template hasn't got, so the
-    template's own routing (audited, some of it across folders on purpose) is left alone.
-    where (template_where: {name: the folders the template keeps it in}): a track in a folder
-    where the template keeps one of that name counts only if the template's routing of it is
-    known and differs (disabled template tracks have no output records); any other track counts
-    whenever its output belongs to another folder (new tracks made inside a folder)."""
+    None to leave it), "why" and "src" None. With `where` (template_where: {name: the folders
+    the template keeps it in}): also tracks inside a folder whose output belongs to another
+    top folder (a new piano track made in PERC, sent to 06a_PIANO DRY), "src" = their folder.
+    A track where the template keeps one of that name is never one of them."""
     folders, tracks = project["folders"], project["tracks"]
     if not folders:
         return []
@@ -165,8 +159,8 @@ def plan(project: dict, template: dict | None = None, where: dict | None = None)
 
     out = []
     for t in tracks:
-        if t["path"] and template is not None:
-            m = _misfiled(t, section, family, template, where)
+        if t["path"] and where is not None:
+            m = _misfiled(t, section, family, where)
             if m:
                 out.append(m)
             continue
@@ -194,30 +188,24 @@ def plan(project: dict, template: dict | None = None, where: dict | None = None)
     return out
 
 
-def _misfiled(t, section, family, template, where=None) -> dict | None:
-    """A track inside a folder whose output is a group held by another folder, not as the
-    template has it: its move, else None."""
+def _misfiled(t, section, family, where) -> dict | None:
+    """A track inside a folder whose output belongs to another top folder (family), and that
+    the template doesn't keep in this folder: its move, else None. Only the template's folder
+    layout is used (its routing as read from the file pairs some names with wrong groups)."""
     name, g, src = t["name"], t["group"], t["path"]
     if (t.get("hidden") or not g or SECTION.match(name) or NOT_MUSIC.match(name)
             or cr.UTILITY_TRACK.match(name.strip())):
         return None
-    routes = set(x for x in template.get(name, []) if x)
-    at_home = where is not None and list(src) in where.get(name, [])
-    if g in routes:
-        return None                      # routed as in the template, wherever it sits
-    if at_home and not routes:
-        return None                      # the template's track where the template keeps it
+    if list(src) in where.get(name, []):
+        return None                      # where the template keeps it: its routing isn't Sort's job
     m = SECTION.match(g)
     if not m:
         return None
-    # within its family it stays: library folders (PERC › ETHNIC PERC › DMG 2) send to the
-    # family's section groups (03a … in PERC › ORCHESTRAL) on purpose. Only a track sent to
-    # another family's group (a piano track in a percussion folder) is in the wrong folder.
     dest = section.get(m.group(1) + m.group(2)) if m.group(2) else family.get(m.group(1))
     if not dest or src[:len(dest)] == dest:
         return None                      # no folder for it, or already in it
     if src[0] == dest[0]:
-        return None                      # same top folder (family): where you keep it
+        return None                      # same top folder (family): a library folder of it
     return {"name": name, "at": t["at"], "group": g, "dest": dest, "src": src,
             "why": f"{g}, now in {' › '.join(src)}"}
 
@@ -266,15 +254,13 @@ def default_template() -> Path:
 
 
 def _template():
-    """(template routing, template folders), or (None, None) without the template."""
+    """The template's folder layout (template_where), or None without the template."""
     try:
         t = template_file() if template_file else default_template()
-        if not t.exists():
-            return None, None
-        return cr.template_records(t), template_where(t)
+        return template_where(t) if t.exists() else None
     except Exception as e:
         print(f"[sort] template: {e}")
-        return None, None                # no template: loose tracks only
+        return None                      # no template: loose tracks only
 
 
 def summary(moves: list[dict]) -> str:
@@ -287,11 +273,11 @@ def summary(moves: list[dict]) -> str:
 def plan_for(cpr: Path) -> list[dict]:
     """The plan for a saved project; instant if prepare() already did it for this save."""
     cpr = Path(cpr)
-    tmpl, where = _template()
-    key = (str(cpr), cpr.stat().st_mtime_ns, tmpl is not None)
+    where = _template()
+    key = (str(cpr), cpr.stat().st_mtime_ns, where is not None)
     if key not in _ready:
-        moves = plan(read(cpr.read_bytes()), tmpl, where)
-        if tmpl is None:
+        moves = plan(read(cpr.read_bytes()), where)
+        if where is None:
             print(f"[sort] {cpr.name}: template not found, tracks in the wrong folder not looked for")
         _ready.clear()                   # keep only the latest
         _ready[key] = moves
@@ -336,11 +322,9 @@ if __name__ == "__main__":
     print(describe(moves))
     if "--why" in sys.argv:              # what the template says about each listed track
         t = template_file() if template_file else default_template()
-        routes, where = _template()
-        print(f"\ntemplate: {t} ({'found' if t.exists() else 'NOT FOUND'})")
-        print(f"template routing: {len(routes or {})} tracks · template folders: {len(where or {})} names")
+        where = _template()
+        print(f"\ntemplate: {t} ({'found' if t.exists() else 'NOT FOUND'}), {len(where or {})} names")
         for m in moves:
             if m.get("src"):
                 print(f"\n{m['name']}\n  here:  {' › '.join(m['src'])} → {m['group']}"
-                      f"\n  template routing: {(routes or {}).get(m['name'])}"
-                      f"\n  template folders: {(where or {}).get(m['name'])}")
+                      f"\n  template keeps it in: {(where or {}).get(m['name'])}")

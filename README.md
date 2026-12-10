@@ -117,14 +117,14 @@ SYNTH PAD & LEAD, `06a_PIANO DRY` means HARP & PIANO › PIANO. A family bus
 (`13_BAND ALL`) goes to that family's folder (BAND). If the template has a track of the
 same name in exactly one subfolder of that folder, it goes there. Tracks to Stereo Out, to
 nothing, or to a family with no folder (`14_ETHNIC ALL`) stay. Tracks already inside a
-folder are listed too when you've re-routed them since the template to a group another folder
-holds (a percussion track now sent to the piano group: "06a_PIANO DRY · from PERC"); the
-template's own routing, some of it across folders on purpose, is left alone, and so is a
-track whose output matches its template namesake. Only a move to another top folder (family)
-counts: a percussion track in a library folder (PERC › ETHNIC PERC › DMG 2) sending to
-PERC › ORCHESTRAL's groups stays. `python3 folder_plan.py --why` (the open project) shows the
-plan and what the template says about each track. Sort opens that folder, hides its other
-tracks for the moment and drags the track across (2026-12-10). Command line:
+folder are listed too when their output belongs to another top folder (family) and the
+template doesn't keep a track of that name in that folder: a new audio track made in PERC ›
+ORCHESTRAL › CINEPERC and sent to 06a_PIANO DRY goes to HARP & PIANO › PIANO ("06a_PIANO DRY ·
+from CINEPERC"). Template tracks where the template keeps them are never moved, and a track in
+a library folder of its own family (PERC › ETHNIC PERC › DMG 2 sending to PERC › ORCHESTRAL's
+groups) stays. Only the template's folder layout is used, not its routing. Sort opens that
+folder, hides its other tracks for the moment and drags the track across.
+`python3 folder_plan.py --why` (the open project) shows the plan. Command line:
 `python3 folder_plan.py "/path/to/cue.cpr"` prints the plan.
 
 How it moves them (`folder_sort.py`), for each folder: it folds every folder, opens the
