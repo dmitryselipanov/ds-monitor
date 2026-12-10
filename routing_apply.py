@@ -313,10 +313,16 @@ def fix_one(ui, cmd, track: str, target: str, now, note=lambda s: None) -> str:
     if win is None:
         raise Skip("its Channel Settings didn't open (is ⌥E still Edit Channel Settings?)")
     try:
-        found, s = ui.read(win, (0, 0, win["kCGWindowBounds"]["Width"], TOP_ROW[1] + 10))
         nows = [now] if isinstance(now, str) else list(now or [])
-        field = output_field(found, s, target) or next(
-            (f for f in (output_field(found, s, n) for n in nows) if f), None) or output_field(found, s)
+        field = None
+        for i in range(10):                      # a window just opened may not be drawn yet
+            if i:
+                time.sleep(0.15)
+            found, s = ui.read(win, (0, 0, win["kCGWindowBounds"]["Width"], TOP_ROW[1] + 10))
+            field = output_field(found, s, target) or next(
+                (f for f in (output_field(found, s, n) for n in nows) if f), None) or output_field(found, s)
+            if field is not None:
+                break
         if field is None:
             raise Skip("couldn't find the output field in its Channel Settings")
         if reads_as(field[0], target):           # fixed already (by hand, or a run before)

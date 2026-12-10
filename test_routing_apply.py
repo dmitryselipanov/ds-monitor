@@ -329,3 +329,17 @@ class PauseRunTests(RunTests):
         self.assertEqual((out["changed"], out["left"]), (["Sketch Piano I"], []))
         self.assertFalse(any("trying once more" in n for n in notes))
         self.assertFalse(ui.open)
+
+
+class SlowWindowTests(FixOneTests):
+    def test_window_not_drawn_yet_on_the_first_reads(self):
+        ui = FakeCubase()
+        real = ui.read
+        state = {"n": 0}
+        def read(w, area=None):
+            if w is ui.win and state["n"] < 3:        # blank for the first three looks
+                state["n"] += 1
+                return [], 2.0
+            return real(w, area)
+        ui.read = read
+        self.assertEqual(self.run_fix(ui, cmd=RemoteCommands(ui)), "changed")

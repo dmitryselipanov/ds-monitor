@@ -88,3 +88,23 @@ class ChannelSettingsCommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SendTests(unittest.TestCase):
+    def test_edit_channel_settings_is_a_press_only(self):
+        import sys, types
+        from unittest import mock
+        sent = []
+        class Out:
+            def get_ports(self): return ["IAC Driver DS Commands"]
+            def open_port(self, i): pass
+            def send_message(self, m): sent.append(m)
+        fake = types.ModuleType("rtmidi"); fake.MidiOut = Out
+        with mock.patch.dict(sys.modules, {"rtmidi": fake}):
+            import cubase_commands as cc
+            c = cc.Commands()
+            c.run(cc.CHANNEL_SETTINGS, wait=0)
+            self.assertEqual(sent, [[0xBF, 5, 127]])          # a release would toggle it back
+            sent.clear()
+            c.run(cc.FOLD_ALL, wait=0)
+            self.assertEqual(sent, [[0xBF, 1, 127], [0xBF, 1, 0]])

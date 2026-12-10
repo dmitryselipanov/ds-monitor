@@ -169,8 +169,11 @@ class Commands:
     def run(self, name: str, wait: float = 0.6):
         cc = {**COMMANDS, **CUBASE_COMMANDS}[name]
         self.out.send_message([0xB0 | CHANNEL, cc, 127])
-        time.sleep(0.02)
-        self.out.send_message([0xB0 | CHANNEL, cc, 0])
+        if name not in CUBASE_COMMANDS:
+            # the presets don't mind a release; a Cubase command that toggles (Edit Channel
+            # Settings) takes the release as a second press and opens the window again
+            time.sleep(0.02)
+            self.out.send_message([0xB0 | CHANNEL, cc, 0])
         time.sleep(wait)               # Cubase applies remote commands with a short delay
 
     def close(self):

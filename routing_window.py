@@ -44,7 +44,7 @@ SUGGEST_W = 220     # right-hand column: the output it should get (text, or a me
 CHECK_W = 24        # the tick box in front of a fixable row
 MIN_FIX_W = 600     # narrowest the window can be with the Fix Outputs column
 PICK = "Pick a group…"
-SET_TICKED = "Set ticked to…"
+SET_TICKED = "Group for ticked rows…"
 
 _open = []          # panels and their controllers, kept so they aren't garbage-collected
 
@@ -164,7 +164,7 @@ class _RoutingController(NSObject):
         self.refresh()
 
     def setTicked_(self, sender):
-        """The Set ticked to… menu: that group for every ticked row."""
+        """The Group for ticked rows… menu: that group for every ticked row."""
         t = str(sender.titleOfSelectedItem() or "")
         if t and t != SET_TICKED:
             for it, on in zip(self.items, self.picker.on):
@@ -563,7 +563,7 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         batch.addItemsWithTitles_([SET_TICKED] + sorted(every))
         batch.setTarget_(ctl)
         batch.setAction_("setTicked:")
-        batch.setToolTip_("One group for every ticked row")
+        batch.setToolTip_("Pick a group here to give it to every ticked row at once")
         batch.setAutoresizingMask_(NSViewMinXMargin)
         bg.addSubview_(batch)
     status.setAutoresizingMask_(NSViewWidthSizable)
