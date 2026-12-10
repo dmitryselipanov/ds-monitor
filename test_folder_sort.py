@@ -83,6 +83,14 @@ class FakeCubase:
             for f in list(self.hidden_folders):
                 if f[-1] in p.get("show_names", ()):
                     self.hidden_folders.discard(f)
+        elif name == cc.SELECT and p.get("select_shows") is not None:
+            shows = set(p["select_shows"])              # the Select preset showing tracks
+            for t in self.tracks:
+                if t["name"] in shows:
+                    t["hidden"] = False
+            for f in list(self.hidden_folders):
+                if f[-1] in shows:
+                    self.hidden_folders.discard(f)
 
 
 SD = "SYNTHETICS & DESIGN"
@@ -322,8 +330,9 @@ class EndingTests(unittest.TestCase):
         hide = next(i for i in range(last_open, len(seen)) if seen[i][0] == cc.SHOW)
         self.assertIs(seen[hide][1].get("hide_inactive"), True)
         self.assertEqual(seen[last_open][1], seen[hide][1])
-        self.assertEqual(seen[-1][0], cc.SHOW)          # then every folder shown again
-        self.assertIn("BAND", seen[-1][1].get("show_names", ()))
+        self.assertEqual(seen[-1][0], cc.SELECT)        # then every folder shown again,
+        self.assertEqual(seen[-1][1], seen[hide][1])    # from the same write
+        self.assertIn("BAND", seen[-1][1].get("select_shows", ()))
         self.assert_view()
 
     def test_done_again_when_cubase_missed_the_open(self):
@@ -339,6 +348,36 @@ class EndingTests(unittest.TestCase):
         out = self.t.run_sort(open_after=self.data)
         self.assertEqual(out["stopped"], "")
         self.assert_view()
+
+
+    def test_done_again_when_channels_stay(self):
+        """1,846 tracks: Cubase ran a later step before hiding the channels. Re-sent, not
+        rewritten."""
+        real = self.ui.run
+        missed = {"n": 0}
+        writes = []
+        realw = self.ui.write_presets
+        def write(**names):
+            writes.append(names)
+            realw(**names)
+        def run(name, wait=0):
+            if name == cc.SHOW and self.ui.presets.get("hide_inactive") and missed["n"] == 0:
+                missed["n"] = 1
+                return
+            real(name, wait)
+        self.ui.run, self.ui.write_presets = run, write
+        self.ui.screen = 40
+        out = self.t.run_sort(open_after=self.data)
+        self.assertEqual(out["stopped"], "")
+        self.assertEqual(sum(1 for w in writes if w.get("hide_inactive")), 1)
+        self.assert_view()
+
+    def test_no_export_keeps_the_folders_open_on_screen(self):
+        ui = self.ui
+        ui.screen = 60
+        ui.folders[("STRINGS",)] = ui.folders[("STRINGS", "S+A PRIM")] = True
+        self.t.run_sort(open_after=None)
+        self.assertTrue(ui.folders[("STRINGS", "S+A PRIM")])
 
 
 class OpenOnScreenTests(unittest.TestCase):
@@ -377,3 +416,39 @@ class RoutedElsewhereSortTests(unittest.TestCase):
         self.assertLess(pad.index("Shaker"), pad.index("12l_SYNTH PADS LOW DRY"))   # above the groups
         self.assertEqual([x["name"] for x in ui.tracks if x["hidden"] and not x["name"][:2].isdigit()
                           and not x.get("disabled")], [])
+
+    def test_channels_of_the_folders_above_are_out_of_the_way(self):
+        """4m42: opening CINEPERC opened ORCHESTRAL, whose ~45 channels pushed HARP & PIANO off
+        screen ("isn't on screen"). The folders above src and dest have theirs hidden too."""
+        t = ChannelsAndOpenFoldersTests()
+        t.setUp()
+        ui = t.ui
+        ui.screen = 20
+        chans = [{"name": f"12{chr(97 + i % 26)}{i}_SD CHANNEL", "path": (SD,), "hidden": False}
+                 for i in range(30)]
+        ui.tracks[:0] = chans + [{"name": "Piano Plucky", "path": (SD, "SYNTH BASS"), "hidden": False}]
+        t.project = {"tracks": [{"name": x["name"], "path": x["path"], "hidden": x["hidden"]}
+                                for x in ui.tracks], "folders": [{"path": f} for f in FOLDERS]}
+        t.moves = [{"name": "Piano Plucky", "dest": ("STRINGS", "S+A PRIM"),
+                    "src": (SD, "SYNTH BASS"), "why": ""}]
+        out = t.run_sort()
+        self.assertIn("Piano Plucky", out["moved"], out)
+        where = {x["name"]: x["path"] for x in ui.tracks}
+        self.assertEqual(where["Piano Plucky"], ("STRINGS", "S+A PRIM"))
+
+    def test_never_dropped_below_the_channels(self):
+        """D2 Snares went to the folder's end, below its channels, when the first channel
+        wasn't on screen: now it's left where it is, with the reason."""
+        t = ChannelsAndOpenFoldersTests()
+        t.setUp()
+        ui = t.ui
+        ui.screen = 20
+        t.project = {"tracks": [{"name": x["name"], "path": x["path"], "hidden": x["hidden"]}
+                                for x in ui.tracks], "folders": [{"path": f} for f in FOLDERS]}
+        t.moves = [{"name": "Pad 0", "dest": PAD, "src": None, "why": ""}]
+        real = ui.rows
+        ui.rows = lambda wait=0: [r for r in real(wait) if not r["name"].startswith("12l")]
+        out = t.run_sort()
+        self.assertNotIn("Pad 0", out["moved"])
+        self.assertIsNone({x["name"]: x["path"] for x in ui.tracks}["Pad 0"])
+        self.assertTrue(any("12l" in why for n, why in out["left"]), out)

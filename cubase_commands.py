@@ -115,10 +115,13 @@ def hide_inactive_filter():
 
 
 def binaries(open_names=(), show_names=(), select_names=(), hide_names=(), hide_media=None,
-             hide_inactive=False) -> dict[str, bytes]:
+             hide_inactive=False, select_shows=None) -> dict[str, bytes]:
     """hide_names: the Show preset hides those tracks instead (same CC, so nothing new to set
     up in Cubase); Sort into Folders hides the other loose tracks while it moves one folder's.
-    hide_media: it hides every channel of that media type (GROUP_MEDIA, FX_MEDIA)."""
+    hide_media: it hides every channel of that media type (GROUP_MEDIA, FX_MEDIA).
+    select_shows: the Select preset shows those tracks instead of selecting (Sort's last step:
+    the folders shown again after the Show preset hid inactive tracks, both from one write, so
+    no preset file changes while Cubase still has commands to run)."""
     every_track = [B.token(LEFT), B.container_type_is(0), B.token(RIGHT)]
     if hide_inactive:                   # the Show preset hides disabled tracks, groups and FX
         visibility = (B.track_op(VISIBILITY, HIDE_VALUE), hide_inactive_filter())
@@ -134,7 +137,9 @@ def binaries(open_names=(), show_names=(), select_names=(), hide_names=(), hide_
         OPEN: B.encode([B.track_op(OPEN_FOLDER, OPEN_VALUE, value2=(0, 1, 0))],
                        _names(open_names), TRANSFORM),
         SHOW: B.encode([visibility[0]], visibility[1], TRANSFORM),
-        SELECT: B.encode([_select_action()], _names(select_names), SELECT_PROCESS),
+        SELECT: (B.encode([B.track_op(VISIBILITY, SHOW_VALUE)], _names(select_shows), TRANSFORM)
+                 if select_shows is not None else
+                 B.encode([_select_action()], _names(select_names), SELECT_PROCESS)),
     }
 
 
