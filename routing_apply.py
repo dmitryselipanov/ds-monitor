@@ -8,9 +8,11 @@ right of the arrow, and a routing list that opens as a window of its own with a 
   3. check the window's title names the track, and its output field shows the output Check
      Routing reported (another track of the same name would show something else: left alone)
   4. click the output field, click the list's search box, type the group's name
-  5. click that group's row under "Group" (exactly that name, nothing else)
+  5. Return when that group is the only entry left, else a click on its row under "Group"
   6. read the output field again: it must show the new group; then close the window
-Rules (like the other screen tools): it never presses Return, Tab or Esc; typing happens only
+Rules (like the other screen tools): it never presses Tab or Esc, and Return only in the
+routing list once its search shows nothing but the target group (Return there picks the
+highlighted entry, as by hand: a click on the row didn't take, 2026-12-10); typing happens only
 after the search box was clicked; it stops if the mouse is moved, Cubase leaves the front or
 a window isn't what it should be. Sends aren't touched. Cubase's Undo takes a change back.
 
@@ -235,7 +237,7 @@ class Cubase:
         Q = self.Q
         for ch in text:
             if ch in "\r\n\t\x1b":
-                continue                         # never Return, Tab or Esc
+                continue                         # no Return, Tab or Esc while typing
             self.guard()
             for down in (True, False):
                 e = Q.CGEventCreateKeyboardEvent(None, 0, down)
@@ -244,6 +246,17 @@ class Cubase:
                 Q.CGEventPost(Q.kCGHIDEventTap, e)
             time.sleep(0.01)
         time.sleep(0.25)                         # let the list filter
+
+    def press_return(self):
+        """Return, to Cubase only: used just in the routing list (see the rules above)."""
+        Q = self.Q
+        self.guard()
+        for down in (True, False):
+            e = Q.CGEventCreateKeyboardEvent(None, 36, down)
+            Q.CGEventSetFlags(e, 0)
+            Q.CGEventPostToPid(self.pid, e)
+            time.sleep(0.03)
+        time.sleep(0.15)
 
     def shortcut(self, keycode, mod):
         """Dmitry's own shortcut, sent to Cubase only."""
@@ -301,8 +314,12 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
             time.sleep(0.3)
         if not reads_as(typed, target):
             raise Stop(f'Typed "{target}" but the search box reads "{typed}". Close the list (click away).')
-        row = pick_row(list_rows(found, ls), target)
-        ui.click_box(lst, row["box"], ls)
+        rows = list_rows(found, ls)
+        row = pick_row(rows, target)
+        if len(rows) == 1:
+            ui.press_return()                    # picks the highlighted (only) entry
+        else:
+            ui.click_box(lst, row["box"], ls)
         gone = ui.wait_window(lambda w: w["kCGWindowNumber"] == lst["kCGWindowNumber"], 0.1) is None
         if not gone:
             time.sleep(0.4)

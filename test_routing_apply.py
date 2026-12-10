@@ -85,6 +85,9 @@ class FakeCubase:
             return found, 2.0
         found, _, _ = load("routing_list_12m.txt" if self.typed else "routing_list_open.txt")
         found = [(self.typed if t == "12m" else t, c, b) for t, c, b in found]
+        if self.typed:                           # Cubase keeps the entries containing the text
+            found = [f for f in found if f[0] == self.typed or f[0] in ("X", "Group", "Effect")
+                     or self.typed.lower() in f[0].lower()]
         return found, 2.0
 
     def click_at(self, w, x, y):
@@ -102,6 +105,11 @@ class FakeCubase:
 
     def type(self, text):
         self.typed = text
+
+    def press_return(self):
+        self.returned = True
+        if self.listing and self.typed:          # picks the highlighted first entry
+            self.output, self.listing = self.typed, False
 
 
 class FakeCommands:
@@ -123,6 +131,7 @@ class FixOneTests(unittest.TestCase):
         self.assertEqual(ui.output, "12m_SYNTH PADS HIGH DRY")
         self.assertFalse(ui.open)
         self.assertIn((196, 120, 26), ui.clicks)          # clicked the search box before typing
+        self.assertTrue(getattr(ui, "returned", False))   # only the target left: Return picks it
 
     def test_another_track_of_that_name_is_left_alone(self):
         ui = FakeCubase(output="06a_PIANO DRY")
