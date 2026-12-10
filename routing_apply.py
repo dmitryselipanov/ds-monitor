@@ -58,7 +58,7 @@ def is_settings_window(title: str, track: str) -> bool:
 
 def reads_as(read: str, name: str) -> bool:
     """Does the field's text show `name`? Long names are cut short in the field."""
-    a, b = key(read), key(name)
+    a, b = fold(read), fold(name)
     if not a or not b:
         return False
     if a == b or (len(a) >= 8 and b.startswith(a)):
@@ -66,7 +66,7 @@ def reads_as(read: str, name: str) -> bool:
     return difflib.SequenceMatcher(None, a, b).ratio() >= 0.9
 
 
-def output_field(found, scale: float, now: str | None = None):
+def output_field(found, scale: float, now: str | None = None, near_x: float | None = None):
     """The output field among the window's text: (text, conf, (x, y, w, h)) or None. The routing
     row holds the input field, an arrow, the output field and the next channel's name; the one
     showing `now` (the output Check Routing reported) wins, else the item after the arrow."""
@@ -76,6 +76,10 @@ def output_field(found, scale: float, now: str | None = None):
         hits = [f for f in row if reads_as(f[0], now)]
         if len(hits) == 1:
             return hits[0]
+    if near_x is not None:                     # where the field was read before
+        near = [f for f in row if abs(f[2][0] - near_x) <= 30 * scale]
+        if near:
+            return min(near, key=lambda f: abs(f[2][0] - near_x))
     for i, f in enumerate(row):
         if f[0].strip() in ("→", "->", "⟶") and i + 1 < len(row):
             return row[i + 1]
@@ -294,13 +298,17 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
     """Change `track`'s output to `target`. Returns what happened; raises Skip or Stop."""
     import cubase_commands
     before = {w["kCGWindowNumber"] for w in ui.windows()}
-    for w in ui.windows():                       # one left open from before would be ambiguous
-        if is_settings_window(str(w.get("kCGWindowName", "")), track):
-            raise Skip("its Channel Settings window is already open: close it and try again")
-    cubase_commands.write_presets(select_names=[track])
-    cmd.run(cubase_commands.SELECT, wait=0.35)
-    ui.shortcut(*OPEN_KEY)
-    win = ui.wait_window(lambda w: is_settings_window(str(w.get("kCGWindowName", "")), track))
+    mine = lambda w: is_settings_window(str(w.get("kCGWindowName", "")), track)
+    # its Channel Settings left open (by hand, or by a run that stopped): use that one
+    win = next((w for w in ui.windows() if mine(w)), None)
+    if win is None:
+        cubase_commands.write_presets(select_names=[track])
+        cmd.run(cubase_commands.SELECT, wait=0.35)
+        for _ in range(2):                       # once more if Cubase missed the shortcut
+            ui.shortcut(*OPEN_KEY)
+            win = ui.wait_window(mine)
+            if win is not None:
+                break
     if win is None:
         raise Skip("its Channel Settings didn't open (is ⌥E still Edit Channel Settings?)")
     try:
@@ -334,13 +342,21 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
             ui.press_return()
         else:
             ui.click_box(lst, pick_row(rows, target)["box"], ls)
-        gone = ui.wait_window(lambda w: w["kCGWindowNumber"] == lst["kCGWindowNumber"], 0.1) is None
-        if not gone:
-            time.sleep(0.4)
-        found, s = ui.read(win, (0, 0, win["kCGWindowBounds"]["Width"], TOP_ROW[1] + 10))
-        field = output_field(found, s, target)
-        if field is None or not reads_as(field[0], target):
-            raise Stop(f'Picked "{target}" but the output field reads "{field[0] if field else "?"}". Check it in Cubase.')
+        for _ in range(30):                      # until the list has closed
+            if not any(w["kCGWindowNumber"] == lst["kCGWindowNumber"] for w in ui.windows()):
+                break
+            time.sleep(0.05)
+        where = field[2][0]
+        read = "?"
+        for _ in range(5):                       # the field can take a moment to redraw
+            time.sleep(0.2)
+            found, s = ui.read(win, (0, 0, win["kCGWindowBounds"]["Width"], TOP_ROW[1] + 10))
+            now_field = output_field(found, s, target, near_x=where)
+            read = now_field[0] if now_field else "?"
+            if now_field and reads_as(read, target):
+                break
+        else:
+            raise Stop(f'Picked "{target}" but the output field reads "{read}". Check it in Cubase.')
         note(f"{track} → {target}")
         return "changed"
     finally:

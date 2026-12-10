@@ -175,6 +175,28 @@ class FixOneTests(unittest.TestCase):
             self.run_fix(ui, target="99z_NOWHERE DRY")
         self.assertFalse(ui.open)
 
+    def test_uses_its_settings_window_left_open(self):
+        ui = FakeCubase()
+        ui.open = True
+        ui.shortcut = lambda *k: self.fail("shouldn't open it again")
+        self.assertEqual(self.run_fix(ui), "changed")
+        self.assertFalse(ui.open)
+
+    def test_field_read_misread_after_the_change(self):
+        ui = FakeCubase()
+        real = ui.read
+        def read(w, area=None):
+            if w is ui.lst and ui.typed:       # Cubase's search leaves the one group
+                return [(ui.typed, 1.0, (73, 42, 0, 16)), ("Effect", 1.0, (102, 207, 0, 16)),
+                        ("O6a_PIANO DRY", 1.0, (141, 241, 0, 16))], 2.0
+            found, sc = real(w, area)
+            if w is ui.win and ui.output != "Stereo Out":
+                found = [("O6a_PIANO DRY" if t == ui.output else t, c, b) for t, c, b in found]
+                found = [f for f in found if f[0] != "→"]          # arrow not read this time
+            return found, sc
+        ui.read = read
+        self.assertEqual(self.run_fix(ui, target="06a_PIANO DRY"), "changed")
+
     def test_already_there(self):
         ui = FakeCubase(output="12m_SYNTH PADS HIGH DRY")
         self.assertEqual(self.run_fix(ui, now=None), "already there")
