@@ -180,6 +180,8 @@ class _RoutingController(NSObject):
             sender.setEnabled_(False)
             self.status.setStringValue_("Stopping…")
             return
+        import organise_window
+        organise_window.select(organise_window.ROUTING)
         fixes = self.chosen()
         if not fixes:
             return
@@ -251,19 +253,20 @@ class _RoutingController(NSObject):
         if r["stopped"]:
             text = f"Stopped, {text}. {r['stopped']}"
         elif done:
-            text += ". Save in Cubase, then Check Again."
+            text += "."
         self.status.setTextColor_(NSColor.systemOrangeColor() if r["stopped"] or why
                                   else NSColor.secondaryLabelColor())
         self.status.setStringValue_(text)
         self.status.setToolTip_("\n".join([text] + [f"{n}: {w}" for n, w in why.items()]))
         self.log(f"[routing] fix outputs: {text}" + "".join(f"; {n}: {w}" for n, w in why.items()))
         self.refresh()
+        self.fixed = getattr(self, "fixed", set()) | done
+        left = max(0, getattr(self, "n_issues", 0) - len(self.fixed))
+        import organise_window as ow
+        ow.set_label(ow.ROUTING, ow.badge(ow.ROUTING, left, ok=not left))
+        if r["changed"] and not r["stopped"]:
+            ow.outputs_fixed(len(r["changed"]))        # on to Sort: Save & Rescan
 
-    def windowWillClose_(self, note):
-        for i, (panel, ctl) in enumerate(_open):
-            if ctl is self:
-                _open.pop(i)
-                break
 
 
 class _FixList(_Flipped):
@@ -324,8 +327,8 @@ class _FixList(_Flipped):
 
 
 def close_all():
-    for panel, _ in list(_open):
-        panel.close()
+    import organise_window
+    organise_window.close()
 
 
 def _hint_h(hint: str) -> int:
@@ -450,61 +453,28 @@ def _list_view(groups, w, fix_of=None, ctl=None):
 
 
 def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, recheck=None,
-         fixes: list[dict] | None = None, log=None):
-    """Open (or replace) the result window for `project`. recheck: called by Check Again.
-    fixes: routing_fix.fixes_for(issues …), in the same order, for the Fix Outputs column."""
-    close_all()
+         fixes: list[dict] | None = None, log=None, select=True):
+    """Fill the Routing tab of the Routing and Sort panel for `project` (organise_window).
+    recheck: called by Check Again. fixes: routing_fix.fixes_for(issues …), in the same order,
+    for the Fix Outputs column. select: bring the tab to the front."""
+    import organise_window as ow
     groups = grouped(issues)
     note_h = (16 * (1 + len(note) // 66) + 2) if note else 0
     head_h = TOP + (note_h + 4 if note_h else 0)
     body_h = _place(groups)[1] if groups else 40
     needed = head_h + body_h + 66                      # + the status line and button row
-    style = (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
-             | NSWindowStyleMaskFullSizeContentView)
-    panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-        NSMakeRect(120, 200, WIDTH, needed), style, NSBackingStoreBuffered, False)
-    panel.setTitle_(f"Check Routing: {project}")
-    panel.setTitleVisibility_(NSWindowTitleHidden)
-    panel.setTitlebarAppearsTransparent_(True)
-    panel.setMovableByWindowBackground_(True)
-    panel.setLevel_(NSFloatingWindowLevel)
-    panel.setFloatingPanel_(True)
-    panel.setHidesOnDeactivate_(False)
-    panel.setReleasedWhenClosed_(False)
-    panel.setCollectionBehavior_(NSWindowCollectionBehaviorCanJoinAllSpaces
-                                 | NSWindowCollectionBehaviorFullScreenAuxiliary)
+    _open.clear()
+    panel, bg, w, h = ow.host(ow.ROUTING, project, needed)
+    if recheck:
+        ow._state["recheck"] = recheck
     fixing = bool(fixes)
-    # room for name, where it goes now and the suggestion: a narrower width remembered from
-    # before the Fix Outputs column put those over the tick box and the name
-    min_w = MIN_FIX_W if fixing else 360
-    panel.setMinSize_((min_w, 180))
-    panel.setFrameAutosaveName_("DSCheckRouting")
     ctl = _RoutingController.alloc().initWithText_recheck_(as_text(project, issues, note), recheck)
     ctl.panel = panel
+    ctl.n_issues = len(issues)
     if log:
         ctl.log = log
-    panel.setDelegate_(ctl)
     by_issue = {id(i): f for i, f in zip(issues, fixes or [])}
     fix_of = (lambda r: by_issue.get(id(r))) if fixes else None
-
-    screen = panel.screen() or NSScreen.mainScreen()
-    if screen is not None:                             # whole list, up to the screen's height
-        vis, f = screen.visibleFrame(), panel.frame()
-        title_bar = f.size.height - panel.contentRectForFrameRect_(f).size.height
-        hgt = min(needed + title_bar, vis.size.height)
-        top_edge = min(f.origin.y + f.size.height, vis.origin.y + vis.size.height)
-        y = max(vis.origin.y, top_edge - hgt)
-        wid = min(max(f.size.width, WIDTH if fixing else min_w), vis.size.width)
-        x = min(f.origin.x, vis.origin.x + vis.size.width - wid)
-        panel.setFrame_display_(NSMakeRect(x, y, wid, hgt), True)
-
-    content = panel.contentRectForFrameRect_(panel.frame())
-    w, h = content.size.width, content.size.height
-    bg = NSVisualEffectView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
-    bg.setMaterial_(NSVisualEffectMaterialHUDWindow)
-    bg.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
-    bg.setState_(NSVisualEffectStateActive)
-    panel.setContentView_(bg)
 
     title = _text(project, NSMakeRect(PAD, h - 58, w - 2 * PAD - 80, 24), size=18, weight=NSFontWeightBold)
     title.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
@@ -536,7 +506,6 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
 
     # bottom row: Check Again (save in Cubase first) and Done
     done = NSButton.buttonWithTitle_target_action_("Done", panel, "performClose:")
-    done.setKeyEquivalent_("\r")
     done.setFrame_(NSMakeRect(w - PAD - 90, 12, 90, 28))
     done.setAutoresizingMask_(NSViewMinXMargin)
     bg.addSubview_(done)
@@ -588,6 +557,38 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
 
     ctl.refresh()
     _open.append((panel, ctl))
-    NSApp.activateIgnoringOtherApps_(True)
-    panel.makeKeyAndOrderFront_(None)
+    n = len(issues)
+    ow.set_label(ow.ROUTING, ow.badge(ow.ROUTING, n, ok=not n))
+    if select:
+        ow.select(ow.ROUTING)
+    ow.front()
+    return panel
+
+
+def placeholder(project: str, recheck=None, text: str = "Routing not checked for this cue yet."):
+    """The Routing tab before a check: a line and Check Routing."""
+    import organise_window as ow
+    _open.clear()
+    panel, bg, w, h = ow.host(ow.ROUTING, project, 200)
+    title = _text(project, NSMakeRect(PAD, h - 58, w - 2 * PAD, 24), size=18, weight=NSFontWeightBold)
+    title.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
+    bg.addSubview_(title)
+    sub = _text(text, NSMakeRect(PAD, h - 80, w - 2 * PAD, 16), size=12,
+                color=NSColor.secondaryLabelColor())
+    sub.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
+    bg.addSubview_(sub)
+    recheck = recheck or ow._state.get("recheck")
+    ctl = _RoutingController.alloc().initWithText_recheck_(text, recheck)
+    ctl.panel = panel
+    if recheck:
+        go = NSButton.buttonWithTitle_target_action_("Check Routing", ctl, "checkAgain:")
+        go.setFrame_(NSMakeRect(PAD, 12, 150, 28))
+        bg.addSubview_(go)
+    done = NSButton.buttonWithTitle_target_action_("Done", panel, "performClose:")
+    done.setFrame_(NSMakeRect(w - PAD - 90, 12, 90, 28))
+    done.setAutoresizingMask_(NSViewMinXMargin)
+    bg.addSubview_(done)
+    ctl.status = sub
+    _open.append((panel, ctl))
+    ow.set_label(ow.ROUTING, ow.ROUTING)
     return panel

@@ -85,6 +85,23 @@ class ChannelSettingsCommandTests(unittest.TestCase):
         self.assertIn("<category>Mixer</category><action>Edit Channel Settings</action>", x)
         self.assertNotIn("<addr>5</addr>", cc.remote_xml())
 
+    def test_finds_save_on_cmd_s_and_puts_it_on_cc_6(self):
+        import tempfile
+        from pathlib import Path
+        import cubase_commands as cc
+        xml = self.XML.replace('<item><string name="Name" value="Edit"/>',
+                               '<item><string name="Name" value="File"/><list name="Commands" type="list">'
+                               '<item><string name="Name" value="Save"/><string name="Key" value="Cmd+S"/></item>'
+                               '</list></item>\n <item><string name="Name" value="Edit"/>')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "Key Commands.xml"
+            p.write_text(xml, encoding="utf-8")
+            found = cc.find_command(cc.SAVE_KEYS, cc.SAVE_NAME, path=p)
+        self.assertEqual(found, ("File", "Save"))
+        x = cc.remote_xml(("Mixer", "Edit Channel Settings"), found)
+        self.assertIn("<addr>6</addr>", x)
+        self.assertIn("<category>File</category><action>Save</action>", x)
+
 
 if __name__ == "__main__":
     unittest.main()

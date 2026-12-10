@@ -87,6 +87,19 @@ Folder setting: `"track_presets"` in `~/.ds-monitor-config.json` (default
 `~/Library/Application Support/Steinberg/Track Presets`). Code: `trackpreset.py` (file format,
 library rules), `preset_watch.py` (watching, prompt answers), `preset_window.py` (the prompt).
 
+## Routing and Sort: one panel, two tabs (2026-12-10)
+
+Check Routing, Fix Outputs and Sort into Folders share one floating panel
+(`organise_window.py`) with a **Routing | Sort** switch in its title bar; each tab's label
+carries its count (`Routing 5`, `Routing ✓`, `Sort 9`). Both tabs work alike: tick list
+(click, drag, shift-click, a heading, ↑ ↓ space, ⌘A), the run button on the left becomes Stop
+while paused, status line above, Rescan / Check Again and Done on the right. It opens on
+Routing when there are routing issues, else on Sort. A check of another cue clears the
+other tab. After **Fix Outputs** changes something, the panel moves to Sort and its Rescan
+becomes **Save & Rescan**: Cubase's own File › Save over the DS Commands remote (CC 6, no
+keystroke), then the saved file is read again and the routing checked again. If Cubase
+doesn't save (the remote predates CC 6), it says so: save by hand, then Rescan.
+
 ## Sort into Folders (after importing tracks)
 
 Imported tracks land below the template's folders. When you're done working on them
@@ -95,8 +108,8 @@ Monitor reads the saved `.cpr` of the project Cubase has open and opens a panel 
 loose tracks under the folders they'd go to, all ticked, and the ones staying put (Stereo
 Out, no group) at the end. Untick what should stay (click, drag, shift-click, a folder
 heading for all of its tracks, ↑ ↓ space, ⌘A / ⇧⌘A), then **Sort**. Tracks that didn't
-move turn orange (hover for why). Fixed some routing? Save in Cubase, then **Rescan**
-rebuilds the list from the file. `sort_window.py`.
+move turn orange (hover for why). **Rescan** rebuilds the list from the saved file
+(**Save & Rescan** after Fix Outputs). `sort_window.py`, the Sort tab of the Routing and Sort panel.
 
 Where a track goes comes from its output (`folder_plan.py`): every group channel of the
 template sits inside its folder, so `12m_SYNTH PADS HIGH DRY` means SYNTHETICS & DESIGN ›
@@ -119,7 +132,10 @@ for more), drags them onto the folder's row, and reads the list again to check. 
 it hid is shown again at the end, also when it stops; if that fails, the result says so
 (Show All Tracks in Cubase puts them back). When it's done, every folder holding tracks with
 data (the cue's XML export, as in Tracks with Data) and every folder tracks went to is left
-open, with its parents; the rest are folded. Then disabled tracks and group and FX channels are hidden
+open, with its parents; the rest are folded but stay in view (every template folder is shown
+again last: Cubase's disabled filter also takes a folder whose tracks are all disabled). This
+ending runs whatever happened, also after Stop, and is checked on screen and done again,
+slower, if a folder reads closed. Before that, disabled tracks and group and FX channels are hidden
 (exactly Dmitry's Hide_Unhide disabled tracks preset, rebuilt byte for byte; his presets are in
 `fixtures/ple`), so the open folders show the instrument and audio tracks in use. Dmitry's
 view macros show everything again. Moving the mouse pauses it (a drag in progress is let go where it began, so nothing moves; the
@@ -147,6 +163,8 @@ One-time setup (done 2026-12-01):
    with CC 5 = the Cubase command on ⌥E (read from `Key Commands.xml`, which is only read:
    *Edit Channel Settings*); Studio Setup › the DS Monitor Generic Remote › **Import** it again.
    Routing fixes then open Channel Settings without a keystroke; until then they send ⌥E.
+6. (2026-12-10, for Save & Rescan) the same command also puts CC 6 = the command on ⌘S
+   (*File › Save*) in the remote file: **Import** it once more.
 
 ## Fix Outputs (from Check Routing)
 
@@ -417,6 +435,7 @@ python monitor.py
 - `orchestration_knowledge.md` — system prompt (edit to refine AI behaviour)
 - `cubasetools/` — CPR binary parser (from github.com/schwifty00/CubaseTools)
 - `folder_plan.py`, `track_list.py`, `folder_sort.py`, `sort_window.py` — Sort into Folders
+- `organise_window.py` — the Routing and Sort panel (`routing_window.py`, `sort_window.py` fill its tabs)
 - `cubase_commands.py`, `ple_binary.py` — Cubase commands over MIDI (Generic Remote + PLE presets)
 - `activity.py`, `palette_window.py`, `shortcuts.py`, `settings_window.py`, `trigger.py` — menu activity, palette, shortcuts, MetaGrid trigger
 - `requirements.txt` — Python dependencies

@@ -9,8 +9,7 @@ import time
 from pathlib import Path
 
 import objc
-from AppKit import (NSApp, NSButton, NSColor, NSFont, NSMakeRect, NSPanel, NSScreen,
-                    NSScrollView, NSView, NSVisualEffectView)
+from AppKit import NSButton, NSColor, NSMakeRect, NSScrollView, NSView
 from Foundation import NSObject
 from PyObjCTools.AppHelper import callAfter
 
@@ -51,7 +50,19 @@ class _SortController(NSObject):
         self.highlight = self.view = self.button = self.status = self.panel = None
         self.running = False
         self.cpr = None
+        self.dirty = False              # outputs fixed since the save: Rescan saves first
+        self.again = None
         return self
+
+    @objc.python_method
+    def outputs_changed(self, n):
+        """Fix Outputs changed n outputs in Cubase: the list is from the save before, so the
+        Rescan button saves first (Save & Rescan)."""
+        self.dirty = True
+        self.again.setTitle_("Save & Rescan")
+        self.status.setTextColor_(NSColor.systemOrangeColor())
+        self.status.setStringValue_(f"{n} output{'s' if n != 1 else ''} fixed since the last save: "
+                                    "Save & Rescan to sort them too")
 
     # the list's mouse and keys: the same as the Tracks with Data panel
     @objc.python_method
@@ -115,6 +126,8 @@ class _SortController(NSObject):
         self._run_title = str(sender.title())
         sender.setEnabled_(False)
         import front
+        import organise_window
+        organise_window.select(organise_window.SORT)
         front.start_run(lambda on: callAfter(self.paused, on))
         for label in self.labels:
             label.setTextColor_(NSColor.labelColor())
@@ -179,9 +192,40 @@ class _SortController(NSObject):
         self._count()
 
     def rescan_(self, sender):
-        """Read the saved file again (after fixing routing and saving) and rebuild the list."""
+        """Read the saved file again and rebuild the list. After Fix Outputs (dirty): save in
+        Cubase first, with its own Save command over the DS Commands remote (no keystroke),
+        wait for the file to change, then read it, and check the routing again."""
         if self.running:
             return
+        if not self.dirty:
+            self._rescan()
+            return
+        self.running = True
+        sender.setEnabled_(False)
+        self.status.setTextColor_(NSColor.secondaryLabelColor())
+        self.status.setStringValue_("Saving in Cubase…")
+
+        def work():
+            ok = save_and_wait(self.cpr)
+            callAfter(self._saved, ok)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    @objc.python_method
+    def _saved(self, ok):
+        self.running = False
+        self.again.setEnabled_(True)
+        if ok is not True:
+            self.status.setTextColor_(NSColor.systemOrangeColor())
+            self.status.setStringValue_(ok)
+            self.status.setToolTip_(ok)
+            log(f"[sort] save & rescan: {ok}")
+            return
+        log(f"[sort] saved {self.cpr.name} from the panel")
+        self._rescan(recheck=True)
+
+    @objc.python_method
+    def _rescan(self, recheck=False):
         import folder_plan
         cpr = self.cpr
         try:
@@ -191,13 +235,46 @@ class _SortController(NSObject):
             self.status.setStringValue_(f"Couldn't read {cpr.name}: {e}")
             return
         log(f"[sort] rescan {cpr.name}: {sum(1 for m in moves if m['dest'])} to sort")
-        callAfter(show, cpr, moves)        # after this click: show() closes this panel
+        callAfter(show, cpr, moves)        # after this click: the tab is rebuilt
+        if recheck:
+            import organise_window
+            again = organise_window._state.get("recheck")
+            if again:                      # the Routing tab follows the new save too
+                callAfter(again)
 
-    def windowWillClose_(self, note):
-        for i, (panel, ctl) in enumerate(_open):
-            if ctl is self:
-                _open.pop(i)
-                break
+
+SAVE_WAIT = 10.0
+
+
+def save_and_wait(cpr: Path, wait=SAVE_WAIT) -> bool | str:
+    """Cubase's Save (CC 6 on the DS Commands remote), then until `cpr` is written and stays
+    the same size for a moment. True, or what went wrong (to show)."""
+    import cubase_commands
+    try:
+        before = cpr.stat().st_mtime_ns
+    except OSError:
+        before = None
+    try:
+        cmd = cubase_commands.Commands()
+        try:
+            cmd.run(cubase_commands.SAVE, wait=0)
+        finally:
+            cmd.close()
+    except Exception as e:
+        return f"Couldn't send Save to Cubase ({e}). Save by hand, then Rescan."
+    end, size = time.time() + wait, None
+    while time.time() < end:
+        time.sleep(0.25)
+        try:
+            st = cpr.stat()
+        except OSError:
+            continue                       # Cubase replaces the file: gone for a moment
+        if st.st_mtime_ns != before:
+            if size == st.st_size:
+                return True
+            size = st.st_size
+    return ("Cubase didn't save. Import the Generic Remote file again (it now has Save on CC 6: "
+            "python3 cubase_commands.py), or save by hand, then Rescan.")
 
 
 def _refresh(ctl, follow=False):
@@ -302,77 +379,58 @@ def _list_view(moves, w, ctl):
 
 
 def close_all():
-    for panel, _ in list(_open):
-        panel.close()
+    import organise_window
+    organise_window.close()
 
 
-def show(cpr: Path, moves: list[dict]):
-    """The panel for the open project's saved file `cpr` and its plan."""
-    close_all()
-    style = (dw.NSWindowStyleMaskTitled | dw.NSWindowStyleMaskClosable
-             | dw.NSWindowStyleMaskResizable | dw.NSWindowStyleMaskFullSizeContentView)
-    panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-        NSMakeRect(80, 160, WIDTH, 600), style, dw.NSBackingStoreBuffered, False)
-    panel.setTitle_(f"Sort into Folders: {cpr.stem}")
-    panel.setTitleVisibility_(dw.NSWindowTitleHidden)
-    panel.setTitlebarAppearsTransparent_(True)
-    panel.setMovableByWindowBackground_(True)
-    panel.setLevel_(dw.NSFloatingWindowLevel)
-    panel.setFloatingPanel_(True)
-    panel.setHidesOnDeactivate_(False)
-    panel.setReleasedWhenClosed_(False)
-    panel.setCollectionBehavior_(dw.NSWindowCollectionBehaviorCanJoinAllSpaces
-                                 | dw.NSWindowCollectionBehaviorFullScreenAuxiliary)
-    panel.setMinSize_((380, 220))
-    panel.setFrameAutosaveName_("DSSortIntoFolders")
+def show(cpr: Path, moves: list[dict], select=True):
+    """The Sort tab of the Routing and Sort panel (organise_window) for the open project's
+    saved file `cpr` and its plan."""
+    import organise_window as ow
+    n = sum(1 for m in moves if m["dest"])
+    doc_h = sum(dw.HEADING + dw.HEAD_GAP + dw.ROW * len(i) for _, i in groups(moves)) + 20
+    needed = dw.TOP + doc_h + 66
+    _open.clear()
+    panel, bg, w, h = ow.host(ow.SORT, cpr.stem, needed if moves else 200)
     ctl = _SortController.alloc().initWithMoves_(moves)
     ctl.cpr = cpr
-    panel.setDelegate_(ctl)
 
-    doc_h = sum(dw.HEADING + dw.HEAD_GAP + dw.ROW * len(i) for _, i in groups(moves)) + 20
-    needed = dw.TOP + doc_h
-    screen = panel.screen() or NSScreen.mainScreen()
-    if screen is not None:
-        vis, f = screen.visibleFrame(), panel.frame()
-        title_bar = f.size.height - panel.contentRectForFrameRect_(f).size.height
-        hgt = min(needed + title_bar, vis.size.height)
-        top_edge = min(f.origin.y + f.size.height, vis.origin.y + vis.size.height)
-        panel.setFrame_display_(NSMakeRect(f.origin.x, max(vis.origin.y, top_edge - hgt),
-                                           f.size.width, hgt), True)
-
-    content = panel.contentRectForFrameRect_(panel.frame())
-    w, h = content.size.width, content.size.height
-    bg = NSVisualEffectView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h))
-    bg.setMaterial_(dw.NSVisualEffectMaterialHUDWindow)
-    bg.setBlendingMode_(dw.NSVisualEffectBlendingModeBehindWindow)
-    bg.setState_(dw.NSVisualEffectStateActive)
-    panel.setContentView_(bg)
-
-    title = dw._text(cpr.stem, NSMakeRect(dw.PAD, h - 58, w - 2 * dw.PAD - 200, 24), size=18,
+    title = dw._text(cpr.stem, NSMakeRect(dw.PAD, h - 58, w - 2 * dw.PAD, 24), size=18,
                      weight=dw.NSFontWeightBold)
     title.setAutoresizingMask_(dw.NSViewWidthSizable | dw.NSViewMinYMargin)
     bg.addSubview_(title)
-    age = (time.time() - cpr.stat().st_mtime) / 60
-    sub = dw._text((f"Saved {age:.0f} min ago" if age >= 1 else "Saved just now")
-                   + " · untick what should stay · fixed routing? save, then Rescan", NSMakeRect(dw.PAD, h - 80, w - 2 * dw.PAD, 16), size=12,
+    try:
+        age = (time.time() - cpr.stat().st_mtime) / 60
+        saved = f"Saved {age:.0f} min ago" if age >= 1 else "Saved just now"
+    except OSError:
+        saved = "Not saved yet"
+    sub = dw._text(saved + (" · untick what should stay" if n else " · no loose tracks with a folder to go to"),
+                   NSMakeRect(dw.PAD, h - 80, w - 2 * dw.PAD, 16), size=12,
                    color=NSColor.secondaryLabelColor())
     sub.setAutoresizingMask_(dw.NSViewWidthSizable | dw.NSViewMinYMargin)
     bg.addSubview_(sub)
 
+    # bottom row, as in the Routing tab: Sort on the left, Rescan and Done on the right
     go = NSButton.buttonWithTitle_target_action_("Sort", ctl, "sort:")
-    go.setFont_(NSFont.systemFontOfSize_(12))
-    go.setFrame_(NSMakeRect(w - dw.PAD - 100, h - 62, 100, 28))
-    go.setAutoresizingMask_(dw.NSViewMinXMargin | dw.NSViewMinYMargin)
+    go.setFrame_(NSMakeRect(dw.PAD, 12, 150, 28))
     bg.addSubview_(go)
+    done = NSButton.buttonWithTitle_target_action_("Done", panel, "performClose:")
+    done.setFrame_(NSMakeRect(w - dw.PAD - 90, 12, 90, 28))
+    done.setAutoresizingMask_(dw.NSViewMinXMargin)
+    bg.addSubview_(done)
     again = NSButton.buttonWithTitle_target_action_("Rescan", ctl, "rescan:")
-    again.setFont_(NSFont.systemFontOfSize_(12))
-    again.setFrame_(NSMakeRect(w - dw.PAD - 190, h - 62, 86, 28))
-    again.setAutoresizingMask_(dw.NSViewMinXMargin | dw.NSViewMinYMargin)
-    again.setToolTip_("Fixed some routing? Save in Cubase, then Rescan.")
+    again.setFrame_(NSMakeRect(w - dw.PAD - 90 - 8 - 130, 12, 130, 28))
+    again.setAutoresizingMask_(dw.NSViewMinXMargin)
+    again.setToolTip_("Read the saved project again (after Fix Outputs: save in Cubase first)")
     bg.addSubview_(again)
-    ctl.button, ctl.status, ctl.panel = go, sub, panel
+    status = dw._text("Ends with the folders with data open, disabled tracks and channels hidden",
+                      NSMakeRect(dw.PAD, 46, w - 2 * dw.PAD, 16), size=11,
+                      color=NSColor.tertiaryLabelColor())
+    status.setAutoresizingMask_(dw.NSViewWidthSizable)
+    bg.addSubview_(status)
+    ctl.button, ctl.status, ctl.panel, ctl.again = go, status, panel, again
 
-    scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h - dw.TOP))
+    scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(0, 66, w, h - dw.TOP - 66))
     scroll.setHasVerticalScroller_(True)
     scroll.setAutohidesScrollers_(True)
     scroll.setDrawsBackground_(False)
@@ -383,9 +441,9 @@ def show(cpr: Path, moves: list[dict]):
     bg.addSubview_(scroll)
 
     _open.append((panel, ctl))
-    panel.setInitialFirstResponder_(ctl.view)
-    panel.makeFirstResponder_(ctl.view)
     ctl.refresh()
-    NSApp.activateIgnoringOtherApps_(True)
-    panel.makeKeyAndOrderFront_(None)
+    ow.set_label(ow.SORT, ow.badge(ow.SORT, n))
+    if select:
+        ow.select(ow.SORT)
+    ow.front()
     return panel

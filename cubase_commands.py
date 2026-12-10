@@ -33,10 +33,13 @@ COMMANDS = {FOLD_ALL: 1, SHOW: 2, OPEN: 3, SELECT: 4}      # preset → CC numbe
 # (routing_apply). Its category and name are read from Dmitry's Key Commands file: the command
 # on ⌥E. Only read, never written (the vault's rule: never load or save Key Commands).
 CHANNEL_SETTINGS = "Channel Settings"
-CUBASE_COMMANDS = {CHANNEL_SETTINGS: 5}
+SAVE = "Save"                  # File › Save (the command on ⌘S): Save & Rescan in the Sort tab
+CUBASE_COMMANDS = {CHANNEL_SETTINGS: 5, SAVE: 6}
 KEY_COMMANDS = Path.home() / "Library/Preferences/Cubase 15/Key Commands.xml"
 CHANNEL_SETTINGS_KEYS = ("option+e", "alt+e")
 CHANNEL_SETTINGS_NAME = "Edit Channel Settings"
+SAVE_KEYS = ("cmd+s", "command+s", "⌘s")
+SAVE_NAME = "Save"
 
 
 def find_command(keys=CHANNEL_SETTINGS_KEYS, name=CHANNEL_SETTINGS_NAME,
@@ -157,13 +160,16 @@ def installed(folder: Path = PRESET_DIR) -> bool:
     return all(preset_path(n, folder).exists() for n in COMMANDS)
 
 
-def remote_xml(channel_settings: tuple[str, str] | None = None) -> str:
-    """The Generic Remote file to import: one CC per DS Sort preset, channel 16, and CC 5 for
-    Edit Channel Settings (channel_settings: its (category, command), from find_command)."""
+def remote_xml(channel_settings: tuple[str, str] | None = None,
+               save: tuple[str, str] | None = None) -> str:
+    """The Generic Remote file to import: one CC per DS Sort preset, channel 16, CC 5 for
+    Edit Channel Settings and CC 6 for Save (each its (category, command), from find_command)."""
     from xml.sax.saxutils import escape
     cmds = [(n, cc, "Process Project Logical Editor", PREFIX + n) for n, cc in COMMANDS.items()]
     if channel_settings:
         cmds.append((CHANNEL_SETTINGS, CUBASE_COMMANDS[CHANNEL_SETTINGS], *channel_settings))
+    if save:
+        cmds.append((SAVE, CUBASE_COMMANDS[SAVE], *save))
     ctrls = "".join(f"<ctrl><name>{PREFIX}{n}</name><stat>176</stat><chan>{CHANNEL}</chan>"
                     f"<addr>{cc}</addr><max>127</max><flags>1</flags></ctrl>\n"
                     for n, cc, _, _ in cmds)
@@ -207,10 +213,15 @@ if __name__ == "__main__":
         write_presets()
         print(f"Wrote {', '.join(PREFIX + n for n in COMMANDS)} in {PRESET_DIR}")
     found = find_command()
+    save = find_command(SAVE_KEYS, SAVE_NAME)
     out = Path(__file__).with_name("DS Monitor Commands (Generic Remote).xml")
-    out.write_text(remote_xml(found), encoding="utf-8")
+    out.write_text(remote_xml(found, save), encoding="utf-8")
     print(f"Generic Remote file: {out}")
     if found:
         print(f"CC 5 runs Cubase's \"{found[1]}\" ({found[0]}), the command on ⌥E.")
     else:
         print(f"Couldn't find the command on ⌥E in {KEY_COMMANDS}: CC 5 left out.")
+    if save:
+        print(f"CC 6 runs Cubase's \"{save[1]}\" ({save[0]}), the command on ⌘S.")
+    else:
+        print(f"Couldn't find Save in {KEY_COMMANDS}: CC 6 left out.")

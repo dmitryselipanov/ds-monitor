@@ -625,6 +625,13 @@ def _routing(status, project="", lines=None, secs=0.0):
                          version=routing_state["version"] + 1)
 
 
+def _same_file(a, b) -> bool:
+    try:
+        return bool(a and b) and os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def check_routing_now():
     """Menu item: compare the last saved project's routing with the template and report slips in
     tracks added or re-routed since. Save in Cubase (Cmd+S) first: it reads the file on disk.
@@ -673,6 +680,7 @@ def check_routing_now():
     log(f"[routing] {project.stem}: " + (f"{len(issues)} routing issue{'s' if len(issues) != 1 else ''}"
                                          if issues else "routing OK"))
     routing_state["issues"] = issues
+    routing_state["cpr"] = project
     try:                                   # what each fixable track's output should become
         from cpr_routing import group_names
         from routing_fix import cue_history, fixes_for
@@ -1866,7 +1874,8 @@ class DSMonitorApp(rumps.App):
                 self.sort_folders(None)
             elif action == "rescan":
                 if sort_window._open:
-                    sort_window._open[0][1].rescan_(None)
+                    ctl = sort_window._open[0][1]
+                    ctl.rescan_(ctl.again)
                 else:
                     self.sort_folders(None)
             elif action == "data":
@@ -2001,13 +2010,20 @@ class DSMonitorApp(rumps.App):
                 rumps.alert("Sort into Folders", f"Couldn't find {name}.cpr. Save it first.")
                 return
             moves = folder_plan.plan_for(cpr)
-            if not any(m["dest"] for m in moves):
-                rumps.alert("Sort into Folders", f"{name}: no loose tracks with a folder to go to "
-                            "in the saved file. Save after importing, then try again.")
-                return
             import sort_window
+            import routing_window
+            import organise_window
             sort_window.log = log
-            sort_window.show(cpr, moves)
+            sort_window.show(cpr, moves, select=False)
+            # the Routing tab: this save's check if there is one, else a Check Routing button
+            r = routing_state
+            if _same_file(r.get("cpr"), cpr) and r["status"] in ("ok", "issues"):
+                routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
+                                    recheck=lambda: self.check_routing(None),
+                                    fixes=r.get("fixes"), log=log, select=False)
+            else:
+                routing_window.placeholder(cpr.stem, recheck=lambda: self.check_routing(None))
+            organise_window.select("Sort" if any(m["dest"] for m in moves) else "Routing")
             log(f"[sort] panel for {cpr.name}: {sum(1 for m in moves if m['dest'])} to sort")
         except Exception as e:
             log(f"[sort] failed: {e}")
@@ -2097,7 +2113,25 @@ class DSMonitorApp(rumps.App):
                 import routing_window
                 routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
                                     recheck=lambda: self.check_routing(None),
-                                    fixes=r.get("fixes"), log=log)
+                                    fixes=r.get("fixes"), log=log, select=False)
+                # the same cue's Sort tab, from the same save
+                to_sort = 0
+                cpr = r.get("cpr")
+                import sort_window
+                busy = bool(sort_window._open and sort_window._open[0][1].running)
+                if cpr and busy:
+                    return                            # sorting: leave its tab alone
+                if cpr:
+                    try:
+                        import folder_plan
+                        sort_window.log = log
+                        moves = folder_plan.plan_for(cpr)
+                        to_sort = sum(1 for m in moves if m["dest"])
+                        sort_window.show(cpr, moves, select=False)
+                    except Exception as e:
+                        log(f"[sort] no Sort tab for {cpr.name}: {e}")
+                import organise_window
+                organise_window.select("Sort" if not r.get("issues") and to_sort else "Routing")
                 return
             except Exception as e:
                 log(f"[routing] result window failed ({e}); plain alert instead")
