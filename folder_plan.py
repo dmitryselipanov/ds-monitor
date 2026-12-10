@@ -203,10 +203,10 @@ def _misfiled(t, section, family, template, where=None) -> dict | None:
         return None
     routes = set(x for x in template.get(name, []) if x)
     at_home = where is not None and list(src) in where.get(name, [])
-    if at_home and (not routes or g in routes):
+    if g in routes:
+        return None                      # routed as in the template, wherever it sits
+    if at_home and not routes:
         return None                      # the template's track where the template keeps it
-    if where is None and g in routes:
-        return None                      # routed as in the template
     m = SECTION.match(g)
     if not m:
         return None
@@ -326,4 +326,15 @@ if __name__ == "__main__":
     if not cpr.exists():
         sys.exit(f"No such file: {cpr}")
     print(f"{cpr}\n")
-    print(describe(plan_for(cpr)))
+    moves = plan_for(cpr)
+    print(describe(moves))
+    if "--why" in sys.argv:              # what the template says about each listed track
+        t = template_file() if template_file else default_template()
+        routes, where = _template()
+        print(f"\ntemplate: {t} ({'found' if t.exists() else 'NOT FOUND'})")
+        print(f"template routing: {len(routes or {})} tracks · template folders: {len(where or {})} names")
+        for m in moves:
+            if m.get("src"):
+                print(f"\n{m['name']}\n  here:  {' › '.join(m['src'])} → {m['group']}"
+                      f"\n  template routing: {(routes or {}).get(m['name'])}"
+                      f"\n  template folders: {(where or {}).get(m['name'])}")
