@@ -30,8 +30,9 @@ SECTION = re.compile(r"^(\d\d)([a-z]?)_")
 NOT_MUSIC = re.compile(r"^(stereo|mono) (out|in)\b", re.I)
 
 
-def _objects(b: bytes, ref: bytes) -> list[tuple[int, int, str]]:
-    """(start, end, name) of every archive object of one class."""
+def _objects(b: bytes, ref: bytes, names_end: dict | None = None) -> list[tuple[int, int, str]]:
+    """(start, end, name) of every archive object of one class. names_end: filled with
+    start → where the name ends (the track's attributes follow)."""
     out = []
     for m in re.finditer(re.escape(ref) + rb"(....)\x00\x00\x00([\x02-\x80])", b, re.S):
         n, s = m.group(2)[0], m.end()
@@ -39,15 +40,27 @@ def _objects(b: bytes, ref: bytes) -> list[tuple[int, int, str]]:
         if len(name) == n and name.endswith(cr.NAME_END):
             end = m.start() + 8 + struct.unpack(">I", m.group(1))[0]
             out.append((m.start(), end, name[:-4].decode("utf-8", "replace")))
+            if names_end is not None:
+                names_end[m.start()] = s + n
     return out
 
 
+HIDDEN = b"dihT"     # "Thid" stored backwards, = 1 when the track is hidden (vault Tools/cprhidden.py)
+
+
+def _hidden(b: bytes, at: int, limit: int) -> bool:
+    k = b.find(HIDDEN, at, min(limit, at + 300))
+    return k >= 0 and int.from_bytes(b[k + 6:k + 14], "big") == 1
+
+
 def read(b: bytes) -> dict:
-    """{"folders": [{"path", "at"}], "tracks": [{"name", "path", "at", "group"}]}, both in
-    track-list order. path = folder names outermost first; group = the numbered group the
+    """{"folders": [{"path", "at"}], "tracks": [{"name", "path", "at", "group", "hidden"}]}, both
+    in track-list order. path = folder names outermost first; group = the numbered group the
     track's output ends in, or None."""
     folders = sorted(_objects(b, FOLDER_REF))
-    rows = sorted(_objects(b, ROW_REF))
+    name_end: dict[int, int] = {}
+    rows = sorted(_objects(b, ROW_REF, name_end))
+    starts = [r[0] for r in rows] + [len(b)]
     marks = sorted(cr._positions(b, cr.CHANNEL) + cr._positions(b, cr.TRACK_OUT))
     outs = cr._positions(b, cr.TRACK_OUT)
     groups = cr.group_names(b)
@@ -68,7 +81,8 @@ def read(b: bytes) -> dict:
         if prev and prev["name"] == name and between(marks, prev["last"], s) is None:
             prev["last"] = s
             continue
-        tracks.append({"name": name, "path": path(s), "at": s, "last": s})
+        tracks.append({"name": name, "path": path(s), "at": s, "last": s,
+                       "hidden": _hidden(b, name_end[s], starts[k + 1])})
     for i, t in enumerate(tracks):
         nxt = tracks[i + 1]["at"] if i + 1 < len(tracks) else len(b)
         o = between(outs, t["last"], nxt)
@@ -93,6 +107,33 @@ def _common(paths):
     return tuple(out)
 
 
+def section_folders(project: dict) -> dict[str, tuple]:
+    """{section code ("12m"): the folder holding most of its group channels}."""
+    home: dict[str, Counter] = {}
+    for t in project["tracks"]:
+        m = SECTION.match(t["name"])
+        if m and t["path"]:
+            home.setdefault(m.group(1) + m.group(2), Counter())[t["path"]] += 1
+    return {k: c.most_common(1)[0][0] for k, c in home.items()}
+
+
+def data_folders(project: dict, rows: list[dict]) -> set[tuple]:
+    """Folders holding tracks with data (tracks_with_data rows: name, group). A name found in
+    several folders (Zebra) counts only in the one its output section points to."""
+    section = section_folders(project)
+    out = set()
+    for r in rows:
+        paths = {t["path"] for t in project["tracks"]
+                 if t["name"] == r["name"] and t["path"] and not t["hidden"]}
+        if len(paths) > 1:
+            m = SECTION.match(r.get("group") or "")
+            home = section.get(m.group(1) + m.group(2)) if m else None
+            paths = {p for p in paths if home and p[:len(home)] == home}
+        if len(paths) == 1:
+            out |= paths
+    return out
+
+
 def plan(project: dict) -> list[dict]:
     """The loose tracks below the folders, in list order, each with "dest" (a folder path, or
     None to leave it) and "why"."""
@@ -102,12 +143,7 @@ def plan(project: dict) -> list[dict]:
     # imported tracks come after the last folder (Cue, Video, Dx … sit earlier in the file,
     # though they're shown at the top)
     after = max(f["end"] for f in folders)
-    home: dict[str, Counter] = {}
-    for t in tracks:
-        m = SECTION.match(t["name"])
-        if m and t["path"]:
-            home.setdefault(m.group(1) + m.group(2), Counter())[t["path"]] += 1
-    section = {k: c.most_common(1)[0][0] for k, c in home.items()}
+    section = section_folders(project)
     family = {}
     for nn in {k[:2] for k in section}:
         paths = [p for k, p in section.items() if k[:2] == nn and len(k) == 3]

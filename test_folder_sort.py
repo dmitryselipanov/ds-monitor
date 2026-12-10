@@ -22,12 +22,15 @@ class FakeCubase:
         out = []
         for f in sorted(self.folders):
             if all(self.folders.get(f[:i]) for i in range(1, len(f))):
-                out.append({"name": f[-1], "folder": True, "level": len(f) - 1, "path": f})
+                out.append({"name": f[-1], "folder": True, "level": len(f) - 1, "path": f,
+                            "y": len(out)})
                 if self.folders[f]:
                     out += [{"name": t["name"], "folder": False, "level": len(f), "t": t}
                             for t in self.tracks if t["path"] == f and not t["hidden"]]
         out += [{"name": t["name"], "folder": False, "level": 0, "t": t}
                 for t in self.tracks if t["path"] is None and not t["hidden"]]
+        for i, r in enumerate(out):
+            r["y"] = i
         return out
 
     def rows(self, wait=0):
@@ -43,8 +46,15 @@ class FakeCubase:
         self.selected = (self.selected if add else []) + [row["t"]]
 
     def drag(self, row, onto):
+        if onto.get("folder"):                       # onto a folder row: at the folder's end
+            for t in self.selected:
+                t["path"] = onto["path"]
+            return
+        anchor = onto["t"]                           # on the line above a track: before it
         for t in self.selected:
-            t["path"] = onto["path"]
+            self.tracks.remove(t)
+            t["path"] = anchor["path"]
+            self.tracks.insert(self.tracks.index(anchor), t)
 
     # the DS Sort commands
     def write_presets(self, **names):
@@ -116,6 +126,49 @@ class SortTests(unittest.TestCase):
         out = self.run_sort()
         self.assertIn("mouse", out["stopped"])
         self.assertEqual([t["name"] for t in self.ui.tracks if t["hidden"]], [])
+
+
+PAD = (SD, "SYNTH PAD & LEAD")
+
+
+class ChannelsAndOpenFoldersTests(unittest.TestCase):
+    """With the project: tracks land above a folder's group/FX channels; at the end the folders
+    with data (and those the tracks went to) are left open."""
+
+    def setUp(self):
+        inside = [(f"Zebra {i}", PAD) for i in range(10)] + \
+                 [("12l_SYNTH PADS LOW DRY", PAD), ("12m_SYNTH PADS HIGH DRY", PAD),
+                  ("12n_SYNTH LEADS DRY", PAD), ("Old Cello", ("STRINGS", "S+A PRIM")),
+                  ("07a_STR MELODY DRY", ("STRINGS",))]
+        loose = [f"Pad {i}" for i in range(5)] + ["BG 1"]
+        self.ui = FakeCubase(FOLDERS, inside, loose, screen=8)
+        self.ui.tracks[12]["hidden"] = True           # 12n is hidden in the template
+        self.project = {"tracks": [{"name": t["name"], "path": t["path"], "hidden": t["hidden"]}
+                                   for t in self.ui.tracks]}
+        self.moves = [{"name": n, "dest": PAD if n.startswith("Pad") else ("BAND",), "why": ""}
+                      for n in loose]
+
+    def run_sort(self, open_after=()):
+        with mock.patch.object(cc, "write_presets", self.ui.write_presets):
+            return folder_sort.sort(self.ui, self.moves, cmd=self.ui, project=self.project,
+                                    open_after=open_after)
+
+    def test_tracks_go_above_the_group_and_fx_channels(self):
+        out = self.run_sort()
+        self.assertEqual(out["stopped"], "")
+        self.assertEqual(sorted(out["moved"]), ["BG 1"] + [f"Pad {i}" for i in range(5)])
+        in_pad = [t["name"] for t in self.ui.tracks if t["path"] == PAD]
+        self.assertEqual(in_pad, [f"Zebra {i}" for i in range(10)] + [f"Pad {i}" for i in range(5)]
+                         + ["12l_SYNTH PADS LOW DRY", "12m_SYNTH PADS HIGH DRY", "12n_SYNTH LEADS DRY"])
+
+    def test_visibility_is_as_before(self):
+        self.run_sort()
+        self.assertEqual([t["name"] for t in self.ui.tracks if t["hidden"]], ["12n_SYNTH LEADS DRY"])
+
+    def test_folders_with_data_and_destinations_are_left_open(self):
+        self.run_sort(open_after={("STRINGS", "S+A PRIM")})
+        opened = sorted(f for f, is_open in self.ui.folders.items() if is_open)
+        self.assertEqual(opened, sorted([("BAND",), (SD,), PAD, ("STRINGS",), ("STRINGS", "S+A PRIM")]))
 
 
 if __name__ == "__main__":
