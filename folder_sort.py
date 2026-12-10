@@ -379,6 +379,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
             # other channels hidden meanwhile (names hidden anywhere in the file are left alone)
             clear = [n for n in own + chans[1:] if n not in never and n not in names] if first else []
             pending, size, went = list(names), len(names), []
+            missing_seen = [""]
 
             def turn(batch, later):
                 """One batch: bring it on screen with the folder row, drag, count. Redone from
@@ -390,10 +391,19 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                     [n for n in went if n not in batch]
                 rs = bring(dest, batch, rest, open_it=bool(first), keep=[first] if first else [])
                 target = folder_row(rs, dest)
+                for _ in range(3):           # Cubase may still be applying the commands: look again
+                    if target is not None:
+                        break
+                    time.sleep(0.5)
+                    rs = ui.rows()
+                    target = folder_row(rs, dest)
                 edge = first_channel_edge(rs, target, first) if target else None
                 if (target is None or (first and edge is None)) and size > 1:
                     return "halve"
                 if target is None:
+                    seen = ", ".join(f'{"  " * r["level"]}{r["name"]}' for r in rs if r["folder"]) or "none"
+                    note(f"{where} not found; folders read (indent = level): {seen}")
+                    missing_seen[0] = seen
                     return "missing"
                 # only this batch is planned to be on screen: match against it alone, so a
                 # near-namesake bound elsewhere ("PRIM Vln Sus (D)") can't take a row
@@ -447,7 +457,8 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                     size = max(1, size // 2)
                     continue
                 if r == "missing":
-                    out["left"] += [(n, f"{where} isn't on screen") for n in pending]
+                    out["left"] += [(n, f"{where} isn't on screen (folders read: {missing_seen[0]})")
+                                    for n in pending]
                     break
                 pending = later
                 if only_one:

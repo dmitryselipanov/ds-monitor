@@ -215,3 +215,29 @@ class PauseTests(unittest.TestCase):
         ui.click = click
         out = t.run_sort()
         self.assertEqual(sorted(out["moved"]), sorted(m["name"] for m in t.moves if m["dest"]))
+
+
+class SlowCubaseTests(unittest.TestCase):
+    def test_folder_row_late_is_waited_for(self):
+        t = SortTests()
+        t.setUp()
+        ui = t.ui
+        real = ui.rows
+        state = {"late": 2}
+        def rows(wait=0):                        # the first reads after the commands: no folders yet
+            if state["late"] > 0:
+                state["late"] -= 1
+                return [r for r in real() if not r["folder"]]
+            return real()
+        ui.rows = rows
+        out = t.run_sort()
+        self.assertEqual(sorted(out["moved"]), sorted(m["name"] for m in t.moves if m["dest"]))
+
+    def test_says_what_it_read_when_a_folder_is_missing(self):
+        t = SortTests()
+        t.setUp()
+        t.ui.folders = {f: v for f, v in t.ui.folders.items() if f != ("BAND",)}   # BAND gone
+        out = t.run_sort()
+        why = dict(out["left"])["BG 1"]
+        self.assertIn("BAND isn't on screen (folders read:", why)
+        self.assertIn("SYNTHETICS & DESIGN", why)
