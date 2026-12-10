@@ -31,9 +31,9 @@ def badge(kind: str, n=None, ok=False) -> str:
     return f"{kind}  {n}" if n else kind
 
 
-class _Controller(NSObject):
+class _RoutingSortController(NSObject):
     def init(self):
-        self = objc.super(_Controller, self).init()
+        self = objc.super(_RoutingSortController, self).init()
         return self
 
     def pickTab_(self, sender):
@@ -71,7 +71,7 @@ def _panel():
                                  | dw.NSWindowCollectionBehaviorFullScreenAuxiliary)
     panel.setMinSize_((MIN_W, 260))
     panel.setFrameAutosaveName_("DSRoutingAndSort")
-    ctl = _Controller.alloc().init()
+    ctl = _RoutingSortController.alloc().init()
     panel.setDelegate_(ctl)
     f = panel.frame()                     # room for the Fix Outputs column, whatever was saved
     if f.size.width < WIDTH:
