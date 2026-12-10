@@ -1,0 +1,136 @@
+"""Reading Cubase 15's Channel Settings window and routing list, from the text read in
+Dmitry's pictures (fixtures/channel_settings, diagnose_channel_ocr.py, 2026-12-10)."""
+import unittest
+from pathlib import Path
+
+from routing_apply import (Skip, is_settings_window, list_rows, output_field, parse_described,
+                           pick_row, reads_as, search_text)
+
+F = Path(__file__).with_name("fixtures") / "channel_settings"
+
+
+def load(name):
+    return parse_described((F / name).read_text(encoding="utf-8"))
+
+
+class ReadingTests(unittest.TestCase):
+    def test_window_title(self):
+        self.assertTrue(is_settings_window("Channel Settings : Sketch Piano I [stereo]", "Sketch Piano I"))
+        self.assertFalse(is_settings_window("Channel Settings : Sketch Piano II [stereo]", "Sketch Piano I"))
+        self.assertFalse(is_settings_window("Cubase Pro Project by X - Untitled1", "Sketch Piano I"))
+
+    def test_output_field(self):
+        found, w, h = load("channel_window.txt")
+        self.assertEqual(output_field(found, 2.0, "Stereo Out")[0], "Stereo Out")
+        self.assertEqual(output_field(found, 2.0)[0], "Stereo Out")          # after the arrow
+        self.assertEqual(output_field(found, 2.0, "12m_SYNTH PADS HIGH SUM")[0], "Stereo Out")
+
+    def test_reads_as(self):
+        self.assertTrue(reads_as("Sketch Piano |", "Sketch Piano I"))
+        self.assertTrue(reads_as("12m_SYNTH PADS HIGH…", "12m_SYNTH PADS HIGH DRY"))   # cut short
+        self.assertFalse(reads_as("12m_SYNTH PADS HIGH SUM", "12m_SYNTH PADS HIGH DRY"))
+        self.assertFalse(reads_as("Stereo Out", "12m_SYNTH PADS HIGH DRY"))
+
+    def test_search_box(self):
+        found, w, h = load("routing_list_12m.txt")
+        self.assertEqual(search_text(found, 2.0), "12m")
+        found, w, h = load("routing_list_12m_cursor.txt")
+        self.assertEqual(search_text(found, 2.0), "")                        # looked again then
+
+    def test_filtered_list_picks_the_group(self):
+        found, w, h = load("routing_list_12m.txt")
+        rows = list_rows(found, 2.0)
+        self.assertEqual([(r["heading"], r["text"]) for r in rows][:2],
+                         [("Group", "12m_SYNTH PADS HIGH DRY"), ("Effect", "12m_SYNTH PADS HIGH PLATE")])
+        self.assertEqual(pick_row(rows, "12m_SYNTH PADS HIGH DRY")["heading"], "Group")
+        with self.assertRaises(Skip):
+            pick_row(rows, "12k_SYNTH BASS DRY")
+
+    def test_whole_list(self):
+        found, w, h = load("routing_list_open.txt")
+        rows = list_rows(found, 2.0)
+        self.assertEqual(pick_row(rows, "01b_WW HIGH LONGS DRY")["heading"], "Group")
+        self.assertEqual(pick_row(rows, "Stereo Out")["heading"], "No Bus")
+        self.assertNotIn("Group", [r["text"] for r in rows])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class FakeCubase:
+    """Plays back the recorded windows: Channel Settings opens on the shortcut, the routing
+    list on a click in the output field, typing filters it, a click on a row sets the output."""
+
+    def __init__(self, output="Stereo Out"):
+        self.output, self.open, self.listing, self.typed, self.clicks = output, False, False, "", []
+        self.win = {"kCGWindowNumber": 193, "kCGWindowName": "Channel Settings : Sketch Piano I [stereo]",
+                    "kCGWindowLayer": 0, "kCGWindowBounds": {"X": 947, "Y": 532, "Width": 1252, "Height": 553}}
+        self.lst = {"kCGWindowNumber": 196, "kCGWindowName": "", "kCGWindowLayer": 3,
+                    "kCGWindowBounds": {"X": 1551, "Y": 592, "Width": 344, "Height": 900}}
+
+    def windows(self):
+        return [w for w, on in ((self.win, self.open), (self.lst, self.listing)) if on]
+
+    def wait_window(self, test, seconds=0):
+        return next((w for w in self.windows() if test(w)), None)
+
+    def shortcut(self, *k):
+        self.open = True
+
+    def read(self, w, area=None):
+        if w is self.win:
+            found, _, _ = load("channel_window.txt")
+            found = [(self.output if t == "Stereo Out" else t, c, b) for t, c, b in found]
+            return found, 2.0
+        found, _, _ = load("routing_list_12m.txt" if self.typed else "routing_list_open.txt")
+        found = [(self.typed if t == "12m" else t, c, b) for t, c, b in found]
+        return found, 2.0
+
+    def click_at(self, w, x, y):
+        self.clicks.append((w["kCGWindowNumber"], round(x), round(y)))
+        if w is self.win and (x, y) == (14, 14):
+            self.open = False
+
+    def click_box(self, w, box, s):
+        if w is self.win:
+            self.listing = True
+        else:
+            found, _, _ = load("routing_list_12m.txt")
+            row = [t for t, c, b in found if b[1] == box[1]][0]
+            self.output, self.listing = row, False
+
+    def type(self, text):
+        self.typed = text
+
+
+class FakeCommands:
+    def run(self, name, wait=0):
+        self.ran = name
+
+
+class FixOneTests(unittest.TestCase):
+    def run_fix(self, ui, target="12m_SYNTH PADS HIGH DRY", now="Stereo Out"):
+        from unittest import mock
+        import cubase_commands
+        from routing_apply import fix_one
+        with mock.patch.object(cubase_commands, "write_presets"):
+            return fix_one(ui, FakeCommands(), "Sketch Piano I", target, now)
+
+    def test_changes_the_output_and_closes_the_window(self):
+        ui = FakeCubase()
+        self.assertEqual(self.run_fix(ui), "changed")
+        self.assertEqual(ui.output, "12m_SYNTH PADS HIGH DRY")
+        self.assertFalse(ui.open)
+        self.assertIn((196, 120, 26), ui.clicks)          # clicked the search box before typing
+
+    def test_another_track_of_that_name_is_left_alone(self):
+        ui = FakeCubase(output="06a_PIANO DRY")
+        with self.assertRaises(Skip):
+            self.run_fix(ui)
+        self.assertEqual(ui.output, "06a_PIANO DRY")
+        self.assertFalse(ui.open)
+
+    def test_already_there(self):
+        ui = FakeCubase(output="12m_SYNTH PADS HIGH DRY")
+        self.assertEqual(self.run_fix(ui, now=None), "already there")

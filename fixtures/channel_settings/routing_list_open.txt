@@ -1,0 +1,85 @@
+#196 layer 3 "" at 1551,592 344x900
+688 x 1800 px, 41 pieces of text
+y      x      conf  text   (one screen row per block)
+
+131    102    1.00  No Bus
+
+207    102    1.00  Stereo Out
+
+243    131    1.00  Left
+
+283    133    1.00  Right
+
+319    102    1.00  ABLETON A OUT
+
+358    131    1.00  Left
+
+395    133    1.00  Right
+
+434    102    1.00  ABLETON B OUT
+
+471    131    1.00  Left
+
+510    133    1.00  Right
+
+584    100    1.00  Group
+
+623    141    1.00  01a_WW MELODY DRY
+
+662    141    1.00  01a_WW MELODY SUM
+
+699    141    1.00  01b_WW HIGH LONGS DRY
+
+738    141    1.00  01b_WW HIGH LONGS SUM
+
+777    141    1.00  01c_WW LOW LONGS DRY
+
+814    141    1.00  01c_WW LOW LONGS SUM
+
+850    141    1.00  01d_WW SHORTS DRY
+
+890    141    1.00  01d_WW SHORTS SUM
+
+928    141    1.00  01_WW ALL
+
+965    141    1.00  02a_BRS MELODY DRY
+
+1005   141    1.00  02a_BRS MELODY SUM
+
+1041   141    1.00  02b_BRS HIGH LONGS DRY
+
+1081   141    1.00  020_BRS HIGH LONGS SUM
+
+1117   141    1.00  02c_BRS MID LONGS DRY
+
+1156   141    1.00  02c_BRS MID LONGS SUM
+
+1193   141    1.00  02d_BRS LOW LONGS DRY
+
+1232   141    1.00  02d_BRS LOW LONGS SUM
+
+1269   141    1.00  02e_BRS SHORTS DRY
+
+1308   141    1.00  02e_BRS SHORTS SUM
+
+1345   141    1.00  02_BRS ALL
+
+1384   141    1.00  03a_BASS DRUMS DRY
+
+1421   141    1.00  03a_BASS DRUMS SUM
+
+1460   141    1.00  03b_TIMPANI DRY
+
+1497   141    1.00  03b_TIMPANI SUM
+
+1535   141    1.00  03c_TOMS DRY
+
+1572   141    1.00  03c_TOMS SUM
+
+1612   141    1.00  03d_SNARES DRY
+
+1648   141    1.00  03d_SNARES SUM
+
+1688   141    1.00  03e_METALS LOW DRY
+
+1724   141    1.00  03e_METALS LOW SUM

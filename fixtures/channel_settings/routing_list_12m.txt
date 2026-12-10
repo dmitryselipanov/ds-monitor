@@ -1,0 +1,22 @@
+#196 layer 3 "" at 1551,592 344x900
+688 x 1800 px, 10 pieces of text
+y      x      conf  text   (one screen row per block)
+
+42     73     1.00  12m
+44     542    1.00  X
+
+207    102    1.00  Group
+
+241    133    1.00  12m_SYNTH PADS HIGH DRY
+
+283    102    1.00  Effect
+
+319    141    1.00  12m_SYNTH PADS HIGH PLATE
+
+358    141    1.00  12m_SYNTH PADS HIGH HALL
+
+395    141    1.00  12m_SYNTH PADS HIGH SUPERHALL
+
+434    141    1.00  12m_SYNTH PADS HIGH DLY
+
+471    141    1.00  12m_SYNTH PADS HIGH RVB

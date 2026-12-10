@@ -1,0 +1,359 @@
+"""Change tracks' outputs in Cubase, the way Dmitry does by hand (fixes from Check Routing).
+
+Per track, through its Channel Settings window (diagnose_channel_ocr.py's pictures of Cubase 15,
+2026-12-10: a window titled "Channel Settings : <track> [stereo]", the output field at the top
+right of the arrow, and a routing list that opens as a window of its own with a search box):
+  1. select the track by name (the DS Sort "Select" command: no clicking in the track list)
+  2. open its Channel Settings with Dmitry's shortcut (⌥E, Edit Channel Settings)
+  3. check the window's title names the track, and its output field shows the output Check
+     Routing reported (another track of the same name would show something else: left alone)
+  4. click the output field, click the list's search box, type the group's name
+  5. click that group's row under "Group" (exactly that name, nothing else)
+  6. read the output field again: it must show the new group; then close the window
+Rules (like the other screen tools): it never presses Return, Tab or Esc; typing happens only
+after the search box was clicked; it stops if the mouse is moved, Cubase leaves the front or
+a window isn't what it should be. Sends aren't touched. Cubase's Undo takes a change back.
+
+    python3 routing_apply.py "Track name" "12m_SYNTH PADS HIGH DRY" [--now "Stereo Out"]
+"""
+
+import difflib
+import re
+import time
+
+# ── reading (no macOS here: tested with the text read from Dmitry's pictures) ────────────
+
+TITLE = "Channel Settings : "
+TOP_ROW = (30, 58)            # points from the window's top: the routing fields' row
+LIST_SEARCH_Y = 26            # points from the routing list's top: its search box
+LIST_SEARCH_X = 120
+CLOSE_BUTTON = (14, 14)       # points from the Channel Settings window's top-left corner
+LIST_MIN_HEIGHT = 150         # the routing list window (344 x 900 when it opened)
+HEADINGS = {"group", "effect", "outputs", "output", "no bus"}
+
+
+class Stop(Exception):
+    """Stop the whole run; the message says why."""
+
+
+class Skip(Exception):
+    """Leave this track alone; the message says why."""
+
+
+def key(text: str) -> str:
+    """For comparing what was read with a name: case, spaces and the | / I confusion ignored."""
+    t = str(text).replace("|", "I").replace("…", "").lower()
+    return re.sub(r"[^a-z0-9_]+", "", t)
+
+
+def is_settings_window(title: str, track: str) -> bool:
+    """"Channel Settings : Sketch Piano I [stereo]" is the one for "Sketch Piano I"."""
+    if not title.startswith(TITLE):
+        return False
+    rest = title[len(TITLE):]
+    return rest == track or rest.startswith(track + " [")
+
+
+def reads_as(read: str, name: str) -> bool:
+    """Does the field's text show `name`? Long names are cut short in the field."""
+    a, b = key(read), key(name)
+    if not a or not b:
+        return False
+    if a == b or (len(a) >= 8 and b.startswith(a)):
+        return True
+    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.9
+
+
+def output_field(found, scale: float, now: str | None = None):
+    """The output field among the window's text: (text, conf, (x, y, w, h)) or None. The routing
+    row holds the input field, an arrow, the output field and the next channel's name; the one
+    showing `now` (the output Check Routing reported) wins, else the item after the arrow."""
+    row = sorted((f for f in found if TOP_ROW[0] * scale <= f[2][1] + f[2][3] / 2 <= TOP_ROW[1] * scale),
+                 key=lambda f: f[2][0])
+    if now:
+        hits = [f for f in row if reads_as(f[0], now)]
+        if len(hits) == 1:
+            return hits[0]
+    for i, f in enumerate(row):
+        if f[0].strip() in ("→", "->", "⟶") and i + 1 < len(row):
+            return row[i + 1]
+    return None
+
+
+def list_rows(found, scale: float) -> list[dict]:
+    """The routing list's entries under their headings: {text, heading, box}, top to bottom.
+    The search box (its top line) is left out."""
+    items = sorted((f for f in found if f[2][1] > (LIST_SEARCH_Y + 14) * scale),
+                   key=lambda f: f[2][1])
+    out, heading, head_x = [], None, None
+    for text, _, box in items:
+        t = text.strip()
+        if key(t) in {key(h) for h in HEADINGS} and (head_x is None or box[0] <= head_x + 8 * scale):
+            heading, head_x = t, box[0]
+            continue
+        out.append({"text": t, "heading": heading, "box": box})
+    return out
+
+
+def search_text(found, scale: float) -> str:
+    """What the list's search box reads (its magnifying glass and × left out)."""
+    words = [f[0].strip() for f in sorted(found, key=lambda f: f[2][0])
+             if f[2][1] + f[2][3] / 2 < (LIST_SEARCH_Y + 12) * scale]
+    return " ".join(w for w in words if w not in ("X", "x", "×", "O", "Q", "P"))
+
+
+def pick_row(rows: list[dict], target: str) -> dict:
+    """The one row that is `target`, preferring the Group heading. Raises Skip otherwise."""
+    exact = [r for r in rows if key(r["text"]) == key(target)]
+    groups = [r for r in exact if (r["heading"] or "").lower() == "group"]
+    pick = groups or exact
+    if len(pick) == 1:
+        return pick[0]
+    if not pick:
+        raise Skip(f'"{target}" isn\'t in the routing list')
+    raise Skip(f'"{target}" is in the routing list {len(pick)} times')
+
+
+def parse_described(text: str) -> tuple[list[tuple], int, int]:
+    """The text diagnose_channel_ocr.py wrote back into found items (for tests)."""
+    lines = text.splitlines()
+    size = next(l for l in lines if " px, " in l)
+    w, h = (int(v) for v in re.match(r"(\d+) x (\d+)", size).groups())
+    found = []
+    for l in lines:
+        m = re.match(r"^(\d+)\s+(\d+)\s+([\d.]+)\s{2}(.*)$", l)
+        if m:
+            found.append((m.group(4), float(m.group(3)), (int(m.group(2)), int(m.group(1)), 0, 16)))
+    return found, w, h
+
+
+# ── doing it (macOS) ─────────────────────────────────────────────────────────────────────
+
+OPEN_KEY = (14, "alt")        # E with ⌥: Dmitry's Edit Channel Settings shortcut
+
+
+class Cubase:
+    """Cubase's windows: pictures of them, their text, and mouse and keyboard events."""
+
+    def __init__(self):
+        import Quartz
+        self.Q = Quartz
+        if not Quartz.CGPreflightScreenCaptureAccess():
+            Quartz.CGRequestScreenCaptureAccess()
+            raise Stop("DS Monitor needs Screen Recording (System Settings › Privacy & Security), then a restart.")
+        if not Quartz.CGPreflightPostEventAccess():
+            Quartz.CGRequestPostEventAccess()
+            raise Stop("DS Monitor needs Accessibility (System Settings › Privacy & Security).")
+        self.mouse = None
+        self.start = self._pointer()
+        self.pid = self._project()["kCGWindowOwnerPID"]
+        self._activate()
+
+    def windows(self) -> list[dict]:
+        Q = self.Q
+        return [w for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly, Q.kCGNullWindowID) or []
+                if str(w.get("kCGWindowOwnerName", "")).startswith("Cubase")]
+
+    def _project(self) -> dict:
+        w = next((w for w in self.windows() if str(w.get("kCGWindowName", "")).startswith("Cubase Pro Project")), None)
+        if w is None:
+            raise Stop("Cubase isn't showing a project.")
+        return w
+
+    def _activate(self):
+        import AppKit
+        app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.pid)
+        app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
+        for _ in range(80):
+            time.sleep(0.025)
+            if self._front() == self.pid:
+                return
+        raise Stop("Couldn't bring Cubase to the front.")
+
+    def _front(self):
+        Q = self.Q
+        for w in Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly, Q.kCGNullWindowID) or []:
+            if w.get("kCGWindowLayer") == 0:
+                return w.get("kCGWindowOwnerPID")
+        return None
+
+    def _pointer(self):
+        p = self.Q.CGEventGetLocation(self.Q.CGEventCreate(None))
+        return p.x, p.y
+
+    def guard(self):
+        if self.mouse is not None:
+            x, y = self._pointer()
+            if abs(x - self.mouse[0]) > 12 or abs(y - self.mouse[1]) > 12:
+                raise Stop("Stopped because the mouse was moved.")
+        if self._front() != self.pid:
+            raise Stop("Stopped because Cubase is no longer in front.")
+
+    def wait_window(self, test, seconds=2.5) -> dict | None:
+        end = time.time() + seconds
+        while time.time() < end:
+            for w in self.windows():
+                if test(w):
+                    return w
+            time.sleep(0.05)
+        return None
+
+    def read(self, w, area_pt=None) -> tuple[list, float]:
+        """The text in window `w` (or in area_pt = x, y, w, h points of it), and its scale."""
+        from import_select import read_cgimage
+        Q = self.Q
+        self.guard()
+        image = Q.CGWindowListCreateImage(Q.CGRectNull, Q.kCGWindowListOptionIncludingWindow,
+                                          w["kCGWindowNumber"], Q.kCGWindowImageBoundsIgnoreFraming)
+        if image is None:
+            raise Stop("Couldn't take a picture of a Cubase window.")
+        scale = Q.CGImageGetWidth(image) / w["kCGWindowBounds"]["Width"]
+        area = tuple(v * scale for v in area_pt) if area_pt else None
+        return read_cgimage(image, area), scale
+
+    def click_at(self, w, x_pt, y_pt):
+        """Click at a point of window `w` (points from its top-left)."""
+        Q = self.Q
+        b = w["kCGWindowBounds"]
+        p = (b["X"] + x_pt, b["Y"] + y_pt)
+        Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, Q.kCGEventMouseMoved, p, 0))
+        self.mouse = p
+        time.sleep(0.03)
+        self.guard()
+        for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
+            e = Q.CGEventCreateMouseEvent(None, kind, p, Q.kCGMouseButtonLeft)
+            Q.CGEventSetFlags(e, 0)
+            Q.CGEventPost(Q.kCGHIDEventTap, e)
+            time.sleep(0.03)
+        time.sleep(0.05)
+
+    def click_box(self, w, box, scale):
+        x, y, bw, bh = box
+        self.click_at(w, (x + max(bw, 20 * scale) / 2) / scale, (y + bh / 2) / scale)
+
+    def type(self, text):
+        Q = self.Q
+        for ch in text:
+            if ch in "\r\n\t\x1b":
+                continue                         # never Return, Tab or Esc
+            self.guard()
+            for down in (True, False):
+                e = Q.CGEventCreateKeyboardEvent(None, 0, down)
+                Q.CGEventSetFlags(e, 0)
+                Q.CGEventKeyboardSetUnicodeString(e, len(ch.encode("utf-16-le")) // 2, ch)
+                Q.CGEventPost(Q.kCGHIDEventTap, e)
+            time.sleep(0.01)
+        time.sleep(0.25)                         # let the list filter
+
+    def shortcut(self, keycode, mod):
+        """Dmitry's own shortcut, sent to Cubase only."""
+        Q = self.Q
+        self.guard()
+        flag = {"alt": Q.kCGEventFlagMaskAlternate, "cmd": Q.kCGEventFlagMaskCommand}[mod]
+        for down in (True, False):
+            e = Q.CGEventCreateKeyboardEvent(None, keycode, down)
+            Q.CGEventSetFlags(e, flag)
+            Q.CGEventPostToPid(self.pid, e)
+            time.sleep(0.03)
+
+    def close(self):
+        if self.mouse is not None:
+            x, y = self._pointer()
+            if abs(x - self.mouse[0]) <= 12 and abs(y - self.mouse[1]) <= 12:
+                self.Q.CGWarpMouseCursorPosition(self.start)
+
+
+def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: None) -> str:
+    """Change `track`'s output to `target`. Returns what happened; raises Skip or Stop."""
+    import cubase_commands
+    before = {w["kCGWindowNumber"] for w in ui.windows()}
+    for w in ui.windows():                       # one left open from before would be ambiguous
+        if is_settings_window(str(w.get("kCGWindowName", "")), track):
+            raise Skip("its Channel Settings window is already open: close it and try again")
+    cubase_commands.write_presets(select_names=[track])
+    cmd.run(cubase_commands.SELECT, wait=0.35)
+    ui.shortcut(*OPEN_KEY)
+    win = ui.wait_window(lambda w: is_settings_window(str(w.get("kCGWindowName", "")), track))
+    if win is None:
+        raise Skip("its Channel Settings didn't open (is ⌥E still Edit Channel Settings?)")
+    try:
+        found, s = ui.read(win, (0, 0, win["kCGWindowBounds"]["Width"], TOP_ROW[1] + 10))
+        field = output_field(found, s, now)
+        if field is None:
+            raise Skip("couldn't find the output field in its Channel Settings")
+        if now and not reads_as(field[0], now):
+            raise Skip(f'its output shows "{field[0]}", not "{now}": another track of that name?')
+        if reads_as(field[0], target):
+            return "already there"
+        ui.click_box(win, field[2], s)
+        lst = ui.wait_window(lambda w: w["kCGWindowNumber"] not in before and w.get("kCGWindowLayer", 0) > 0
+                             and not w.get("kCGWindowName")
+                             and w["kCGWindowBounds"]["Height"] >= LIST_MIN_HEIGHT)
+        if lst is None:
+            raise Stop("Clicked the output field but no routing list opened.")
+        ui.click_at(lst, LIST_SEARCH_X, LIST_SEARCH_Y)       # the search box takes the typing
+        ui.type(target)
+        for _ in range(4):                       # the blinking cursor can hide the text
+            found, ls = ui.read(lst)
+            typed = search_text(found, ls)
+            if reads_as(typed, target):
+                break
+            time.sleep(0.3)
+        if not reads_as(typed, target):
+            raise Stop(f'Typed "{target}" but the search box reads "{typed}". Close the list (click away).')
+        row = pick_row(list_rows(found, ls), target)
+        ui.click_box(lst, row["box"], ls)
+        gone = ui.wait_window(lambda w: w["kCGWindowNumber"] == lst["kCGWindowNumber"], 0.1) is None
+        if not gone:
+            time.sleep(0.4)
+        found, s = ui.read(win, (0, 0, win["kCGWindowBounds"]["Width"], TOP_ROW[1] + 10))
+        field = output_field(found, s, target)
+        if field is None or not reads_as(field[0], target):
+            raise Stop(f'Picked "{target}" but the output field reads "{field[0] if field else "?"}". Check it in Cubase.')
+        note(f"{track} → {target}")
+        return "changed"
+    finally:
+        try:
+            if any(w["kCGWindowNumber"] == win["kCGWindowNumber"] for w in ui.windows()):
+                ui.click_at(win, *CLOSE_BUTTON)
+        except Stop:
+            pass
+
+
+def fix(fixes: list[dict], note=lambda s: None) -> dict:
+    """fixes: [{"track", "target", "now"}]. Returns {"changed": [...], "left": [(track, why)], "stopped": ""}."""
+    import cubase_commands
+    out = {"changed": [], "left": [], "stopped": ""}
+    if not cubase_commands.installed():
+        out["stopped"] = "The DS Sort commands aren't set up in Cubase (see Sort into Folders)."
+        return out
+    try:
+        ui = Cubase()
+        cmd = cubase_commands.Commands()
+    except (Stop, RuntimeError) as e:
+        out["stopped"] = str(e)
+        return out
+    try:
+        for f in fixes:
+            try:
+                r = fix_one(ui, cmd, f["track"], f["target"], f.get("now"), note)
+                (out["changed"] if r == "changed" else out["left"]).append(
+                    f["track"] if r == "changed" else (f["track"], r))
+            except Skip as e:
+                out["left"].append((f["track"], str(e)))
+    except Stop as e:
+        out["stopped"] = str(e)
+    finally:
+        ui.close()
+        cmd.close()
+    return out
+
+
+if __name__ == "__main__":
+    import argparse
+    p = argparse.ArgumentParser(description="Change one track's output in the open Cubase project.")
+    p.add_argument("track")
+    p.add_argument("target")
+    p.add_argument("--now", help="the output it has now (as Check Routing reports it)")
+    a = p.parse_args()
+    print(fix([{"track": a.track, "target": a.target, "now": a.now}], note=print))
