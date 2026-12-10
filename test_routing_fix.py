@@ -1,0 +1,45 @@
+import unittest
+
+from routing_fix import section_groups, suggest
+
+GROUPS = ["12m_SYNTH PADS HIGH DRY", "12m_SYNTH PADS HIGH HALL", "12m_SYNTH PADS HIGH RVB",
+          "12m_SYNTH PADS HIGH SUM", "12_SYNTH ALL", "13a_KIT DRY", "13c_GTR EL DRY", "13_BAND ALL",
+          "06a_PIANO DRY", "06_PIANO ALL", "12a_SUB BOOMS", "00_2MIX"]
+TEMPLATE = {"Gtr Dist Far": ["13c_GTR EL DRY"], "Piano Main": ["06a_PIANO DRY"],
+            "Zebra": ["12m_SYNTH PADS HIGH DRY", "12k_SYNTH BASS DRY"]}
+
+
+class SuggestTests(unittest.TestCase):
+    def test_section_groups_only(self):
+        self.assertEqual(section_groups(GROUPS), ["06a_PIANO DRY", "12a_SUB BOOMS", "12m_SYNTH PADS HIGH DRY",
+                                                  "13a_KIT DRY", "13c_GTR EL DRY"])
+
+    def test_into_a_sum_or_fx_goes_to_the_sections_dry(self):
+        for g in ("12m_SYNTH PADS HIGH SUM", "12m_SYNTH PADS HIGH RVB", "12m_SYNTH PADS HIGH HALL"):
+            s = suggest({"track": "Mid Atmo", "kind": "bus", "groups": [g]}, TEMPLATE, GROUPS)
+            self.assertEqual((s["target"], s["now"]), ("12m_SYNTH PADS HIGH DRY", g))
+
+    def test_stereo_out_follows_the_template(self):
+        s = suggest({"track": "Piano Main", "kind": "none", "groups": [], "also": []}, TEMPLATE, GROUPS)
+        self.assertEqual((s["now"], s["target"]), ("Stereo Out", "06a_PIANO DRY"))
+
+    def test_stereo_out_unknown_name_is_a_pick(self):
+        s = suggest({"track": "Vox demo", "kind": "none", "groups": [], "also": []}, TEMPLATE, GROUPS)
+        self.assertIsNone(s["target"])
+        self.assertIn("13a_KIT DRY", s["choices"])
+
+    def test_family_bus_by_template_else_pick_within_the_family(self):
+        s = suggest({"track": "Gtr Dist Far", "kind": "family", "groups": ["13_BAND ALL"]}, TEMPLATE, GROUPS)
+        self.assertEqual(s["target"], "13c_GTR EL DRY")
+        s = suggest({"track": "Rhodes", "kind": "family", "groups": ["13_BAND ALL"]}, TEMPLATE, GROUPS)
+        self.assertEqual((s["target"], s["choices"]), (None, ["13a_KIT DRY", "13c_GTR EL DRY"]))
+
+    def test_same_name_different_groups(self):
+        s = suggest({"track": "Ride", "kind": "same", "groups": ["13_BAND ALL", "13a_KIT DRY"]}, TEMPLATE, GROUPS)
+        self.assertEqual(s["target"], "13a_KIT DRY")
+        s = suggest({"track": "Pad", "kind": "same", "groups": ["13a_KIT DRY", "06a_PIANO DRY"]}, TEMPLATE, GROUPS)
+        self.assertEqual((s["target"], s["choices"]), (None, ["13a_KIT DRY", "06a_PIANO DRY"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
