@@ -320,7 +320,8 @@ def _open_cpr() -> Path | None:
 
 if __name__ == "__main__":
     # python3 folder_plan.py [cue.cpr]: without a path, the project open in Cubase
-    cpr = Path(sys.argv[1]).expanduser() if len(sys.argv) > 1 else _open_cpr()
+    paths = [a for a in sys.argv[1:] if not a.startswith("--")]
+    cpr = Path(paths[0]).expanduser() if paths else _open_cpr()
     if cpr is None:
         sys.exit("No project open in Cubase (or not saved yet). Give the .cpr's path instead.")
     if not cpr.exists():
