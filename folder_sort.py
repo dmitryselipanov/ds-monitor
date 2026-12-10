@@ -248,8 +248,8 @@ def folder_row(rs: list[dict], dest: tuple) -> dict | None:
 
 
 def first_channel_edge(rs: list[dict], target: dict, first: str | None) -> dict | None:
-    """Where to drop so tracks land above the folder's group/FX channels: the line between the
-    folder's first channel row (`first`, shown just inside `target`) and the row above it."""
+    """Where to drop so tracks land above the folder's group/FX channels: the upper part of the
+    folder's first channel row (`first`, shown just inside `target`)."""
     if not first or target not in rs:
         return None
     i = rs.index(target)
@@ -258,13 +258,32 @@ def first_channel_edge(rs: list[dict], target: dict, first: str | None) -> dict 
         if r["level"] <= target["level"]:
             return None
         if r["level"] == target["level"] + 1 and track_list.match_key(r["name"]) == track_list.match_key(first):
-            above = rs[k - 1]
-            return dict(r, y=(above["y"] + r["y"]) / 2)
+            # on the channel's own row, in its upper part: Cubase puts what's dropped above that
+            # row, inside its folder. (The line between rows was read as the folder row above,
+            # "into the folder", which goes to its end: 4m42's Piano Distorted Randomness.)
+            row_h = r["y"] - rs[k - 1]["y"]
+            return dict(r, y=r["y"] - row_h * 0.25)
     return None
 
 
+def final_view(cmd, tracks, paths, keep, never):
+    """What's left showing after a sort: no group or FX channels anywhere, and in the folders
+    left open only the tracks sorted into them and those with data (the others there are the
+    template's disabled ones). Names hidden in the saved project are left alone; a name shared
+    with a kept track stays visible. Dmitry's view macros show everything again."""
+    for media in (cubase_commands.GROUP_MEDIA, cubase_commands.FX_MEDIA):
+        cubase_commands.write_presets(hide_media=media)
+        cmd.run(cubase_commands.SHOW, wait=0.35)          # one rewrite at a time
+    rest = sorted({t["name"] for t in tracks
+                   if t.get("path") in paths and not folder_plan.SECTION.match(t["name"])
+                   and t["name"] not in keep and t["name"] not in never})
+    if rest:
+        cubase_commands.write_presets(hide_names=rest)
+        cmd.run(cubase_commands.SHOW, wait=0.35)
+
+
 def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None,
-         project: dict | None = None, open_after=()) -> dict:
+         project: dict | None = None, open_after=(), keep_names=()) -> dict:
     """Move the planned tracks, folder by folder. cmd: cubase_commands.Commands, to fold the
     list and bring each folder into view first (without it, folders must already be on
     screen). project (folder_plan.read): with it, tracks land above the folder's group/FX
@@ -275,6 +294,8 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
     out = {"moved": [], "left": [], "stopped": ""}
     hidden: set[str] = set()             # loose tracks hidden for a folder's turn
     dropped: set[str] = set()            # tracks a drag let go of (a pause may cut its check)
+    tracks = (project or {}).get("tracks", [])
+    never = {t["name"] for t in tracks if t.get("hidden")}   # hidden somewhere: leave as is
     try:
         by_dest: dict[tuple, list] = {}
         if cmd:
@@ -307,8 +328,6 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                     out["moved"].append(m["name"])
             dragged.clear()
 
-        tracks = (project or {}).get("tracks", [])
-        never = {t["name"] for t in tracks if t.get("hidden")}   # hidden somewhere: leave as is
 
         def inside(dest):
             """(own visible instruments, visible group/FX channels) directly in `dest`."""
@@ -402,7 +421,8 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                     pairs = pairs[:1]
                 for i, (r, m) in enumerate(pairs):
                     ui.click(r, add=i > 0)
-                note(f"{len(pairs)} → {where}")
+                note(f"{len(pairs)} → {where}" + (f", above {first}" if edge else
+                                                   ", at its end (no channel row on screen)" if first else ""))
                 before = ui.signature()
                 ui.drag(pairs[0][0], edge or target)      # above the channels, else at the end
                 dropped.update(m["name"] for _, m in pairs)
@@ -464,6 +484,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                     cubase_commands.write_presets(open_names=names)
                     cmd.run(cubase_commands.FOLD_ALL, wait=0)
                     cmd.run(cubase_commands.OPEN, wait=0.3)
+                    final_view(cmd, tracks, paths, set(out["moved"]) | set(keep_names), never)
                 except Exception as e:
                     note(f"Couldn't open the folders: {e}")
     return out
@@ -486,15 +507,17 @@ def run(cpr, only_one=False, note=lambda text: None, moves=None) -> dict:
             cmd = cubase_commands.Commands()
         except Exception as e:
             note(f"Without folding: {e}")
-    open_after = set()
+    open_after, keep_names = set(), set()
     try:
         import tracks_with_data
         rep = tracks_with_data.report(cpr)
         open_after = folder_plan.data_folders(project, rep["rows"])
+        keep_names = {r["name"] for r in rep["rows"] + rep["muted"]}
     except Exception as e:
         note(f"Folders with data unknown ({e}): only the ones tracks went to are opened")
     try:
-        return sort(ui, moves, only_one, note, cmd, project=project, open_after=open_after)
+        return sort(ui, moves, only_one, note, cmd, project=project, open_after=open_after,
+                    keep_names=keep_names)
     finally:
         ui.close()
         if cmd:

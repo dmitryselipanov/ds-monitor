@@ -110,15 +110,19 @@ How it moves them (`folder_sort.py`), for each folder: it folds every folder, op
 folder and its parents, and hides for the moment every other loose track, the folder's own
 instruments and all but its first group/FX channel, so the folder's row, that channel and
 the tracks to move are on screen together however many tracks are waiting (4m41: 68). The
-tracks are dropped on the line above that first channel, so they land after the folder's
-instruments and before its groups and FX (a folder with no visible channel: at its end).
+tracks are dropped on the upper part of that first channel's row, so they land after the
+folder's instruments and before its groups and FX (a folder with no visible channel: at its
+end; the log says which for each batch).
 Tracks hidden in the saved project are never touched, so they stay hidden. If they still
 don't fit, it moves them in halves, quarters … Then it clicks that folder's tracks (⌘-click
 for more), drags them onto the folder's row, and reads the list again to check. Every track
 it hid is shown again at the end, also when it stops; if that fails, the result says so
 (Show All Tracks in Cubase puts them back). When it's done, every folder holding tracks with
 data (the cue's XML export, as in Tracks with Data) and every folder tracks went to is left
-open, with its parents; the rest are folded. Moving the mouse pauses it (a drag in progress is let go where it began, so nothing moves; the
+open, with its parents; the rest are folded. Group and FX channels are hidden everywhere
+(media types 11 / 12, as Dmitry's Hide FX Channels preset), and in the open folders only the
+sorted tracks and those with data show (the template's disabled ones there are hidden).
+Dmitry's view macros show everything again. Moving the mouse pauses it (a drag in progress is let go where it began, so nothing moves; the
 batch is redone once the mouse rests; Stop on the panel ends it), and it stops if the project
 closes. Hidden tracks are left. It never
 types into Cubase. A folder that was hidden (an empty one in a data view) is shown,

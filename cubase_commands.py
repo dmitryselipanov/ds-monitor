@@ -98,12 +98,21 @@ def _select_action():
                  B.Obj("LeGenericOpValue", ("u32", 0)), B.Obj("UIntValue", ("u32", 0)))
 
 
-def binaries(open_names=(), show_names=(), select_names=(), hide_names=()) -> dict[str, bytes]:
+GROUP_MEDIA, FX_MEDIA = 11, 12      # media types of group / FX channels (Dmitry's "Hide FX
+                                    # Channels" preset is rebuilt byte for byte with 12)
+
+
+def binaries(open_names=(), show_names=(), select_names=(), hide_names=(), hide_media=None) -> dict[str, bytes]:
     """hide_names: the Show preset hides those tracks instead (same CC, so nothing new to set
-    up in Cubase); Sort into Folders hides the other loose tracks while it moves one folder's."""
+    up in Cubase); Sort into Folders hides the other loose tracks while it moves one folder's.
+    hide_media: it hides every channel of that media type (GROUP_MEDIA, FX_MEDIA)."""
     every_track = [B.token(LEFT), B.container_type_is(0), B.token(RIGHT)]
-    visibility = (B.track_op(VISIBILITY, HIDE_VALUE), _names(hide_names)) if hide_names \
-        else (B.track_op(VISIBILITY, SHOW_VALUE), _names(show_names))
+    if hide_media is not None:          # the Show preset hides every channel of one media type
+        visibility = (B.track_op(VISIBILITY, HIDE_VALUE), [B.media_type_is(hide_media)])
+    elif hide_names:
+        visibility = (B.track_op(VISIBILITY, HIDE_VALUE), _names(hide_names))
+    else:
+        visibility = (B.track_op(VISIBILITY, SHOW_VALUE), _names(show_names))
     return {
         FOLD_ALL: B.encode([B.track_op(OPEN_FOLDER, COLLAPSE_VALUE, value2=(0, 1, 0))],
                            every_track, TRANSFORM),

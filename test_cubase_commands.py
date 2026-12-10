@@ -108,3 +108,14 @@ class SendTests(unittest.TestCase):
             sent.clear()
             c.run(cc.FOLD_ALL, wait=0)
             self.assertEqual(sent, [[0xBF, 1, 127], [0xBF, 1, 0]])
+
+
+class HideChannelsTests(unittest.TestCase):
+    def test_hide_fx_is_dmitrys_hide_fx_channels_preset(self):
+        import cubase_commands as cc
+        import ple_binary as B
+        # the same binary test_ple_binary checks against Dmitry's own "Hide FX Channels.xml"
+        self.assertEqual(cc.binaries(hide_media=cc.FX_MEDIA)[cc.SHOW],
+                         B.encode([B.track_op(343, 0)], [B.media_type_is(12)], 1))
+        self.assertEqual(cc.binaries(hide_media=cc.GROUP_MEDIA)[cc.SHOW],
+                         B.encode([B.track_op(343, 0)], [B.media_type_is(11)], 1))
