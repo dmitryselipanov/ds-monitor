@@ -297,7 +297,7 @@ class Cubase:
                 self.Q.CGWarpMouseCursorPosition(self.start)
 
 
-def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: None) -> str:
+def fix_one(ui, cmd, track: str, target: str, now, note=lambda s: None) -> str:
     """Change `track`'s output to `target`. Returns what happened; raises Skip or Stop."""
     import cubase_commands
     before = {w["kCGWindowNumber"] for w in ui.windows()}
@@ -321,13 +321,15 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
         raise Skip("its Channel Settings didn't open (is ⌥E still Edit Channel Settings?)")
     try:
         found, s = ui.read(win, (0, 0, win["kCGWindowBounds"]["Width"], TOP_ROW[1] + 10))
-        field = output_field(found, s, target) or output_field(found, s, now)
+        nows = [now] if isinstance(now, str) else list(now or [])
+        field = output_field(found, s, target) or next(
+            (f for f in (output_field(found, s, n) for n in nows) if f), None) or output_field(found, s)
         if field is None:
             raise Skip("couldn't find the output field in its Channel Settings")
         if reads_as(field[0], target):           # fixed already (by hand, or a run before)
             return "already there"
-        if now and not reads_as(field[0], now):
-            raise Skip(f'its output shows "{field[0]}", not "{now}": another track of that name?')
+        if nows and not any(reads_as(field[0], n) for n in nows):
+            raise Skip(f'its output shows "{field[0]}", not "{" / ".join(nows)}": another track of that name?')
         ui.click_box(win, field[2], s)
         lst = ui.wait_window(lambda w: w["kCGWindowNumber"] not in before and w.get("kCGWindowLayer", 0) > 0
                              and not w.get("kCGWindowName")

@@ -140,6 +140,28 @@ One-time setup (done 2026-12-01):
    *Edit Channel Settings*); Studio Setup › the DS Monitor Generic Remote › **Import** it again.
    Routing fixes then open Channel Settings without a keystroke; until then they send ⌥E.
 
+## Fix Outputs (from Check Routing)
+
+Check Routing's result window suggests, for each track it flags, the output it should have
+(`routing_fix.py`): into a SUM / RVB / FX → that section's DRY; Stereo Out or nothing → the
+group of the template's track of that name; straight into a family bus → the template's
+group if it's in that family, else a menu of that family's sections to pick from. Tracks
+with a suggestion are ticked; picking from a menu ticks that row. Same-named tracks going to
+different groups say "fix by hand" (selecting by name would pick all of them). Sends are
+never touched.
+
+**Fix N Outputs** changes them in Cubase one after another (`routing_apply.py`), through each
+track's Channel Settings: select the track by name and open its Channel Settings with
+Cubase's own Edit Channel Settings command (CC 5 of the DS Commands remote; ⌥E only if that
+isn't set up), check the window names the track and its output still shows what Check
+Routing saw, click the output field, click the routing list's search box, type the group,
+Return once it's the only entry left, read the field back, close the window with the same
+command. A track already on its target counts as done; one that doesn't go through is tried
+once more, then turns orange with the reason, and the run goes on. Moving the mouse, Cubase
+leaving the front or no open project stop it. Then save in Cubase and **Check Again**.
+Cubase's Undo takes a change back. One track from Terminal:
+`python3 routing_apply.py "Track" "12m_SYNTH PADS HIGH DRY" --now "Stereo Out"`.
+
 ## Cue stages from your work
 
 **First save → Writing.** Saving a cue's project in Cubase (`1m09 Behind The Glass.cpr`, or any

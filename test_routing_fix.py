@@ -41,5 +41,21 @@ class SuggestTests(unittest.TestCase):
         self.assertEqual((s["target"], s["choices"]), (None, ["13a_KIT DRY", "06a_PIANO DRY"]))
 
 
+class FixesForTests(unittest.TestCase):
+    def test_now_and_fixable(self):
+        from routing_fix import fixes_for
+        issues = [{"track": "Mid Atmo", "kind": "bus", "groups": ["12m_SYNTH PADS HIGH SUM"]},
+                  {"track": "Piano Main", "kind": "none", "groups": [], "also": []},
+                  {"track": "Ride", "kind": "same", "groups": ["13_BAND ALL", "13a_KIT DRY"]},
+                  {"track": "Rhodes", "kind": "family", "groups": ["13_BAND ALL"]}]
+        f = fixes_for(issues, TEMPLATE, GROUPS)
+        self.assertEqual([(x["fixable"], x["now"], x["target"]) for x in f],
+                         [(True, "12m_SYNTH PADS HIGH SUM", "12m_SYNTH PADS HIGH DRY"),
+                          (True, ("Stereo Out", "No Bus"), "06a_PIANO DRY"),
+                          (False, None, "13a_KIT DRY"),
+                          (True, "13_BAND ALL", None)])
+        self.assertEqual(f[3]["choices"], ["13a_KIT DRY", "13c_GTR EL DRY"])
+
+
 if __name__ == "__main__":
     unittest.main()

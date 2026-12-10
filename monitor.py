@@ -673,6 +673,13 @@ def check_routing_now():
     log(f"[routing] {project.stem}: " + (f"{len(issues)} routing issue{'s' if len(issues) != 1 else ''}"
                                          if issues else "routing OK"))
     routing_state["issues"] = issues
+    try:                                   # what each fixable track's output should become
+        from cpr_routing import group_names
+        from routing_fix import fixes_for
+        routing_state["fixes"] = fixes_for(issues, tmpl, group_names(data).values())
+    except Exception as e:
+        log(f"[routing] suggestions failed: {e}")
+        routing_state["fixes"] = None
     if enabled is None:
         routing_state["note"] = "No XML export next to this project yet, so disabled tracks are included."
     else:
@@ -2078,7 +2085,8 @@ class DSMonitorApp(rumps.App):
             try:
                 import routing_window
                 routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
-                                    recheck=lambda: self.check_routing(None))
+                                    recheck=lambda: self.check_routing(None),
+                                    fixes=r.get("fixes"), log=log)
                 return
             except Exception as e:
                 log(f"[routing] result window failed ({e}); plain alert instead")

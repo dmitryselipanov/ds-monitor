@@ -1,11 +1,17 @@
 """The Check Routing result window: a translucent panel in the style of Tracks with Data.
 The cue's name, a one-line summary, then one section per kind of slip (what's wrong and what
-to do), each listing the tracks with where they go now. Main thread only.
+to do), each listing the tracks with where they go now and the suggested output
+(routing_fix). Tick the rows to fix (where nothing can be suggested, pick a group from the
+menu) and press Fix N Outputs: routing_apply changes them in Cubase, one after another,
+through each track's Channel Settings. Main thread only (the fixing runs on a thread).
 """
+
+import threading
 
 import objc
 from AppKit import (NSApp, NSButton, NSColor, NSFont, NSMakeRect, NSPanel, NSPasteboard,
-                    NSScreen, NSScrollView, NSView, NSVisualEffectView)
+                    NSPopUpButton, NSScreen, NSScrollView, NSView, NSVisualEffectView)
+from PyObjCTools.AppHelper import callAfter
 from Foundation import NSObject
 
 from cpr_routing import as_text, grouped, target
@@ -19,7 +25,7 @@ from data_window import (NSBackingStoreBuffered, NSControlSizeSmall, NSFloatingW
                          NSWindowStyleMaskFullSizeContentView, NSWindowStyleMaskResizable,
                          NSWindowStyleMaskTitled, NSWindowTitleHidden, _Flipped, _text)
 
-WIDTH = 480
+WIDTH = 640
 PAD = 20
 ROW = 24
 HEAD_GAP = 18       # space above a section heading
@@ -27,7 +33,10 @@ HEADING = 24        # heading line + separator
 HINT_LINE = 15      # one line of the grey "what to do" text
 HINT_CHARS = 70     # rough characters per hint line at WIDTH
 TOP = 92
-TARGET_W = 190      # right-hand column: where the track goes now
+TARGET_W = 180      # where the track goes now
+SUGGEST_W = 220     # right-hand column: the output it should get (text, or a menu to pick)
+CHECK_W = 22        # the tick box in front of a fixable row
+PICK = "Pick a group…"
 
 _open = []          # panels and their controllers, kept so they aren't garbage-collected
 
@@ -38,6 +47,9 @@ class _RoutingController(NSObject):
         if self is None:
             return None
         self.text, self.recheck = text, recheck
+        self.items = []            # per fixable row: {fix, box, menu, name, sugg}
+        self.button = self.status = self.panel = None
+        self.running, self.log = False, (lambda s: None)
         return self
 
     def copyList_(self, sender):
@@ -51,6 +63,99 @@ class _RoutingController(NSObject):
         sender.setEnabled_(False)
         if self.recheck:
             self.recheck()
+
+    # ── fixing ──
+    @objc.python_method
+    def chosen(self) -> list[dict]:
+        """The ticked rows with a group: [{track, target, now}]."""
+        out = []
+        for it in self.items:
+            if not it["box"].state():
+                continue
+            target = it["fix"]["target"]
+            if it["menu"] is not None:
+                t = str(it["menu"].titleOfSelectedItem() or "")
+                target = t if t != PICK else None
+            if target:
+                out.append({"track": it["fix"]["track"], "target": target, "now": it["fix"]["now"]})
+        return out
+
+    @objc.python_method
+    def count(self):
+        if self.button is None:
+            return
+        n = len(self.chosen())
+        self.button.setTitle_(f"Fix {n} Output{'s' if n != 1 else ''}" if n else "Fix Outputs")
+        self.button.setEnabled_(bool(n) and not self.running)
+
+    def toggleRow_(self, sender):
+        self.count()
+
+    def pickGroup_(self, sender):
+        it = self.items[sender.tag()]
+        it["box"].setState_(0 if str(sender.titleOfSelectedItem()) == PICK else 1)
+        self.count()
+
+    def fixOutputs_(self, sender):
+        fixes = self.chosen()
+        if self.running or not fixes:
+            return
+        self.running = True
+        sender.setEnabled_(False)
+        for it in self.items:
+            it["name"].setTextColor_(NSColor.labelColor())
+            it["name"].setToolTip_("")
+        self.status.setTextColor_(NSColor.secondaryLabelColor())
+        self.status.setStringValue_(f"Fixing {len(fixes)}… move the mouse to stop")
+        self.panel.setIgnoresMouseEvents_(True)       # clicks pass through to Cubase
+        from data_window import _hand_to_cubase
+        _hand_to_cubase()
+        log = self.log
+
+        def work():
+            try:
+                import routing_apply
+                r = routing_apply.fix(fixes, note=lambda t: log(f"[routing] fix: {t}"))
+            except Exception as e:
+                r = {"changed": [], "already": [], "left": [], "stopped": f"Couldn't fix: {e}"}
+            callAfter(self.finished, r)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    @objc.python_method
+    def finished(self, r):
+        self.running = False
+        self.panel.setIgnoresMouseEvents_(False)
+        done = set(r["changed"]) | set(r.get("already", []))
+        why = dict(r["left"])
+        for it in self.items:
+            n = it["fix"]["track"]
+            if n in done:
+                it["box"].setState_(0)
+                it["box"].setEnabled_(False)
+                it["name"].setTextColor_(NSColor.secondaryLabelColor())
+                it["sugg"].setStringValue_("✓ " + ("fixed" if n in r["changed"] else "already there"))
+                it["sugg"].setHidden_(False)
+                if it["menu"] is not None:
+                    it["menu"].setHidden_(True)
+            elif n in why:
+                it["name"].setTextColor_(NSColor.systemOrangeColor())
+                it["name"].setToolTip_(why[n])
+        text = f"Fixed {len(r['changed'])}"
+        if r.get("already"):
+            text += f" · {len(r['already'])} already right"
+        if why:
+            text += f" · {len(why)} not (orange, hover for why)"
+        if r["stopped"]:
+            text = f"Stopped, {text}. {r['stopped']}"
+        elif done:
+            text += ". Save in Cubase, then Check Again."
+        self.status.setTextColor_(NSColor.systemOrangeColor() if r["stopped"] or why
+                                  else NSColor.secondaryLabelColor())
+        self.status.setStringValue_(text)
+        self.status.setToolTip_("\n".join([text] + [f"{n}: {w}" for n, w in why.items()]))
+        self.log(f"[routing] fix outputs: {text}" + "".join(f"; {n}: {w}" for n, w in why.items()))
+        self.count()
 
     def windowWillClose_(self, note):
         for i, (panel, ctl) in enumerate(_open):
@@ -83,11 +188,16 @@ def _place(groups):
     return placed, y + 16
 
 
-def _list_view(groups, w):
+def _list_view(groups, w, fix_of=None, ctl=None):
+    """fix_of: issue → its routing_fix suggestion (None: the window only reports)."""
     placed, list_h = _place(groups)
     doc = _Flipped.alloc().initWithFrame_(NSMakeRect(0, 0, w, list_h))
     doc.setAutoresizingMask_(NSViewWidthSizable)
     orange, secondary = NSColor.systemOrangeColor(), NSColor.secondaryLabelColor()
+    tertiary = NSColor.tertiaryLabelColor()
+    fixing = fix_of is not None
+    sx = w - PAD - SUGGEST_W if fixing else w - PAD      # the suggestion column
+    tx = sx - (16 if fixing else 0) - TARGET_W            # where it goes now
     for it, y in placed:
         if it[0] == "heading":
             _, heading, n = it
@@ -110,30 +220,63 @@ def _list_view(groups, w):
             doc.addSubview_(hint)
         else:
             r = it[1]
-            name = _text(r["track"], NSMakeRect(PAD, y + 3, w - 2 * PAD - TARGET_W - 12, 18),
+            f = fix_of(r) if fixing else None
+            nx = PAD + (CHECK_W if fixing else 0)
+            name = _text(r["track"], NSMakeRect(nx, y + 3, tx - nx - 12, 18),
                          size=13, weight=NSFontWeightMedium)
             name.setAutoresizingMask_(NSViewWidthSizable)
             doc.addSubview_(name)
-            dest = target(r)
-            tx = w - PAD - TARGET_W
-            arrow = _text("→", NSMakeRect(tx - 4, y + 4, 16, 16), size=12, color=NSColor.tertiaryLabelColor())
+            # plain text: Cubase's output buses have no colour of their own
+            now = _text(target(r), NSMakeRect(tx, y + 4, TARGET_W, 17), size=12, color=secondary)
+            now.setAutoresizingMask_(NSViewMinXMargin)
+            doc.addSubview_(now)
+            if not fixing:
+                continue
+            arrow = _text("→", NSMakeRect(sx - 16, y + 4, 16, 16), size=12, color=tertiary)
             arrow.setAutoresizingMask_(NSViewMinXMargin)
             doc.addSubview_(arrow)
-            # plain text: Cubase's output buses have no colour of their own
-            info = _text(dest, NSMakeRect(tx + 16, y + 4, TARGET_W - 16, 17), size=12, color=secondary)
-            info.setAutoresizingMask_(NSViewMinXMargin)
-            doc.addSubview_(info)
+            sugg = _text(f["target"] or "", NSMakeRect(sx, y + 4, SUGGEST_W, 17), size=12)
+            sugg.setAutoresizingMask_(NSViewMinXMargin)
+            doc.addSubview_(sugg)
+            if not f or not f.get("fixable"):
+                sugg.setStringValue_("fix by hand")
+                sugg.setTextColor_(tertiary)
+                sugg.setToolTip_((f or {}).get("why") or "")
+                continue
+            box = NSButton.checkboxWithTitle_target_action_("", ctl, "toggleRow:")
+            box.setFrame_(NSMakeRect(PAD - 2, y + 3, 20, 18))
+            box.setState_(1 if f["target"] else 0)
+            doc.addSubview_(box)
+            menu = None
+            if not f["target"]:                     # nothing to suggest: Dmitry picks
+                sugg.setHidden_(True)
+                menu = NSPopUpButton.alloc().initWithFrame_pullsDown_(
+                    NSMakeRect(sx - 3, y, SUGGEST_W + 6, 24), False)
+                menu.setControlSize_(NSControlSizeSmall)
+                menu.setFont_(NSFont.systemFontOfSize_(11))
+                menu.addItemsWithTitles_([PICK] + list(f["choices"]))
+                menu.setTarget_(ctl)
+                menu.setAction_("pickGroup:")
+                menu.setTag_(len(ctl.items))
+                menu.setAutoresizingMask_(NSViewMinXMargin)
+                doc.addSubview_(menu)
+            else:
+                sugg.setToolTip_(f.get("why") or "")
+            box.setTag_(len(ctl.items))
+            ctl.items.append({"fix": f, "box": box, "menu": menu, "name": name, "sugg": sugg})
     return doc
 
 
-def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, recheck=None):
-    """Open (or replace) the result window for `project`. recheck: called by Check Again."""
+def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, recheck=None,
+         fixes: list[dict] | None = None, log=None):
+    """Open (or replace) the result window for `project`. recheck: called by Check Again.
+    fixes: routing_fix.fixes_for(issues …), in the same order, for the Fix Outputs column."""
     close_all()
     groups = grouped(issues)
     note_h = (16 * (1 + len(note) // 66) + 2) if note else 0
     head_h = TOP + (note_h + 4 if note_h else 0)
     body_h = _place(groups)[1] if groups else 40
-    needed = head_h + body_h + 44                      # + the button row
+    needed = head_h + body_h + 66                      # + the status line and button row
     style = (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
              | NSWindowStyleMaskFullSizeContentView)
     panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
@@ -151,7 +294,12 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
     panel.setMinSize_((360, 180))
     panel.setFrameAutosaveName_("DSCheckRouting")
     ctl = _RoutingController.alloc().initWithText_recheck_(as_text(project, issues, note), recheck)
+    ctl.panel = panel
+    if log:
+        ctl.log = log
     panel.setDelegate_(ctl)
+    by_issue = {id(i): f for i, f in zip(issues, fixes or [])}
+    fix_of = (lambda r: by_issue.get(id(r))) if fixes else None
 
     screen = panel.screen() or NSScreen.mainScreen()
     if screen is not None:                             # whole list, up to the screen's height
@@ -204,24 +352,31 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
     done.setFrame_(NSMakeRect(w - PAD - 90, 12, 90, 28))
     done.setAutoresizingMask_(NSViewMinXMargin)
     bg.addSubview_(done)
+    if fixes and any(f.get("fixable") for f in fixes):
+        fixb = NSButton.buttonWithTitle_target_action_("Fix Outputs", ctl, "fixOutputs:")
+        fixb.setFrame_(NSMakeRect(PAD, 12, 150, 28))
+        bg.addSubview_(fixb)
+        ctl.button = fixb
     if recheck:
         again = NSButton.buttonWithTitle_target_action_("Check Again", ctl, "checkAgain:")
         again.setFrame_(NSMakeRect(w - PAD - 90 - 8 - 120, 12, 120, 28))
         again.setAutoresizingMask_(NSViewMinXMargin)
         bg.addSubview_(again)
-        tip = _text("Save in Cubase first", NSMakeRect(PAD, 18, w - 2 * PAD - 230, 16), size=11,
-                    color=NSColor.tertiaryLabelColor())
-        tip.setAutoresizingMask_(NSViewWidthSizable)
-        bg.addSubview_(tip)
+    status = _text("Save in Cubase first, then Check Again" if recheck else "",
+                   NSMakeRect(PAD, 46, w - 2 * PAD, 16), size=11,
+                   color=NSColor.tertiaryLabelColor())
+    status.setAutoresizingMask_(NSViewWidthSizable)
+    bg.addSubview_(status)
+    ctl.status = status
 
     if groups:
-        scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(0, 48, w, h - top - 48))
+        scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(0, 66, w, h - top - 66))
         scroll.setHasVerticalScroller_(True)
         scroll.setAutohidesScrollers_(True)
         scroll.setDrawsBackground_(False)
         scroll.contentView().setDrawsBackground_(False)
         scroll.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
-        scroll.setDocumentView_(_list_view(groups, w))
+        scroll.setDocumentView_(_list_view(groups, w, fix_of, ctl))
         bg.addSubview_(scroll)
     else:
         ok = _text("No issues in tracks added or changed since the template.",
@@ -230,6 +385,7 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         ok.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
         bg.addSubview_(ok)
 
+    ctl.count()
     _open.append((panel, ctl))
     NSApp.activateIgnoringOtherApps_(True)
     panel.makeKeyAndOrderFront_(None)

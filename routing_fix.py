@@ -79,3 +79,25 @@ def suggest(issue: dict, template: dict, groups) -> dict:
         else:
             out.update(choices=own or now, why="pick the right one")
     return out
+
+
+# what the output field shows for each kind of issue (routing_apply checks it before changing
+# anything, so a same-named track routed elsewhere is left alone)
+NO_GROUP = ("Stereo Out", "No Bus")
+
+
+def fixes_for(issues: list[dict], template: dict, groups) -> list[dict]:
+    """suggest() for each Check Routing issue, plus "now" as routing_apply wants it and
+    "fixable": False (with "why") where it can't be done by name. "same" (one name, several
+    groups) can't: selecting by name picks every track of that name."""
+    out = []
+    for i in issues:
+        s = suggest(i, template, groups)
+        if i["kind"] == "same":
+            s.update(fixable=False, now=None,
+                     why="several tracks share this name: fix the wrong one by hand, or rename it")
+        else:
+            s["fixable"] = bool(s["target"] or s["choices"])
+            s["now"] = NO_GROUP if i["kind"] == "none" else (i.get("groups") or [None])[0]
+        out.append(s)
+    return out
