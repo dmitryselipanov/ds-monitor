@@ -66,5 +66,39 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(names, ["Pad"])
 
 
+
+class RoutedElsewhereTests(unittest.TestCase):
+    """Tracks inside a folder, re-routed to a group another folder holds (with the template)."""
+
+    def setUp(self):
+        self.p = project([])
+        # in the template: Sine Bass → 12k (SYNTH BASS), Kit Room → 13a (BAND)
+        self.tmpl = {"Sine Bass": ["12k_SYNTH BASS DRY"], "Kit Room": ["13a_KIT DRY"],
+                     "Odd Pad": ["12l_SYNTH PADS LOW DRY"]}
+        self.p["tracks"] += [
+            {"name": "Kit Room", "path": ("BAND",), "at": 50, "group": "12l_SYNTH PADS LOW DRY"},
+            {"name": "Odd Pad", "path": ("BAND",), "at": 51, "group": "12l_SYNTH PADS LOW DRY"},
+            {"name": "New Thing", "path": ("BAND",), "at": 52, "group": "07a_STR HIGH DRY"},
+            {"name": "Hidden One", "path": ("BAND",), "at": 53, "group": "07a_STR HIGH DRY", "hidden": True},
+        ]
+
+    def test_re_routed_tracks_move_to_their_groups_folder(self):
+        moves = plan(self.p, self.tmpl)
+        got = {m["name"]: (m["dest"], m["src"]) for m in moves}
+        self.assertEqual(got["Kit Room"], (("SYNTHETICS & DESIGN", "SYNTH PAD & LEAD"), ("BAND",)))
+        self.assertEqual(got["New Thing"], (("STRINGS",), ("BAND",)))     # not in the template
+        self.assertIn("now in BAND", next(m for m in moves if m["name"] == "Kit Room")["why"])
+
+    def test_template_routing_and_tracks_in_place_are_left(self):
+        names = {m["name"] for m in plan(self.p, self.tmpl)}
+        self.assertNotIn("Odd Pad", names)          # routed as in the template, across folders
+        self.assertNotIn("Sine Bass", names)        # in its group's folder
+        self.assertNotIn("Hidden One", names)
+        self.assertNotIn("12k_SYNTH BASS DRY", names)
+
+    def test_without_the_template_only_loose_tracks(self):
+        self.assertEqual(plan(self.p), [])
+
+
 if __name__ == "__main__":
     unittest.main()

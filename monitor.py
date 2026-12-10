@@ -486,6 +486,23 @@ def routing_template() -> Path:
     return TEMPLATE_DEFAULT
 
 
+def template_routes() -> dict | None:
+    """The template's routing (cached; the template is only read), for Sort into Folders to
+    tell re-routed tracks inside folders from the template's own routing."""
+    t = routing_template()
+    if not t.exists():
+        return None
+    from cpr_routing import template_records
+    return template_records(t)
+
+
+try:
+    import folder_plan as _folder_plan
+    _folder_plan.template_source = template_routes
+except Exception as _e:                      # Sort then plans loose tracks only
+    print(f"[sort] folder_plan: {_e}")
+
+
 def newest_project() -> Path | None:
     """The .cpr saved most recently: the one DS Monitor saw being saved, else the newest in the
     watched folders (Cubase's numbered backups skipped)."""

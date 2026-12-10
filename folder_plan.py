@@ -134,9 +134,14 @@ def data_folders(project: dict, rows: list[dict]) -> set[tuple]:
     return out
 
 
-def plan(project: dict) -> list[dict]:
+def plan(project: dict, template: dict | None = None) -> list[dict]:
     """The loose tracks below the folders, in list order, each with "dest" (a folder path, or
-    None to leave it) and "why"."""
+    None to leave it) and "why", "src" None. With `template` (cpr_routing.template_records:
+    {name: its outputs in the template}): also the tracks inside a folder whose output now
+    points to a group another folder holds (re-routed while working: a percussion track sent
+    to the piano group), with "src" = the folder they're in. Only tracks whose output differs
+    from the template's track of that name, or that the template hasn't got, so the
+    template's own routing (audited, some of it across folders on purpose) is left alone."""
     folders, tracks = project["folders"], project["tracks"]
     if not folders:
         return []
@@ -156,6 +161,11 @@ def plan(project: dict) -> list[dict]:
 
     out = []
     for t in tracks:
+        if t["path"] and template is not None:
+            m = _misfiled(t, section, family, template)
+            if m:
+                out.append(m)
+            continue
         if (t["path"] or t["at"] < after or SECTION.match(t["name"])
                 or NOT_MUSIC.match(t["name"]) or cr.UTILITY_TRACK.match(t["name"].strip())):
             continue
@@ -175,19 +185,48 @@ def plan(project: dict) -> list[dict]:
             p = next(iter(same))
             if p[:len(dest)] == dest and len(p) > len(dest):
                 dest, why = p, f"{g}, like the template's {t['name']}"
-        out.append({"name": t["name"], "at": t["at"], "group": g, "dest": dest, "why": why})
+        out.append({"name": t["name"], "at": t["at"], "group": g, "dest": dest, "why": why,
+                    "src": None})
     return out
 
 
+def _misfiled(t, section, family, template) -> dict | None:
+    """A track inside a folder, re-routed since the template to a group held by another folder:
+    its move, else None."""
+    name, g, src = t["name"], t["group"], t["path"]
+    if (t.get("hidden") or not g or SECTION.match(name) or NOT_MUSIC.match(name)
+            or cr.UTILITY_TRACK.match(name.strip())):
+        return None
+    if g in set(x for x in template.get(name, []) if x):
+        return None                      # routed as in the template
+    m = SECTION.match(g)
+    if not m:
+        return None
+    dest = section.get(m.group(1) + m.group(2)) if m.group(2) else family.get(m.group(1))
+    if not dest or src[:len(dest)] == dest:
+        return None                      # no folder for it, or already in it
+    return {"name": name, "at": t["at"], "group": g, "dest": dest, "src": src,
+            "why": f"{g}, now in {' › '.join(src)}"}
+
+
 _ready: dict = {}        # (path, mtime) → plan, worked out ahead (DS Monitor does it on save)
+template_source = None   # () → cpr_routing.template_records of the template (monitor.py sets it)
+
+
+def _template():
+    try:
+        return template_source() if template_source else None
+    except Exception:
+        return None                      # no template: loose tracks only
 
 
 def plan_for(cpr: Path) -> list[dict]:
     """The plan for a saved project; instant if prepare() already did it for this save."""
     cpr = Path(cpr)
-    key = (str(cpr), cpr.stat().st_mtime_ns)
+    tmpl = _template()
+    key = (str(cpr), cpr.stat().st_mtime_ns, tmpl is not None)
     if key not in _ready:
-        moves = plan(read(cpr.read_bytes()))
+        moves = plan(read(cpr.read_bytes()), tmpl)
         _ready.clear()                   # keep only the latest
         _ready[key] = moves
     return [dict(m) for m in _ready[key]]

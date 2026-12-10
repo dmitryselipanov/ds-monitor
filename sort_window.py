@@ -362,7 +362,8 @@ def _list_view(moves, w, ctl):
         name = dw._text(m["name"], NSMakeRect(dw.PAD + dw.BOX, y + 3, w - 2 * dw.PAD - dw.BOX - gw - 8, 18),
                         size=13, weight=dw.NSFontWeightMedium, color=None if dest else secondary)
         name.setAutoresizingMask_(dw.NSViewWidthSizable)
-        info = dw._text(m["group"] or m["why"], NSMakeRect(w - dw.PAD - gw, y + 5, gw, 16), size=11,
+        text = f"{m['group']}  ·  from {m['src'][-1]}" if m.get("src") else (m["group"] or m["why"])
+        info = dw._text(text, NSMakeRect(w - dw.PAD - gw, y + 5, gw, 16), size=11,
                         color=tertiary, right=True)
         info.setAutoresizingMask_(dw.NSViewMinXMargin)
         info.setToolTip_(m["why"])

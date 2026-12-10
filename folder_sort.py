@@ -247,6 +247,20 @@ def folder_row(rs: list[dict], dest: tuple) -> dict | None:
     return None
 
 
+def in_folder(rs: list[dict], path: tuple) -> list[dict]:
+    """The track rows directly inside folder `path` on screen (its subfolders' rows left out)."""
+    r = folder_row(rs, path)
+    if r is None:
+        return []
+    out = []
+    for x in rs[rs.index(r) + 1:]:
+        if x["level"] <= r["level"]:
+            break
+        if x["level"] == r["level"] + 1 and not x["folder"]:
+            out.append(x)
+    return out
+
+
 def first_channel_edge(rs: list[dict], target: dict, first: str | None) -> dict | None:
     """Where to drop so tracks land above the folder's group/FX channels: the upper part of the
     folder's first channel row (`first`, shown just inside `target`)."""
@@ -374,18 +388,22 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
             # every planned track, on screen or not: each folder's turn brings its own into view
             for m in moves:
                 if m["dest"]:
-                    by_dest.setdefault(m["dest"], []).append(m["name"])
+                    by_dest.setdefault((m["dest"], m.get("src")), []).append(m["name"])
                 elif m["why"] != "unticked":
                     out["left"].append((m["name"], m["why"]))
         else:
             rs = ui.rows(0)
+            for m in moves:              # inside a folder: needs the commands to open it
+                if m.get("src") and m["dest"]:
+                    out["left"].append((m["name"], "in another folder: needs the DS Commands remote"))
+            moves = [m for m in moves if not m.get("src")]
             pairs = track_list.pair(track_list.loose(rs), moves)
             if not pairs:
                 out["stopped"] = "No loose tracks from the saved project are on screen."
                 return out
             for r, m in pairs:
                 if m["dest"]:
-                    by_dest.setdefault(m["dest"], []).append(m["name"])
+                    by_dest.setdefault((m["dest"], None), []).append(m["name"])
                 else:
                     out["left"].append((m["name"], m["why"]))
         dragged: list[tuple[dict, dict]] = []      # checked at the next look
@@ -407,14 +425,17 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
             chans = [t["name"] for t in own if folder_plan.SECTION.match(t["name"])]
             return [t["name"] for t in own if not folder_plan.SECTION.match(t["name"])], chans
 
-        def bring(dest, batch, rest, open_it=False, keep=()):
+        def bring(dest, batch, rest, open_it=False, keep=(), src=None):
             """Show `batch` (and the folder rows), fold everything, open `dest`'s parents (the
             folder itself stays closed: its row is a drop target either way, and open, its own
-            tracks would push it off screen) and hide `rest` (loose tracks not moved now)."""
+            tracks would push it off screen) and hide `rest` (loose tracks not moved now).
+            src: the folder the batch is in (re-routed tracks), opened too."""
             before = ui.signature()
-            cubase_commands.write_presets(show_names=list(batch) + list(dest) + list(keep))
+            cubase_commands.write_presets(show_names=list(batch) + list(dest) + list(keep)
+                                          + list(src or ()))
             cmd.run(cubase_commands.SHOW, wait=0.35)     # let Cubase read it before the rewrite
-            cubase_commands.write_presets(open_names=dest if open_it else dest[:-1], hide_names=rest)
+            opened = list(dest if open_it else dest[:-1]) + list(src or ())
+            cubase_commands.write_presets(open_names=opened, hide_names=rest)
             hidden.update(rest)
             cmd.run(cubase_commands.FOLD_ALL, wait=0)
             if rest:
@@ -423,7 +444,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
             ui.wait_change(before)
             return ui.rows()
 
-        for dest, names in by_dest.items():
+        for (dest, src), names in by_dest.items():
             where = " › ".join(dest)
             if not cmd:                  # without the commands: what's on screen, as it is
                 rs = ui.rows()
@@ -451,15 +472,20 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                 continue
             # with the commands: the folder row and (a batch of) its tracks alone on screen;
             # a batch that doesn't fit with the folder row is halved until it does
+            # the other loose tracks out of the way (those inside folders stay in theirs, folded)
             elsewhere = list(dict.fromkeys(m["name"] for m in moves
-                                           if m["dest"] != dest and m["name"] not in names))
+                                           if not m.get("src") and m["name"] not in names))
             own, chans = inside(dest)
             first = chans[0] if chans and project else None
             # the folder opened to drop above its first channel: its own instruments and the
             # other channels hidden meanwhile (names hidden anywhere in the file are left alone)
             clear = [n for n in own + chans[1:] if n not in never and n not in names] if first else []
+            # re-routed tracks: their folder opened, its other tracks hidden meanwhile
+            src_clear = [t["name"] for t in tracks if src and t["path"] == src and not t.get("hidden")
+                         and t["name"] not in names and t["name"] not in never]
+            pool = (lambda rs, src=src: in_folder(rs, src)) if src else track_list.loose
             pending, size, went = list(names), len(names), []
-            missing_seen = [""]
+            missing_seen = ["", where]
 
             def turn(batch, later):
                 """One batch: bring it on screen with the folder row, drag, count. Redone from
@@ -468,27 +494,30 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                 key = track_list.match_key
                 # earlier batches of this folder are inside it now: out of the way too
                 rest = [n for n in elsewhere + later if n not in never or n in later] + clear + \
-                    [n for n in went if n not in batch]
-                rs = bring(dest, batch, rest, open_it=bool(first), keep=[first] if first else [])
-                target = folder_row(rs, dest)
+                    src_clear + [n for n in went if n not in batch]
+                rs = bring(dest, batch, rest, open_it=bool(first), keep=[first] if first else [],
+                           src=src)
+                found = lambda rs: folder_row(rs, dest) if not src or folder_row(rs, src) else None
+                target = found(rs)
                 for _ in range(3):           # Cubase may still be applying the commands: look again
                     if target is not None:
                         break
                     time.sleep(0.5)
                     rs = ui.rows()
-                    target = folder_row(rs, dest)
+                    target = found(rs)
                 edge = first_channel_edge(rs, target, first) if target else None
                 if (target is None or (first and edge is None)) and size > 1:
                     return "halve"
                 if target is None:
                     seen = ", ".join(f'{"  " * r["level"]}{r["name"]}' for r in rs if r["folder"]) or "none"
-                    note(f"{where} not found; folders read (indent = level): {seen}")
-                    missing_seen[0] = seen
+                    gone = " › ".join(src) if src and folder_row(rs, dest) is not None else where
+                    note(f"{gone} not found; folders read (indent = level): {seen}")
+                    missing_seen[:] = [seen, gone]
                     return "missing"
                 # only this batch is planned to be on screen: match against it alone, so a
                 # near-namesake bound elsewhere ("PRIM Vln Sus (D)") can't take a row
                 mine = [m for m in moves if m["dest"] == dest and m["name"] in batch]
-                loose = track_list.loose(rs)
+                loose = pool(rs)
                 still = {key(r["name"]) for r in loose}
                 # dropped before a pause cut the check short: moved if no longer loose
                 for m in mine:
@@ -496,7 +525,8 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                         out["moved"].append(m["name"])
                 pairs = [(r, m) for r, m in track_list.pair(loose, mine) if m["name"] not in out["moved"]]
                 if not pairs:
-                    out["left"] += [(n, "no longer outside a folder on screen") for n in batch
+                    out["left"] += [(n, f"no longer in {' › '.join(src)} on screen" if src else
+                                     "no longer outside a folder on screen") for n in batch
                                     if n not in out["moved"]]
                     return "done"
                 if only_one:
@@ -513,7 +543,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                 # checked now, before the next turn hides some of them, by counting: a track
                 # of the same name that stays put (unticked) mustn't make a moved one look stuck
                 had = Counter(key(r["name"]) for r in loose)
-                now = Counter(key(r["name"]) for r in track_list.loose(ui.rows()))
+                now = Counter(key(r["name"]) for r in pool(ui.rows()))
                 sent = Counter(key(m["name"]) for _, m in pairs)
                 for _, m in pairs:
                     k = key(m["name"])
@@ -537,7 +567,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                     size = max(1, size // 2)
                     continue
                 if r == "missing":
-                    out["left"] += [(n, f"{where} isn't on screen (folders read: {missing_seen[0]})")
+                    out["left"] += [(n, f"{missing_seen[1]} isn't on screen (folders read: {missing_seen[0]})")
                                     for n in pending]
                     break
                 pending = later

@@ -116,7 +116,12 @@ template sits inside its folder, so `12m_SYNTH PADS HIGH DRY` means SYNTHETICS &
 SYNTH PAD & LEAD, `06a_PIANO DRY` means HARP & PIANO › PIANO. A family bus
 (`13_BAND ALL`) goes to that family's folder (BAND). If the template has a track of the
 same name in exactly one subfolder of that folder, it goes there. Tracks to Stereo Out, to
-nothing, or to a family with no folder (`14_ETHNIC ALL`) stay. Command line:
+nothing, or to a family with no folder (`14_ETHNIC ALL`) stay. Tracks already inside a
+folder are listed too when you've re-routed them since the template to a group another folder
+holds (a percussion track now sent to the piano group: "06a_PIANO DRY · from PERC"); the
+template's own routing, some of it across folders on purpose, is left alone, and so is a
+track whose output matches its template namesake. Sort opens that folder, hides its other
+tracks for the moment and drags the track across (2026-12-10). Command line:
 `python3 folder_plan.py "/path/to/cue.cpr"` prints the plan.
 
 How it moves them (`folder_sort.py`), for each folder: it folds every folder, opens the

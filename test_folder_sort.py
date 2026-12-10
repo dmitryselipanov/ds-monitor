@@ -351,3 +351,29 @@ class OpenOnScreenTests(unittest.TestCase):
     def test_parents_scrolled_off_are_left_out(self):
         rows = [{"name": "B", "folder": True, "level": 1}, {"name": "x", "folder": False, "level": 2}]
         self.assertEqual(folder_sort.open_on_screen(rows), set())
+
+
+class RoutedElsewhereSortTests(unittest.TestCase):
+    """A track already inside a folder, re-routed to a group of another folder, moves there."""
+
+    def test_moves_out_of_its_folder_into_the_new_one(self):
+        t = ChannelsAndOpenFoldersTests()
+        t.setUp()
+        ui = t.ui
+        ui.screen = 20                          # folded, every folder fits (as in Cubase)
+        ui.tracks.insert(0, {"name": "Shaker", "path": ("BAND",), "hidden": False})
+        ui.tracks.insert(0, {"name": "Kit", "path": ("BAND",), "hidden": False})
+        t.project = {"tracks": [{"name": x["name"], "path": x["path"], "hidden": x["hidden"]}
+                                for x in ui.tracks], "folders": [{"path": f} for f in FOLDERS]}
+        t.moves = [{"name": "Shaker", "dest": PAD, "src": ("BAND",), "why": ""}] + \
+                  [dict(m, src=None) for m in t.moves]
+        out = t.run_sort()
+        self.assertEqual(out["stopped"], "")
+        where = {x["name"]: x["path"] for x in ui.tracks}
+        self.assertEqual(where["Shaker"], PAD, out)
+        self.assertEqual(where["Kit"], ("BAND",))               # its neighbour stays
+        self.assertIn("Shaker", out["moved"])
+        pad = [x["name"] for x in ui.tracks if x["path"] == PAD]
+        self.assertLess(pad.index("Shaker"), pad.index("12l_SYNTH PADS LOW DRY"))   # above the groups
+        self.assertEqual([x["name"] for x in ui.tracks if x["hidden"] and not x["name"][:2].isdigit()
+                          and not x.get("disabled")], [])
