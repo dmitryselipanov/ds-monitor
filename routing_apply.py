@@ -104,15 +104,29 @@ def search_text(found, scale: float) -> str:
     return " ".join(w for w in words if w not in ("X", "x", "×", "O", "Q", "P"))
 
 
+def fold(text: str) -> str:
+    """key(), with O and 0 told apart no longer (reading confuses them: "O6a_PIANO DRY")."""
+    return key(text).replace("o", "0")
+
+
+def similar(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, fold(a), fold(b)).ratio()
+
+
 def pick_row(rows: list[dict], target: str) -> dict:
-    """The one row that is `target`, preferring the Group heading. Raises Skip otherwise."""
-    exact = [r for r in rows if key(r["text"]) == key(target)]
+    """The one row that is `target` (as read, allowing for misread characters), preferring the
+    Group heading. Raises Skip otherwise, saying what was read."""
+    exact = [r for r in rows if fold(r["text"]) == fold(target)]
+    if not exact:
+        close = [r for r in rows if similar(r["text"], target) >= 0.85]
+        exact = close if len(close) == 1 else []
     groups = [r for r in exact if (r["heading"] or "").lower() == "group"]
     pick = groups or exact
     if len(pick) == 1:
         return pick[0]
+    seen = ", ".join(f'"{r["text"]}"' for r in rows[:5]) or "nothing"
     if not pick:
-        raise Skip(f'"{target}" isn\'t in the routing list')
+        raise Skip(f'"{target}" isn\'t in the routing list (read: {seen})')
     raise Skip(f'"{target}" is in the routing list {len(pick)} times')
 
 
@@ -313,13 +327,13 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
                 break
             time.sleep(0.3)
         if not reads_as(typed, target):
-            raise Stop(f'Typed "{target}" but the search box reads "{typed}". Close the list (click away).')
+            raise Stop(f'Typed "{target}" but the search box reads "{typed}".')
         rows = list_rows(found, ls)
-        row = pick_row(rows, target)
-        if len(rows) == 1:
-            ui.press_return()                    # picks the highlighted (only) entry
+        if len(rows) == 1 and similar(rows[0]["text"], target) >= 0.75:
+            # Cubase's search left one entry, and it reads (about) as the target: Return picks it
+            ui.press_return()
         else:
-            ui.click_box(lst, row["box"], ls)
+            ui.click_box(lst, pick_row(rows, target)["box"], ls)
         gone = ui.wait_window(lambda w: w["kCGWindowNumber"] == lst["kCGWindowNumber"], 0.1) is None
         if not gone:
             time.sleep(0.4)
@@ -331,6 +345,13 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
         return "changed"
     finally:
         try:
+            # a routing list still open takes the first click away from the window (closing the
+            # list unchanged): click the window's title bar for that, then its close button
+            if any(w["kCGWindowNumber"] not in before and w.get("kCGWindowLayer", 0) > 0
+                   and not w.get("kCGWindowName") and w["kCGWindowBounds"]["Height"] >= LIST_MIN_HEIGHT
+                   for w in ui.windows()):
+                ui.click_at(win, win["kCGWindowBounds"]["Width"] / 2, CLOSE_BUTTON[1])
+                time.sleep(0.25)
             if any(w["kCGWindowNumber"] == win["kCGWindowNumber"] for w in ui.windows()):
                 ui.click_at(win, *CLOSE_BUTTON)
         except Stop:

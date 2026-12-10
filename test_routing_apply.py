@@ -46,6 +46,13 @@ class ReadingTests(unittest.TestCase):
         with self.assertRaises(Skip):
             pick_row(rows, "12k_SYNTH BASS DRY")
 
+    def test_misread_zero_still_matches(self):
+        rows = [{"text": "O6a_PIANO DRY", "heading": "Effect", "box": (0, 0, 0, 0)}]
+        self.assertEqual(pick_row(rows, "06a_PIANO DRY")["text"], "O6a_PIANO DRY")
+        with self.assertRaises(Skip) as e:
+            pick_row([{"text": "06_PIANO ALL", "heading": "Group", "box": (0, 0, 0, 0)}], "06a_PIANO DRY")
+        self.assertIn('read: "06_PIANO ALL"', str(e.exception))
+
     def test_whole_list(self):
         found, w, h = load("routing_list_open.txt")
         rows = list_rows(found, 2.0)
@@ -92,7 +99,9 @@ class FakeCubase:
 
     def click_at(self, w, x, y):
         self.clicks.append((w["kCGWindowNumber"], round(x), round(y)))
-        if w is self.win and (x, y) == (14, 14):
+        if w is self.win and self.listing:        # a click outside the list just closes it
+            self.listing = False
+        elif w is self.win and (x, y) == (14, 14):
             self.open = False
 
     def click_box(self, w, box, s):
@@ -138,6 +147,32 @@ class FixOneTests(unittest.TestCase):
         with self.assertRaises(Skip):
             self.run_fix(ui)
         self.assertEqual(ui.output, "06a_PIANO DRY")
+        self.assertFalse(ui.open)
+
+    def test_one_entry_left_misread_still_picked_with_return(self):
+        ui = FakeCubase()
+        real = ui.read
+        def read(w, area=None):
+            found, sc = real(w, area)
+            if w is ui.lst:
+                found = [("12m_SYNTH PADS HlGH DRY" if t == "12m_SYNTH PADS HIGH DRY" else t, c, b)
+                         for t, c, b in found]
+            return found, sc
+        ui.read = read
+        self.assertEqual(self.run_fix(ui), "changed")
+        self.assertTrue(ui.returned)
+
+    def test_list_closed_before_the_window_when_it_gives_up(self):
+        ui = FakeCubase()
+        real = ui.read
+        def read(w, area=None):                   # the list never narrows to the target
+            if w is ui.lst:
+                return load("routing_list_open.txt")[0], 2.0
+            return real(w, area)
+        ui.read = read
+        ui.search_ok = True
+        with self.assertRaises(Exception):
+            self.run_fix(ui, target="99z_NOWHERE DRY")
         self.assertFalse(ui.open)
 
     def test_already_there(self):
