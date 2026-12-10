@@ -218,12 +218,8 @@ def _misfiled(t, section, family, template, where=None) -> dict | None:
         return None                      # no folder for it, or already in it
     if src[0] == dest[0]:
         return None                      # same top folder (family): where you keep it
-    move = {"name": name, "at": t["at"], "group": g, "dest": dest, "src": src,
+    return {"name": name, "at": t["at"], "group": g, "dest": dest, "src": src,
             "why": f"{g}, now in {' › '.join(src)}"}
-    if at_home:                          # the template's track, re-routed: a slip or meant?
-        move.update(ask=True, why=f"{g}; the template sends it to {', '.join(sorted(routes))}: "
-                                  "ticked, it moves; or fix its output (Routing tab)")
-    return move
 
 
 _ready: dict = {}        # (path, mtime) → plan, worked out ahead (DS Monitor does it on save)

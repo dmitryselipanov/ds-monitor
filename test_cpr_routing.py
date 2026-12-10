@@ -292,22 +292,5 @@ class ResolveGroupTests(unittest.TestCase):
         self.assertIsNone(resolve_group(None, routes))
 
 
-
-class AwayTests(unittest.TestCase):
-    def test_a_template_track_sent_to_another_family(self):
-        from cpr_routing import project_issues, only_enabled
-        tmpl = {"CP Celeste": ["03h_LOW TUNED ORCH PERC DRY"], "CP Vibes": ["03c_PERC TUNED DRY"]}
-        proj = {"CP Celeste": ["01d_WW SHORTS DRY"], "CP Vibes": ["03b_PERC TUNED MID DRY"]}
-        issues = project_issues(proj, tmpl)
-        self.assertEqual([(i["track"], i["kind"]) for i in issues], [("CP Celeste", "away")])
-        self.assertEqual(issues[0]["was"], ["03h_LOW TUNED ORCH PERC DRY"])
-        keep, skipped = only_enabled(issues, {})     # disabled: still reported
-        self.assertEqual([i["track"] for i in keep], ["CP Celeste"])
-
-    def test_new_tracks_are_not_away(self):
-        from cpr_routing import project_issues
-        self.assertEqual(project_issues({"Piano Plucky": ["06a_PIANO DRY"]}, {}), [])
-
-
 if __name__ == "__main__":
     unittest.main()

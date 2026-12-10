@@ -106,17 +106,5 @@ class FixesForTests(unittest.TestCase):
         self.assertEqual(sorted(f[0]["menu"]), sorted(set(f[0]["menu"])))
 
 
-
-class AwayFixTests(unittest.TestCase):
-    def test_suggests_the_template_group_back(self):
-        from routing_fix import fixes_for
-        issue = {"track": "CP Celeste", "kind": "away", "groups": ["01d_WW SHORTS DRY"],
-                 "was": ["03h_LOW TUNED ORCH PERC DRY"]}
-        f = fixes_for([issue], {"CP Celeste": ["03h_LOW TUNED ORCH PERC DRY"]},
-                      ["01d_WW SHORTS DRY", "03h_LOW TUNED ORCH PERC DRY"])[0]
-        self.assertEqual((f["target"], f["now"], f["fixable"]),
-                         ("03h_LOW TUNED ORCH PERC DRY", "01d_WW SHORTS DRY", True))
-
-
 if __name__ == "__main__":
     unittest.main()

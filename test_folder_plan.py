@@ -160,7 +160,6 @@ class SameFamilyTests(unittest.TestCase):
         moves = plan({"folders": folders, "tracks": tracks}, routes, where)
         self.assertEqual([(m["name"], m["dest"]) for m in moves],
                          [("CP Celeste", ("WW",)), ("Piano Plucky", pn)])
-        self.assertEqual([bool(m.get("ask")) for m in moves], [True, False])   # Celeste: slip or meant?
 
 
 if __name__ == "__main__":
