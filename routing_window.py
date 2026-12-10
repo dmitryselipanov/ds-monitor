@@ -453,7 +453,7 @@ def _list_view(groups, w, fix_of=None, ctl=None):
 
 
 def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, recheck=None,
-         fixes: list[dict] | None = None, log=None, select=True):
+         fixes: list[dict] | None = None, log=None, select=True, wrong_folder: int = 0):
     """Fill the Routing tab of the Routing and Sort panel for `project` (organise_window).
     recheck: called by Check Again. fixes: routing_fix.fixes_for(issues …), in the same order,
     for the Fix Outputs column. select: bring the tab to the front."""
@@ -485,6 +485,9 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         summary, color = f"⚠ {n} routing issue{'s' if n != 1 else ''}{when}", NSColor.systemOrangeColor()
     else:
         summary, color = f"✓ Routing OK{when}", NSColor.systemGreenColor()
+    if wrong_folder:                   # the outputs are right, the folders aren't: Sort tab
+        summary += (f"  ·  {wrong_folder} track{'s' if wrong_folder != 1 else ''} in the wrong "
+                    "folder → Sort tab")
     sub = _text(summary, NSMakeRect(PAD, h - 78, w - 2 * PAD, 16), size=12, weight=NSFontWeightMedium, color=color)
     sub.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
     bg.addSubview_(sub)

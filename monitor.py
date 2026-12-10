@@ -2027,6 +2027,7 @@ class DSMonitorApp(rumps.App):
                 rumps.alert("Sort into Folders", f"Couldn't find {name}.cpr. Save it first.")
                 return
             moves = folder_plan.plan_for(cpr)
+            log(f"[sort] {cpr.name}: {folder_plan.summary(moves)}")
             import sort_window
             import routing_window
             import organise_window
@@ -2037,7 +2038,8 @@ class DSMonitorApp(rumps.App):
             if _same_file(r.get("cpr"), cpr) and r["status"] in ("ok", "issues"):
                 routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
                                     recheck=lambda: self.check_routing(None),
-                                    fixes=r.get("fixes"), log=log, select=False)
+                                    fixes=r.get("fixes"), log=log, select=False,
+                                    wrong_folder=sum(1 for m in moves if m["dest"] and m.get("src")))
             else:
                 routing_window.placeholder(cpr.stem, recheck=lambda: self.check_routing(None))
             organise_window.select("Sort" if any(m["dest"] for m in moves) else "Routing")
@@ -2128,25 +2130,27 @@ class DSMonitorApp(rumps.App):
         if r["status"] in ("ok", "issues"):
             try:
                 import routing_window
-                routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
-                                    recheck=lambda: self.check_routing(None),
-                                    fixes=r.get("fixes"), log=log, select=False)
-                # the same cue's Sort tab, from the same save
-                to_sort = 0
-                cpr = r.get("cpr")
                 import sort_window
-                busy = bool(sort_window._open and sort_window._open[0][1].running)
-                if cpr and busy:
-                    return                            # sorting: leave its tab alone
+                cpr = r.get("cpr")
+                if cpr and sort_window._open and sort_window._open[0][1].running:
+                    return                            # sorting: leave the panel alone
+                # the same cue's Sort plan, from the same save
+                moves = None
                 if cpr:
                     try:
                         import folder_plan
-                        sort_window.log = log
                         moves = folder_plan.plan_for(cpr)
-                        to_sort = sum(1 for m in moves if m["dest"])
-                        sort_window.show(cpr, moves, select=False)
+                        log(f"[sort] {cpr.name}: {folder_plan.summary(moves)}")
                     except Exception as e:
                         log(f"[sort] no Sort tab for {cpr.name}: {e}")
+                to_sort = sum(1 for m in moves or [] if m["dest"])
+                wrong = sum(1 for m in moves or [] if m["dest"] and m.get("src"))
+                routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
+                                    recheck=lambda: self.check_routing(None),
+                                    fixes=r.get("fixes"), log=log, select=False, wrong_folder=wrong)
+                if moves is not None:
+                    sort_window.log = log
+                    sort_window.show(cpr, moves, select=False)
                 import organise_window
                 organise_window.select("Sort" if not r.get("issues") and to_sort else "Routing")
                 return

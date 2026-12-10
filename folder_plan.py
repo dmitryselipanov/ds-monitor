@@ -213,11 +213,35 @@ _ready: dict = {}        # (path, mtime) → plan, worked out ahead (DS Monitor 
 template_source = None   # () → cpr_routing.template_records of the template (monitor.py sets it)
 
 
+def default_template() -> Path:
+    """The template Check Routing compares with: "routing_template" in ~/.ds-monitor-config.json,
+    else cpr_routing's default."""
+    try:
+        import json
+        cfg = Path.home() / ".ds-monitor-config.json"
+        t = json.loads(cfg.read_text()).get("routing_template") if cfg.exists() else None
+        if t:
+            return Path(t).expanduser()
+    except Exception:
+        pass
+    return cr.TEMPLATE_DEFAULT
+
+
 def _template():
     try:
-        return template_source() if template_source else None
+        if template_source:
+            return template_source()
+        t = default_template()
+        return cr.template_records(t) if t.exists() else None
     except Exception:
         return None                      # no template: loose tracks only
+
+
+def summary(moves: list[dict]) -> str:
+    """"5 loose, 2 in the wrong folder" (only tracks with somewhere to go)."""
+    loose = sum(1 for m in moves if m["dest"] and not m.get("src"))
+    wrong = sum(1 for m in moves if m["dest"] and m.get("src"))
+    return f"{loose} loose, {wrong} in the wrong folder"
 
 
 def plan_for(cpr: Path) -> list[dict]:
@@ -227,6 +251,8 @@ def plan_for(cpr: Path) -> list[dict]:
     key = (str(cpr), cpr.stat().st_mtime_ns, tmpl is not None)
     if key not in _ready:
         moves = plan(read(cpr.read_bytes()), tmpl)
+        if tmpl is None:
+            print(f"[sort] {cpr.name}: template not found, tracks in the wrong folder not looked for")
         _ready.clear()                   # keep only the latest
         _ready[key] = moves
     return [dict(m) for m in _ready[key]]
@@ -243,7 +269,7 @@ def prepare(cpr: Path):
 def describe(moves: list[dict]) -> str:
     w = max((len(m["name"]) for m in moves), default=0)
     return "\n".join(f"{m['name']:<{w}}  → {' › '.join(m['dest']) if m['dest'] else 'stays'}"
-                     f"   ({m['why']})" for m in moves)
+                     f"   ({m['why']})" for m in moves) + f"\n{summary(moves)}"
 
 
 if __name__ == "__main__":

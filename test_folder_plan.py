@@ -100,5 +100,24 @@ class RoutedElsewhereTests(unittest.TestCase):
         self.assertEqual(plan(self.p), [])
 
 
+class CinePercTests(unittest.TestCase):
+    """4m-something: Bowed Glock, Piano Plucky and Piano Gongs, new audio tracks made in
+    PERC › ORCHESTRAL › CINEPERC; the two pianos now go to 06a_PIANO DRY."""
+
+    def test_the_pianos_go_to_the_piano_folder(self):
+        cp, pn = ("PERC", "ORCHESTRAL", "CINEPERC"), ("HARP & PIANO", "PIANO")
+        tracks = [{"name": n, "path": p, "at": i, "group": g} for i, (n, p, g) in enumerate([
+            ("CP Vibes", cp, "03c_PERC TUNED DRY"), ("03c_PERC TUNED DRY", ("PERC",), None),
+            ("Bowed Glock", cp, "03c_PERC TUNED DRY"), ("Piano Plucky", cp, "06a_PIANO DRY"),
+            ("Piano Gongs", cp, "06a_PIANO DRY"), ("Sketch Piano I", pn, "06a_PIANO DRY"),
+            ("06a_PIANO DRY", pn, None), ("06_PIANO ALL", pn, None)])]
+        folders = [{"path": p, "at": 0, "end": 99} for p in
+                   [("PERC",), ("PERC", "ORCHESTRAL"), cp, ("HARP & PIANO",), pn]]
+        tmpl = {"CP Vibes": ["03c_PERC TUNED DRY"], "Sketch Piano I": ["06a_PIANO DRY"]}
+        moves = plan({"folders": folders, "tracks": tracks}, tmpl)
+        self.assertEqual([(m["name"], m["dest"], m["src"]) for m in moves],
+                         [("Piano Plucky", pn, cp), ("Piano Gongs", pn, cp)])
+
+
 if __name__ == "__main__":
     unittest.main()
