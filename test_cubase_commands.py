@@ -119,3 +119,14 @@ class HideChannelsTests(unittest.TestCase):
                          B.encode([B.track_op(343, 0)], [B.media_type_is(12)], 1))
         self.assertEqual(cc.binaries(hide_media=cc.GROUP_MEDIA)[cc.SHOW],
                          B.encode([B.track_op(343, 0)], [B.media_type_is(11)], 1))
+
+
+class HideInactiveTests(unittest.TestCase):
+    def test_is_dmitrys_hide_unhide_disabled_tracks_preset(self):
+        import re
+        from pathlib import Path
+        import cubase_commands as cc
+        f = Path(__file__).with_name("fixtures") / "ple" / "Hide_Unhide disabled tracks.xml"
+        mine = bytes.fromhex(re.sub(r"\s", "", re.search(r'<bin name="Preset">(.*?)</bin>',
+                                                          f.read_text(encoding="utf-8"), re.S).group(1)))
+        self.assertEqual(cc.binaries(hide_inactive=True)[cc.SHOW], mine)

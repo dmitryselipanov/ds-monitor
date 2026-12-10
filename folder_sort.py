@@ -266,24 +266,16 @@ def first_channel_edge(rs: list[dict], target: dict, first: str | None) -> dict 
     return None
 
 
-def final_view(cmd, tracks, paths, keep, never):
-    """What's left showing after a sort: no group or FX channels anywhere, and in the folders
-    left open only the tracks sorted into them and those with data (the others there are the
-    template's disabled ones). Names hidden in the saved project are left alone; a name shared
-    with a kept track stays visible. Dmitry's view macros show everything again."""
-    for media in (cubase_commands.GROUP_MEDIA, cubase_commands.FX_MEDIA):
-        cubase_commands.write_presets(hide_media=media)
-        cmd.run(cubase_commands.SHOW, wait=0.35)          # one rewrite at a time
-    rest = sorted({t["name"] for t in tracks
-                   if t.get("path") in paths and not folder_plan.SECTION.match(t["name"])
-                   and t["name"] not in keep and t["name"] not in never})
-    if rest:
-        cubase_commands.write_presets(hide_names=rest)
-        cmd.run(cubase_commands.SHOW, wait=0.35)
+def final_view(cmd):
+    """What's left showing after a sort: disabled tracks, group and FX channels hidden (exactly
+    Dmitry's Hide_Unhide disabled tracks preset), so the open folders show the instrument and
+    audio tracks in use. Dmitry's view macros show everything again."""
+    cubase_commands.write_presets(hide_inactive=True)
+    cmd.run(cubase_commands.SHOW, wait=0.35)
 
 
 def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None,
-         project: dict | None = None, open_after=(), keep_names=()) -> dict:
+         project: dict | None = None, open_after=()) -> dict:
     """Move the planned tracks, folder by folder. cmd: cubase_commands.Commands, to fold the
     list and bring each folder into view first (without it, folders must already be on
     screen). project (folder_plan.read): with it, tracks land above the folder's group/FX
@@ -484,7 +476,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                     cubase_commands.write_presets(open_names=names)
                     cmd.run(cubase_commands.FOLD_ALL, wait=0)
                     cmd.run(cubase_commands.OPEN, wait=0.3)
-                    final_view(cmd, tracks, paths, set(out["moved"]) | set(keep_names), never)
+                    final_view(cmd)
                 except Exception as e:
                     note(f"Couldn't open the folders: {e}")
     return out
@@ -507,17 +499,15 @@ def run(cpr, only_one=False, note=lambda text: None, moves=None) -> dict:
             cmd = cubase_commands.Commands()
         except Exception as e:
             note(f"Without folding: {e}")
-    open_after, keep_names = set(), set()
+    open_after = set()
     try:
         import tracks_with_data
         rep = tracks_with_data.report(cpr)
         open_after = folder_plan.data_folders(project, rep["rows"])
-        keep_names = {r["name"] for r in rep["rows"] + rep["muted"]}
     except Exception as e:
         note(f"Folders with data unknown ({e}): only the ones tracks went to are opened")
     try:
-        return sort(ui, moves, only_one, note, cmd, project=project, open_after=open_after,
-                    keep_names=keep_names)
+        return sort(ui, moves, only_one, note, cmd, project=project, open_after=open_after)
     finally:
         ui.close()
         if cmd:

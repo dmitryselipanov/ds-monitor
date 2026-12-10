@@ -24,10 +24,12 @@ PARENTS = {
     "leNameTypeTarget": ["leConditionTarget", "leToken", "CmObject"],
     "leMediaTypeTarget": ["leConditionTarget", "leToken", "CmObject"],
     "leContainerTypeTarget": ["leConditionTarget", "leToken", "CmObject"],
+    "leFlagsTarget": ["leConditionTarget", "leToken", "CmObject"],
     "LeGenericOpValue": ["UIntValue", "UValue"],
     "LeUIntValue": ["UIntValue", "UValue"],
     "LeMediaTypeValue": ["UIntValue", "UValue"],
     "LeContainerTypeValue": ["UIntValue", "UValue"],
+    "LeFlagsValue": ["UIntValue", "UValue"],
     "UStringValue": ["UValue"],
 }
 TAIL = bytes.fromhex("00000000001100000000000000000000")
@@ -126,6 +128,12 @@ def name_is(name, condition_type=200):
 
 def media_type_is(val, condition_type=200):
     return condition("leMediaTypeTarget", condition_type, Obj("LeMediaTypeValue", ("u32", val)))
+
+
+def flags_are(val, condition_type=211, maximum=9):
+    """A track flag (Dmitry's Hide_Unhide disabled tracks preset: 8 = disabled)."""
+    return condition("leFlagsTarget", condition_type,
+                     Obj("LeFlagsValue", ("u32", 0), ("u32", maximum), ("u32", val)))
 
 
 def container_type_is(val, condition_type=200):

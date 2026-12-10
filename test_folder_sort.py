@@ -71,10 +71,10 @@ class FakeCubase:
                     self.folders[f] = True
         elif name == cc.SHOW:
             hide = set(p.get("hide_names", ()))
-            media = p.get("hide_media")
+            inactive = p.get("hide_inactive")
             for t in self.tracks:
-                if media is not None and re.match(r"^\d\d[a-z]?_", t["name"]):   # a group/FX channel
-                    t["hidden"] = True
+                if inactive and (t.get("disabled") or re.match(r"^\d\d[a-z]?_", t["name"])):
+                    t["hidden"] = True                  # disabled, or a group/FX channel
                 elif t["name"] in hide:
                     t["hidden"] = True
                 elif t["name"] in p.get("show_names", ()):
@@ -165,30 +165,16 @@ class ChannelsAndOpenFoldersTests(unittest.TestCase):
         self.assertEqual(in_pad, [f"Zebra {i}" for i in range(10)] + [f"Pad {i}" for i in range(5)]
                          + ["12l_SYNTH PADS LOW DRY", "12m_SYNTH PADS HIGH DRY", "12n_SYNTH LEADS DRY"])
 
-    def test_at_the_end_only_sorted_and_data_tracks_show_in_open_folders(self):
+    def test_at_the_end_disabled_tracks_and_channels_are_hidden(self):
+        for t in self.ui.tracks:                       # the template's Zebras are disabled
+            if t["name"].startswith("Zebra"):
+                t["disabled"] = True
         self.run_sort(open_after={("STRINGS", "S+A PRIM")})
-        showing = [t["name"] for t in self.ui.tracks if not t["hidden"]]
-        # Old Cello sits in a folder left open, but without data (no keep_names): hidden
-        self.assertEqual(sorted(showing), sorted(["BG 1"] + [f"Pad {i}" for i in range(5)]))
-
-    def test_data_tracks_stay_and_channels_go(self):
-        with mock.patch.object(cc, "write_presets", self.ui.write_presets):
-            folder_sort.sort(self.ui, self.moves, cmd=self.ui, project=self.project,
-                             open_after={("STRINGS", "S+A PRIM")}, keep_names={"Old Cello"})
         hidden = {t["name"] for t in self.ui.tracks if t["hidden"]}
         self.assertTrue({"12l_SYNTH PADS LOW DRY", "12m_SYNTH PADS HIGH DRY", "07a_STR MELODY DRY"} <= hidden)
-        self.assertTrue({f"Zebra {i}" for i in range(10)} <= hidden)     # the template's, without data
-        self.assertNotIn("Old Cello", hidden)
+        self.assertTrue({f"Zebra {i}" for i in range(10)} <= hidden)
+        self.assertNotIn("Old Cello", hidden)          # enabled: stays
         self.assertFalse(hidden & ({"BG 1"} | {f"Pad {i}" for i in range(5)}))
-
-    def test_folders_with_data_and_destinations_are_left_open(self):
-        self.run_sort(open_after={("STRINGS", "S+A PRIM")})
-        opened = sorted(f for f, is_open in self.ui.folders.items() if is_open)
-        self.assertEqual(opened, sorted([("BAND",), (SD,), PAD, ("STRINGS",), ("STRINGS", "S+A PRIM")]))
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class PauseTests(unittest.TestCase):

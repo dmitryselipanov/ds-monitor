@@ -36,5 +36,25 @@ class RebuildTests(unittest.TestCase):
                          binary(MINE / "Select All Groups:FX.xml"))
 
 
+FIXTURES = Path(__file__).with_name("fixtures") / "ple"
+
+
+class DmitrysPresetsTests(unittest.TestCase):
+    """Presets Dmitry sent (fixtures/ple, Cubase 15, 2026-12-10), rebuilt byte for byte."""
+
+    def test_hide_disabled_groups_and_fx(self):
+        mt = lambda v: B.condition("leMediaTypeTarget", 200, B.Obj("LeMediaTypeValue", ("u32", v)),
+                                   (0, 255, 0))
+        built = B.encode([B.track_op(343, 0)],
+                         [B.token(101), B.flags_are(8), B.token(104), mt(11), B.token(104), mt(12),
+                          B.token(102), B.token(103), B.container_type_is(1)], 1)
+        self.assertEqual(built, binary(FIXTURES / "Hide_Unhide disabled tracks.xml"))
+
+    def test_hide_fx_and_group_channels(self):
+        for name, media in (("Hide FX Channels.xml", 12), ("Hide Group Channels.xml", 11)):
+            self.assertEqual(B.encode([B.track_op(343, 0)], [B.media_type_is(media)], 1),
+                             binary(FIXTURES / name), name)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -102,12 +102,24 @@ GROUP_MEDIA, FX_MEDIA = 11, 12      # media types of group / FX channels (Dmitry
                                     # Channels" preset is rebuilt byte for byte with 12)
 
 
-def binaries(open_names=(), show_names=(), select_names=(), hide_names=(), hide_media=None) -> dict[str, bytes]:
+def hide_inactive_filter():
+    """( disabled OR group channel OR FX channel ) AND a track: Dmitry's "Hide_Unhide disabled
+    tracks" preset's filter, rebuilt byte for byte (test_ple_binary)."""
+    mt = lambda v: B.condition("leMediaTypeTarget", 200, B.Obj("LeMediaTypeValue", ("u32", v)),
+                               (0, 255, 0))
+    return [B.token(LEFT), B.flags_are(8), B.token(OR), mt(GROUP_MEDIA), B.token(OR), mt(FX_MEDIA),
+            B.token(RIGHT), B.token(AND), B.container_type_is(1)]
+
+
+def binaries(open_names=(), show_names=(), select_names=(), hide_names=(), hide_media=None,
+             hide_inactive=False) -> dict[str, bytes]:
     """hide_names: the Show preset hides those tracks instead (same CC, so nothing new to set
     up in Cubase); Sort into Folders hides the other loose tracks while it moves one folder's.
     hide_media: it hides every channel of that media type (GROUP_MEDIA, FX_MEDIA)."""
     every_track = [B.token(LEFT), B.container_type_is(0), B.token(RIGHT)]
-    if hide_media is not None:          # the Show preset hides every channel of one media type
+    if hide_inactive:                   # the Show preset hides disabled tracks, groups and FX
+        visibility = (B.track_op(VISIBILITY, HIDE_VALUE), hide_inactive_filter())
+    elif hide_media is not None:        # the Show preset hides every channel of one media type
         visibility = (B.track_op(VISIBILITY, HIDE_VALUE), [B.media_type_is(hide_media)])
     elif hide_names:
         visibility = (B.track_op(VISIBILITY, HIDE_VALUE), _names(hide_names))

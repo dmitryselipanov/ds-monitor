@@ -119,10 +119,10 @@ for more), drags them onto the folder's row, and reads the list again to check. 
 it hid is shown again at the end, also when it stops; if that fails, the result says so
 (Show All Tracks in Cubase puts them back). When it's done, every folder holding tracks with
 data (the cue's XML export, as in Tracks with Data) and every folder tracks went to is left
-open, with its parents; the rest are folded. Group and FX channels are hidden everywhere
-(media types 11 / 12, as Dmitry's Hide FX Channels preset), and in the open folders only the
-sorted tracks and those with data show (the template's disabled ones there are hidden).
-Dmitry's view macros show everything again. Moving the mouse pauses it (a drag in progress is let go where it began, so nothing moves; the
+open, with its parents; the rest are folded. Then disabled tracks and group and FX channels are hidden
+(exactly Dmitry's Hide_Unhide disabled tracks preset, rebuilt byte for byte; his presets are in
+`fixtures/ple`), so the open folders show the instrument and audio tracks in use. Dmitry's
+view macros show everything again. Moving the mouse pauses it (a drag in progress is let go where it began, so nothing moves; the
 batch is redone once the mouse rests; Stop on the panel ends it), and it stops if the project
 closes. Hidden tracks are left. It never
 types into Cubase. A folder that was hidden (an empty one in a data view) is shown,
