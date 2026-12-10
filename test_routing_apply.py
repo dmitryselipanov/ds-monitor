@@ -239,3 +239,64 @@ class FixOneTests(unittest.TestCase):
     def test_already_there(self):
         ui = FakeCubase(output="12m_SYNTH PADS HIGH DRY")
         self.assertEqual(self.run_fix(ui, now=None), "already there")
+
+
+class RunTests(unittest.TestCase):
+    """fix() over several tracks: one track's trouble doesn't end the run."""
+
+    def run_all(self, ui, fixes, cmd=None):
+        from unittest import mock
+        import cubase_commands
+        import routing_apply
+        ui.close = lambda: None
+        cmd = cmd or RemoteCommands(ui)
+        cmd.close = lambda: None
+        with mock.patch.object(cubase_commands, "write_presets"), \
+                mock.patch.object(cubase_commands, "installed", return_value=True), \
+                mock.patch.object(cubase_commands, "Commands", return_value=cmd), \
+                mock.patch.object(routing_apply, "Cubase", return_value=ui):
+            return routing_apply.fix(fixes)
+
+    def test_goes_on_after_a_track_that_wont_open_and_counts_one_already_fixed(self):
+        ui = FakeCubase()
+        cmd = RemoteCommands(ui)
+        real = cmd.run
+        def run(name, wait=0):                     # the first track's window never opens
+            import cubase_commands
+            if name == cubase_commands.CHANNEL_SETTINGS and getattr(cmd, "track", "") == "Ghost":
+                return
+            real(name, wait)
+        cmd.run = run
+        ui.shortcut = lambda *k: None
+        import cubase_commands
+        orig = cubase_commands.write_presets
+        def presets(**kw):
+            cmd.track = (kw.get("select_names") or [""])[0]
+        from unittest import mock
+        with mock.patch.object(cubase_commands, "write_presets", presets):
+            out = self.run_all(ui, [{"track": "Ghost", "target": "12m_SYNTH PADS HIGH DRY", "now": "Stereo Out"},
+                                    {"track": "Sketch Piano I", "target": "12m_SYNTH PADS HIGH DRY", "now": "Stereo Out"}],
+                               cmd)
+        self.assertEqual(out["stopped"], "")
+        self.assertEqual(out["changed"], ["Sketch Piano I"])
+        self.assertEqual([t for t, _ in out["left"]], ["Ghost"])
+
+    def test_already_on_target_counts_as_done(self):
+        ui = FakeCubase(output="12m_SYNTH PADS HIGH DRY")
+        out = self.run_all(ui, [{"track": "Sketch Piano I", "target": "12m_SYNTH PADS HIGH DRY", "now": "Stereo Out"}])
+        self.assertEqual((out["already"], out["left"]), (["Sketch Piano I"], []))
+        self.assertFalse(ui.open)
+
+    def test_a_change_not_read_back_is_tried_again_and_then_found_done(self):
+        ui = FakeCubase()
+        real = ui.read
+        state = {"n": 0}
+        def read(w, area=None):                    # first check after the change misreads
+            found, sc = real(w, area)
+            if w is ui.win and ui.output != "Stereo Out" and state["n"] < 8:
+                state["n"] += 1
+                found = [("???" if t == ui.output else t, c, b) for t, c, b in found]
+            return found, sc
+        ui.read = read
+        out = self.run_all(ui, [{"track": "Sketch Piano I", "target": "12m_SYNTH PADS HIGH DRY", "now": "Stereo Out"}])
+        self.assertEqual((out["changed"], out["already"], out["left"]), ([], ["Sketch Piano I"], []))

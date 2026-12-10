@@ -11,6 +11,8 @@ right of the arrow, and a routing list that opens as a window of its own with a 
   4. click the output field, click the list's search box, type the group's name
   5. Return when that group is the only entry left, else a click on its row under "Group"
   6. read the output field again: it must show the new group; then close the window
+A track that's already on its target counts as done; one that doesn't go through is tried
+once more, then left with the reason, and the run goes on to the next.
 Rules (like the other screen tools): it never presses Tab or Esc, and Return only in the
 routing list once its search shows nothing but the target group (Return there picks the
 highlighted entry, as by hand: a click on the row didn't take, 2026-12-10); typing happens only
@@ -227,7 +229,7 @@ class Cubase:
         image = Q.CGWindowListCreateImage(Q.CGRectNull, Q.kCGWindowListOptionIncludingWindow,
                                           w["kCGWindowNumber"], Q.kCGWindowImageBoundsIgnoreFraming)
         if image is None:
-            raise Stop("Couldn't take a picture of a Cubase window.")
+            raise Skip("couldn't take a picture of its window")
         scale = Q.CGImageGetWidth(image) / w["kCGWindowBounds"]["Width"]
         area = tuple(v * scale for v in area_pt) if area_pt else None
         return read_cgimage(image, area), scale
@@ -264,7 +266,7 @@ class Cubase:
                 Q.CGEventKeyboardSetUnicodeString(e, len(ch.encode("utf-16-le")) // 2, ch)
                 Q.CGEventPost(Q.kCGHIDEventTap, e)
             time.sleep(0.01)
-        time.sleep(0.25)                         # let the list filter
+        time.sleep(0.05)                         # the reads that follow wait for the filter
 
     def press_return(self):
         """Return, to Cubase only: used just in the routing list (see the rules above)."""
@@ -304,7 +306,7 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
     win = next((w for w in ui.windows() if mine(w)), None)
     if win is None:
         cubase_commands.write_presets(select_names=[track])
-        cmd.run(cubase_commands.SELECT, wait=0.35)
+        cmd.run(cubase_commands.SELECT, wait=0.25)
         # Cubase's Edit Channel Settings over the DS Commands port (no keystroke, no focus
         # needed); ⌥E only if that isn't set up (the remote file not re-imported yet)
         cmd.run(cubase_commands.CHANNEL_SETTINGS, wait=0)
@@ -319,29 +321,30 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
         raise Skip("its Channel Settings didn't open (is ⌥E still Edit Channel Settings?)")
     try:
         found, s = ui.read(win, (0, 0, win["kCGWindowBounds"]["Width"], TOP_ROW[1] + 10))
-        field = output_field(found, s, now)
+        field = output_field(found, s, target) or output_field(found, s, now)
         if field is None:
             raise Skip("couldn't find the output field in its Channel Settings")
+        if reads_as(field[0], target):           # fixed already (by hand, or a run before)
+            return "already there"
         if now and not reads_as(field[0], now):
             raise Skip(f'its output shows "{field[0]}", not "{now}": another track of that name?')
-        if reads_as(field[0], target):
-            return "already there"
         ui.click_box(win, field[2], s)
         lst = ui.wait_window(lambda w: w["kCGWindowNumber"] not in before and w.get("kCGWindowLayer", 0) > 0
                              and not w.get("kCGWindowName")
                              and w["kCGWindowBounds"]["Height"] >= LIST_MIN_HEIGHT)
         if lst is None:
-            raise Stop("Clicked the output field but no routing list opened.")
+            raise Skip("clicked the output field but no routing list opened")
         ui.click_at(lst, LIST_SEARCH_X, LIST_SEARCH_Y)       # the search box takes the typing
         ui.type(target)
-        for _ in range(4):                       # the blinking cursor can hide the text
-            found, ls = ui.read(lst)
+        top = (0, 0, lst["kCGWindowBounds"]["Width"], min(360, lst["kCGWindowBounds"]["Height"]))
+        for _ in range(8):                       # read at once; again while it filters / blinks
+            found, ls = ui.read(lst, top)        # (only the top: the search box and first rows)
             typed = search_text(found, ls)
-            if reads_as(typed, target):
+            if reads_as(typed, target) and list_rows(found, ls):
                 break
-            time.sleep(0.3)
+            time.sleep(0.15)
         if not reads_as(typed, target):
-            raise Stop(f'Typed "{target}" but the search box reads "{typed}".')
+            raise Skip(f'typed "{target}" but the search box reads "{typed}"')
         rows = list_rows(found, ls)
         if len(rows) == 1 and similar(rows[0]["text"], target) >= 0.75:
             # Cubase's search left one entry, and it reads (about) as the target: Return picks it
@@ -354,15 +357,16 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
             time.sleep(0.05)
         where = field[2][0]
         read = "?"
-        for _ in range(5):                       # the field can take a moment to redraw
-            time.sleep(0.2)
+        for i in range(8):                       # read at once; again while it redraws
+            if i:
+                time.sleep(0.15)
             found, s = ui.read(win, (0, 0, win["kCGWindowBounds"]["Width"], TOP_ROW[1] + 10))
             now_field = output_field(found, s, target, near_x=where)
             read = now_field[0] if now_field else "?"
             if now_field and reads_as(read, target):
                 break
         else:
-            raise Stop(f'Picked "{target}" but the output field reads "{read}". Check it in Cubase.')
+            raise Skip(f'picked "{target}" but the output field reads "{read}"')
         note(f"{track} → {target}")
         return "changed"
     finally:
@@ -398,9 +402,13 @@ def close_settings(ui, cmd, win, before, note=lambda s: None) -> bool:
 
 
 def fix(fixes: list[dict], note=lambda s: None) -> dict:
-    """fixes: [{"track", "target", "now"}]. Returns {"changed": [...], "left": [(track, why)], "stopped": ""}."""
+    """fixes: [{"track", "target", "now"}]. One track's trouble (its window didn't open, the list
+    didn't, the change couldn't be read back …) leaves that track, after a second try, and
+    the run goes on; only the mouse moving, Cubase leaving the front or the project closing
+    stop it. Returns {"changed": [...], "already": [...] (on the target before), "left":
+    [(track, why)], "stopped": ""}."""
     import cubase_commands
-    out = {"changed": [], "left": [], "stopped": ""}
+    out = {"changed": [], "already": [], "left": [], "stopped": ""}
     if not cubase_commands.installed():
         out["stopped"] = "The DS Sort commands aren't set up in Cubase (see Sort into Folders)."
         return out
@@ -412,13 +420,20 @@ def fix(fixes: list[dict], note=lambda s: None) -> dict:
         return out
     try:
         for f in fixes:
-            try:
-                r = fix_one(ui, cmd, f["track"], f["target"], f.get("now"), note)
-                (out["changed"] if r == "changed" else out["left"]).append(
-                    f["track"] if r == "changed" else (f["track"], r))
-            except Skip as e:
-                out["left"].append((f["track"], str(e)))
-    except Stop as e:
+            why = ""
+            for attempt in (1, 2):               # a track that didn't go through: once more
+                try:
+                    r = fix_one(ui, cmd, f["track"], f["target"], f.get("now"), note)
+                    out["changed" if r == "changed" else "already"].append(f["track"])
+                    why = ""
+                    break
+                except Skip as e:
+                    why = str(e)
+                    if attempt == 1:
+                        note(f"{f['track']}: {why}; trying once more")
+            if why:
+                out["left"].append((f["track"], why))
+    except Stop as e:                            # the mouse moved, Cubase left the front …
         out["stopped"] = str(e)
     finally:
         ui.close()
