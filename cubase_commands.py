@@ -61,14 +61,18 @@ def _select_action():
                  B.Obj("LeGenericOpValue", ("u32", 0)), B.Obj("UIntValue", ("u32", 0)))
 
 
-def binaries(open_names=(), show_names=(), select_names=()) -> dict[str, bytes]:
+def binaries(open_names=(), show_names=(), select_names=(), hide_names=()) -> dict[str, bytes]:
+    """hide_names: the Show preset hides those tracks instead (same CC, so nothing new to set
+    up in Cubase); Sort into Folders hides the other loose tracks while it moves one folder's."""
     every_track = [B.token(LEFT), B.container_type_is(0), B.token(RIGHT)]
+    visibility = (B.track_op(VISIBILITY, HIDE_VALUE), _names(hide_names)) if hide_names \
+        else (B.track_op(VISIBILITY, SHOW_VALUE), _names(show_names))
     return {
         FOLD_ALL: B.encode([B.track_op(OPEN_FOLDER, COLLAPSE_VALUE, value2=(0, 1, 0))],
                            every_track, TRANSFORM),
         OPEN: B.encode([B.track_op(OPEN_FOLDER, OPEN_VALUE, value2=(0, 1, 0))],
                        _names(open_names), TRANSFORM),
-        SHOW: B.encode([B.track_op(VISIBILITY, SHOW_VALUE)], _names(show_names), TRANSFORM),
+        SHOW: B.encode([visibility[0]], visibility[1], TRANSFORM),
         SELECT: B.encode([_select_action()], _names(select_names), SELECT_PROCESS),
     }
 

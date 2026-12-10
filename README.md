@@ -103,9 +103,14 @@ same name in exactly one subfolder of that folder, it goes there. Tracks to Ster
 nothing, or to a family with no folder (`14_ETHNIC ALL`) stay. Command line:
 `python3 folder_plan.py "/path/to/cue.cpr"` prints the plan.
 
-How it moves them (`folder_sort.py`), for each folder: it folds every folder and opens the
-one it needs (with its parents), clicks that folder's tracks (⌘-click for more), drags them
-onto the folder's row, and reads the list again to check. Moving the mouse stops it, as do
+How it moves them (`folder_sort.py`), for each folder: it folds every folder, opens the
+folder's parents (the folder itself stays closed, so its own tracks don't push it off
+screen) and hides every other loose track for the moment, so the folder's row and its
+tracks are on screen together however many tracks are waiting (4m41: 68). If they still
+don't fit, it moves them in halves, quarters … Then it clicks that folder's tracks (⌘-click
+for more), drags them onto the folder's row, and reads the list again to check. Every track
+it hid is shown again at the end, also when it stops; if that fails, the result says so
+(Show All Tracks in Cubase puts them back). Moving the mouse stops it, as do
 another app coming to the front or the project closing. Hidden tracks are left. It never
 types into Cubase. Afterwards every folder is collapsed; a folder that was hidden (an
 empty one in a data view) is shown, possibly with its hidden buses: run your view macro.

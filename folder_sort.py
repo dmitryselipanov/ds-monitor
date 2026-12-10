@@ -7,7 +7,11 @@ then drag one of them onto the folder's row. Cubase moves every selected track.
 Rules it keeps (like import_select.py):
   - never types: only clicks, ⌘-clicks, drags and scrolls in the track list
   - stops if the mouse is moved, Cubase leaves the front, or the project window goes away
-  - a folder that isn't on screen is left out (the log and the result say which)
+  - with the DS Sort commands installed, each folder is moved on its own: everything folded,
+    that folder opened, every other loose track hidden for the moment, so the folder row and
+    its tracks fit on screen however many tracks are waiting; all hidden tracks are shown
+    again at the end (also when it stops)
+  - a folder that still isn't on screen is left out (the log and the result say which)
 """
 
 import time
@@ -253,18 +257,27 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
     screen). Returns {"moved": [names], "left": [(name,
     why)], "stopped": ""}."""
     out = {"moved": [], "left": [], "stopped": ""}
+    hidden: set[str] = set()             # loose tracks hidden for a folder's turn
     try:
-        rs = ui.rows(0)
-        pairs = track_list.pair(track_list.loose(rs), moves)
-        if not pairs:
-            out["stopped"] = "No loose tracks from the saved project are on screen."
-            return out
         by_dest: dict[tuple, list] = {}
-        for r, m in pairs:
-            if m["dest"]:
-                by_dest.setdefault(m["dest"], []).append(m["name"])
-            else:
-                out["left"].append((m["name"], m["why"]))
+        if cmd:
+            # every planned track, on screen or not: each folder's turn brings its own into view
+            for m in moves:
+                if m["dest"]:
+                    by_dest.setdefault(m["dest"], []).append(m["name"])
+                elif m["why"] != "unticked":
+                    out["left"].append((m["name"], m["why"]))
+        else:
+            rs = ui.rows(0)
+            pairs = track_list.pair(track_list.loose(rs), moves)
+            if not pairs:
+                out["stopped"] = "No loose tracks from the saved project are on screen."
+                return out
+            for r, m in pairs:
+                if m["dest"]:
+                    by_dest.setdefault(m["dest"], []).append(m["name"])
+                else:
+                    out["left"].append((m["name"], m["why"]))
         dragged: list[tuple[dict, dict]] = []      # checked at the next look
 
         def check(rs):
@@ -277,46 +290,95 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                     out["moved"].append(m["name"])
             dragged.clear()
 
-        for dest, names in by_dest.items():
-            if cmd:
-                # fold everything, then open the folder and its parents, so the list is short
-                cubase_commands.write_presets(open_names=dest, show_names=dest)
-                before = ui.signature()
-                cmd.run(cubase_commands.FOLD_ALL, wait=0)
-                cmd.run(cubase_commands.OPEN, wait=0)
-                ui.wait_change(before)
-            rs = ui.rows()
-            check(rs)
-            if cmd and folder_row(rs, dest) is None:
-                before = ui.signature()
-                cmd.run(cubase_commands.SHOW, wait=0)        # hidden (empty, in a data view)
-                cmd.run(cubase_commands.OPEN, wait=0)
-                ui.wait_change(before)
-                rs = ui.rows()
-            pairs = [(r, m) for r, m in track_list.pair(track_list.loose(rs), moves)
-                     if m["dest"] == dest]
-            target = folder_row(rs, dest)
-            if target is None:
-                out["left"] += [(n, f"{' › '.join(dest)} isn't on screen") for n in names]
-                continue
-            if not pairs:
-                out["left"] += [(n, "no longer outside a folder on screen") for n in names]
-                continue
-            if only_one:
-                pairs = pairs[:1]
-            for i, (r, m) in enumerate(pairs):
-                ui.click(r, add=i > 0)
-            note(f"{len(pairs)} → {' › '.join(dest)}")
+        def bring(dest, batch, rest):
+            """Show `batch` (and the folder rows), fold everything, open `dest`'s parents (the
+            folder itself stays closed: its row is a drop target either way, and open, its own
+            tracks would push it off screen) and hide `rest` (loose tracks not moved now)."""
             before = ui.signature()
-            ui.drag(pairs[0][0], target)
-            ui.wait_change(before, 0.8)
-            dragged += pairs
-            if only_one:
+            cubase_commands.write_presets(show_names=list(batch) + list(dest))
+            cmd.run(cubase_commands.SHOW, wait=0.35)     # let Cubase read it before the rewrite
+            cubase_commands.write_presets(open_names=dest[:-1], hide_names=rest)
+            hidden.update(rest)
+            cmd.run(cubase_commands.FOLD_ALL, wait=0)
+            if rest:
+                cmd.run(cubase_commands.SHOW, wait=0)    # now hides `rest`
+            cmd.run(cubase_commands.OPEN, wait=0)
+            ui.wait_change(before)
+            return ui.rows()
+
+        for dest, names in by_dest.items():
+            where = " › ".join(dest)
+            if not cmd:                  # without the commands: what's on screen, as it is
+                rs = ui.rows()
+                check(rs)
+                pairs = [(r, m) for r, m in track_list.pair(track_list.loose(rs), moves)
+                         if m["dest"] == dest]
+                target = folder_row(rs, dest)
+                if target is None:
+                    out["left"] += [(n, f"{where} isn't on screen") for n in names]
+                    continue
+                if not pairs:
+                    out["left"] += [(n, "no longer outside a folder on screen") for n in names]
+                    continue
+                if only_one:
+                    pairs = pairs[:1]
+                for i, (r, m) in enumerate(pairs):
+                    ui.click(r, add=i > 0)
+                note(f"{len(pairs)} → {where}")
+                before = ui.signature()
+                ui.drag(pairs[0][0], target)
+                ui.wait_change(before, 0.8)
+                dragged += pairs
+                if only_one:
+                    break
+                continue
+            # with the commands: the folder row and (a batch of) its tracks alone on screen;
+            # a batch that doesn't fit with the folder row is halved until it does
+            elsewhere = list(dict.fromkeys(m["name"] for m in moves
+                                           if m["dest"] != dest and m["name"] not in names))
+            pending, size = list(names), len(names)
+            while pending:
+                batch, later = pending[:size], pending[size:]
+                rs = bring(dest, batch, elsewhere + later)
+                target = folder_row(rs, dest)
+                if target is None and size > 1:
+                    size = max(1, size // 2)
+                    continue
+                if target is None:
+                    out["left"] += [(n, f"{where} isn't on screen") for n in pending]
+                    break
+                pairs = [(r, m) for r, m in track_list.pair(track_list.loose(rs), moves)
+                         if m["dest"] == dest and m["name"] in batch]
+                pending = later
+                if not pairs:
+                    out["left"] += [(n, "no longer outside a folder on screen") for n in batch]
+                    continue
+                if only_one:
+                    pairs = pairs[:1]
+                for i, (r, m) in enumerate(pairs):
+                    ui.click(r, add=i > 0)
+                note(f"{len(pairs)} → {where}")
+                before = ui.signature()
+                ui.drag(pairs[0][0], target)
+                ui.wait_change(before, 0.8)
+                dragged += pairs
+                check(ui.rows())         # now, before the next turn hides some of them
+                if only_one:
+                    break
+            if only_one and dragged:
                 break
         if dragged:
             check(ui.rows())
     except Stop as e:
         out["stopped"] = str(e)
+    finally:
+        if cmd and hidden:               # show everything that was hidden, whatever happened
+            try:
+                cubase_commands.write_presets(show_names=sorted(hidden))
+                cmd.run(cubase_commands.SHOW, wait=0.3)
+            except Exception as e:
+                out["stopped"] = (out["stopped"] + " " if out["stopped"] else "") + \
+                    f"Couldn't show the hidden tracks again ({e}): Show All Tracks in Cubase."
     return out
 
 
