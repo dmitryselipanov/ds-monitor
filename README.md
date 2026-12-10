@@ -433,19 +433,22 @@ shortcut, or MetaGrid (`palette_window.py`).
 **Keyboard shortcuts.** Global, so they work while Cubase is in front, and DS Monitor takes
 them before Cubase sees them. Defaults, chosen clear of Dmitry's Cubase key commands and
 Keyboard Maestro hot keys (2026-12-01): ⌃⌥⇧S Sort into Folders, ⌃⌥⇧T Tracks with Data,
-⌃⌥⇧K Check Routing, ⌃⌥⇧F Fix Outputs (2026-12-10), ⌃⌥⇧P palette. Settings › Keyboard Shortcuts… changes them (Change, then
+⌃⌥⇧K Check Routing, ⌃⌥⇧P palette; Fix Outputs has none (MetaGrid runs it through Keyboard
+Maestro; one can be set). Settings › Keyboard Shortcuts… changes them (Change, then
 press the keys; Off; Use defaults). A shortcut that Cubase (`Key Commands.xml`) or Keyboard
 Maestro already uses is named in orange. Stored as `"shortcuts"` in
 `~/.ds-monitor-config.json` (`shortcuts.py`, `settings_window.py`).
 
 **MetaGrid, Keyboard Maestro, Terminal.** DS Monitor listens on 127.0.0.1:47291, on this
-Mac only, for `POST /sort`, `/rescan`, `/data`, `/routing`, `/fix` and `/palette` (`trigger.py`). A
-MetaGrid button: an AppleScript action with
+Mac only, for `POST /sort`, `/rescan`, `/data`, `/routing`, `/fix` and `/palette` (`trigger.py`).
+MetaGrid can't run AppleScript or shell commands, so a MetaGrid button triggers a Keyboard
+Maestro macro (no hot key) whose Execute Shell Script action is
 
-    do shell script "curl -s -X POST http://127.0.0.1:47291/sort"
+    curl -s -m 5 -X POST http://127.0.0.1:47291/sort
 
 `/sort` opens the Sort into Folders panel, and sorts if the panel is already open, so one
 button pressed twice does both. `/fix` does the same for routing: it runs Check Routing (the
 window shows what would change), and with that window open and rows ticked, presses its
-Fix Outputs. To save first, put a ⌘S keystroke to Cubase and a short
+Fix Outputs. `Keyboard Maestro/DS Monitor - Fix Outputs.kmmacros` is that macro, ready
+to import (double-click; no trigger, MetaGrid runs it). To save first, put a ⌘S keystroke to Cubase and a short
 pause before it. Requests from web pages (with an Origin header) are refused.

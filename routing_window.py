@@ -11,6 +11,7 @@ import threading
 import objc
 from AppKit import (NSApp, NSButton, NSColor, NSFont, NSMakeRect, NSPanel, NSPasteboard,
                     NSPopUpButton, NSScreen, NSScrollView, NSView, NSVisualEffectView)
+from data_window import NSButtonTypeSwitch
 from PyObjCTools.AppHelper import callAfter
 from Foundation import NSObject
 
@@ -35,7 +36,8 @@ HINT_CHARS = 70     # rough characters per hint line at WIDTH
 TOP = 92
 TARGET_W = 180      # where the track goes now
 SUGGEST_W = 220     # right-hand column: the output it should get (text, or a menu to pick)
-CHECK_W = 22        # the tick box in front of a fixable row
+CHECK_W = 24        # the tick box in front of a fixable row
+MIN_FIX_W = 600     # narrowest the window can be with the Fix Outputs column
 PICK = "Pick a group…"
 
 _open = []          # panels and their controllers, kept so they aren't garbage-collected
@@ -243,8 +245,11 @@ def _list_view(groups, w, fix_of=None, ctl=None):
                 sugg.setTextColor_(tertiary)
                 sugg.setToolTip_((f or {}).get("why") or "")
                 continue
-            box = NSButton.checkboxWithTitle_target_action_("", ctl, "toggleRow:")
-            box.setFrame_(NSMakeRect(PAD - 2, y + 3, 20, 18))
+            box = NSButton.alloc().initWithFrame_(NSMakeRect(PAD, y + 3, 18, 18))   # as Tracks with Data
+            box.setButtonType_(NSButtonTypeSwitch)
+            box.setTitle_("")
+            box.setTarget_(ctl)
+            box.setAction_("toggleRow:")
             box.setState_(1 if f["target"] else 0)
             doc.addSubview_(box)
             menu = None
@@ -291,7 +296,11 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
     panel.setReleasedWhenClosed_(False)
     panel.setCollectionBehavior_(NSWindowCollectionBehaviorCanJoinAllSpaces
                                  | NSWindowCollectionBehaviorFullScreenAuxiliary)
-    panel.setMinSize_((360, 180))
+    fixing = bool(fixes)
+    # room for name, where it goes now and the suggestion: a narrower width remembered from
+    # before the Fix Outputs column put those over the tick box and the name
+    min_w = MIN_FIX_W if fixing else 360
+    panel.setMinSize_((min_w, 180))
     panel.setFrameAutosaveName_("DSCheckRouting")
     ctl = _RoutingController.alloc().initWithText_recheck_(as_text(project, issues, note), recheck)
     ctl.panel = panel
@@ -308,7 +317,9 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         hgt = min(needed + title_bar, vis.size.height)
         top_edge = min(f.origin.y + f.size.height, vis.origin.y + vis.size.height)
         y = max(vis.origin.y, top_edge - hgt)
-        panel.setFrame_display_(NSMakeRect(f.origin.x, y, f.size.width, hgt), True)
+        wid = min(max(f.size.width, WIDTH if fixing else min_w), vis.size.width)
+        x = min(f.origin.x, vis.origin.x + vis.size.width - wid)
+        panel.setFrame_display_(NSMakeRect(x, y, wid, hgt), True)
 
     content = panel.contentRectForFrameRect_(panel.frame())
     w, h = content.size.width, content.size.height

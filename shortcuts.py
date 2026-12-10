@@ -23,7 +23,7 @@ ACTIONS = {                      # action → (menu title, default shortcut)
     "sort": ("Sort into folders", "ctrl+alt+shift+s"),
     "data": ("Tracks with data", "ctrl+alt+shift+t"),
     "routing": ("Check routing", "ctrl+alt+shift+k"),
-    "fix": ("Fix outputs", "ctrl+alt+shift+f"),
+    "fix": ("Fix outputs", ""),    # off: MetaGrid runs it through Keyboard Maestro (/fix)
     "palette": ("Show or hide the palette", "ctrl+alt+shift+p"),
 }
 
