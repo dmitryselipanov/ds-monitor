@@ -241,3 +241,93 @@ class SlowCubaseTests(unittest.TestCase):
         why = dict(out["left"])["BG 1"]
         self.assertIn("BAND isn't on screen (folders read:", why)
         self.assertIn("SYNTHETICS & DESIGN", why)
+
+
+class EndingTests(unittest.TestCase):
+    """Whatever happens, a sort ends with the folders with data (and those open before, and
+    those the tracks went to) open, and disabled tracks, groups and FX channels hidden."""
+
+    def setUp(self):
+        t = ChannelsAndOpenFoldersTests()
+        t.setUp()
+        for tr in t.ui.tracks:
+            if tr["name"].startswith("Zebra"):
+                tr["disabled"] = True
+        t.project["folders"] = [{"path": f} for f in FOLDERS]
+        self.t, self.ui = t, t.ui
+        self.data = {("STRINGS", "S+A PRIM")}
+
+    def assert_view(self, out_of_the_way=()):
+        ui = self.ui
+        for p in [("STRINGS",), ("STRINGS", "S+A PRIM"), (SD,), PAD, ("BAND",), *out_of_the_way]:
+            self.assertTrue(ui.folders[p], p)
+        hidden = {t["name"] for t in ui.tracks if t["hidden"]}
+        self.assertTrue({f"Zebra {i}" for i in range(10)} <= hidden)
+        self.assertIn("07a_STR MELODY DRY", hidden)
+        self.assertNotIn("Old Cello", hidden)
+        self.assertFalse(hidden & ({"BG 1"} | {f"Pad {i}" for i in range(5)}))
+
+    def test_after_a_stop_too(self):
+        real = self.ui.drag
+        n = {"drags": 0}
+        def drag(row, onto):
+            n["drags"] += 1
+            if n["drags"] == 2:
+                raise folder_sort.Stop("Stopped.")
+            real(row, onto)
+        self.ui.drag = drag
+        out = self.t.run_sort(open_after=self.data)
+        self.assertEqual(out["stopped"], "Stopped.")
+        hidden = {t["name"] for t in self.ui.tracks if t["hidden"]}
+        self.assertTrue({f"Zebra {i}" for i in range(10)} <= hidden)
+        self.assertTrue(self.ui.folders[("STRINGS", "S+A PRIM")])
+        self.assertFalse(hidden & ({"BG 1"} | {f"Pad {i}" for i in range(5)}))
+
+    def test_folders_open_before_stay_open(self):
+        self.ui.folders = {f: f in {(SD,), (SD, "SYNTH BASS")} for f in FOLDERS}
+        self.ui.screen = 40                         # all of it on screen
+        self.ui.tracks.append({"name": "Serum Bass", "path": (SD, "SYNTH BASS"), "hidden": False})
+        self.t.run_sort(open_after=self.data)
+        self.assert_view(out_of_the_way=[(SD, "SYNTH BASS")])
+
+    def test_open_and_hide_presets_are_one_write(self):
+        """Cubase reads a preset when its command arrives: Open and the last Show must not be
+        rewritten in between."""
+        seen = []
+        real = self.ui.run
+        def run(name, wait=0):
+            seen.append((name, dict(self.ui.presets)))
+            real(name, wait)
+        self.ui.run = run
+        self.t.run_sort(open_after=self.data)
+        last_open = max(i for i, (n, _) in enumerate(seen) if n == cc.OPEN)
+        self.assertEqual(seen[-1][0], cc.SHOW)
+        self.assertIs(seen[-1][1].get("hide_inactive"), True)
+        self.assertEqual(seen[last_open][1], seen[-1][1])
+        self.assert_view()
+
+    def test_done_again_when_cubase_missed_the_open(self):
+        real = self.ui.run
+        missed = {"n": 0}
+        def run(name, wait=0):
+            if name == cc.OPEN and self.ui.presets.get("hide_inactive") and missed["n"] == 0:
+                missed["n"] = 1                     # Cubase didn't act on it in time
+                return
+            real(name, wait)
+        self.ui.run = run
+        self.ui.screen = 40
+        out = self.t.run_sort(open_after=self.data)
+        self.assertEqual(out["stopped"], "")
+        self.assert_view()
+
+
+class OpenOnScreenTests(unittest.TestCase):
+    def test_reads_open_folders(self):
+        rows = [{"name": "A", "folder": True, "level": 0}, {"name": "B", "folder": True, "level": 1},
+                {"name": "x", "folder": False, "level": 2}, {"name": "C", "folder": True, "level": 1},
+                {"name": "D", "folder": True, "level": 0}]
+        self.assertEqual(folder_sort.open_on_screen(rows), {("A",), ("A", "B")})
+
+    def test_parents_scrolled_off_are_left_out(self):
+        rows = [{"name": "B", "folder": True, "level": 1}, {"name": "x", "folder": False, "level": 2}]
+        self.assertEqual(folder_sort.open_on_screen(rows), set())
