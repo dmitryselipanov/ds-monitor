@@ -347,8 +347,11 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                 if target is None:
                     out["left"] += [(n, f"{where} isn't on screen") for n in pending]
                     break
-                pairs = [(r, m) for r, m in track_list.pair(track_list.loose(rs), moves)
-                         if m["dest"] == dest and m["name"] in batch]
+                # only this batch is planned to be on screen: match against it alone, so a
+                # near-namesake bound elsewhere ("PRIM Vln Sus (D)") can't take a row
+                mine = [m for m in moves if m["dest"] == dest and m["name"] in batch]
+                loose = track_list.loose(rs)
+                pairs = track_list.pair(loose, mine)
                 pending = later
                 if not pairs:
                     out["left"] += [(n, "no longer outside a folder on screen") for n in batch]
@@ -361,8 +364,19 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                 before = ui.signature()
                 ui.drag(pairs[0][0], target)
                 ui.wait_change(before, 0.8)
-                dragged += pairs
-                check(ui.rows())         # now, before the next turn hides some of them
+                # checked now, before the next turn hides some of them, by counting: a track
+                # of the same name that stays put (unticked) mustn't make a moved one look stuck
+                from collections import Counter
+                key = track_list.match_key
+                had = Counter(key(r["name"]) for r in loose)
+                now = Counter(key(r["name"]) for r in track_list.loose(ui.rows()))
+                sent = Counter(key(m["name"]) for _, m in pairs)
+                for _, m in pairs:
+                    k = key(m["name"])
+                    if now[k] > had[k] - sent[k]:
+                        out["left"].append((m["name"], "still outside the folder after the drag"))
+                    else:
+                        out["moved"].append(m["name"])
                 if only_one:
                     break
             if only_one and dragged:

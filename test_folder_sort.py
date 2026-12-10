@@ -68,19 +68,24 @@ class FakeCubase:
 
 
 SD = "SYNTHETICS & DESIGN"
-FOLDERS = [("BAND",), (SD,), (SD, "SYNTH BASS"), (SD, "SYNTH FX"), (SD, "SYNTH PAD & LEAD"), ("STRINGS",)]
+FOLDERS = [("BAND",), (SD,), (SD, "SYNTH BASS"), (SD, "SYNTH FX"), (SD, "SYNTH PAD & LEAD"),
+           ("STRINGS",), ("STRINGS", "S+A PRIM"), (SD, "SYNTH IMPACT & TRANS")]
 
 
 class SortTests(unittest.TestCase):
     def setUp(self):
         loose = [f"Pad {i}" for i in range(12)] + ["Menace Bass", "Wide Bassss", "BG 1", "Cello (D)",
-                                                  "High Atmo 2", "Kept"]
+                                                  "High Atmo 2", "Kept", "PRIM Vln Sus (D)",
+                                                  "PRIM Vln Sus", "Sub Boom Menu", "Sub Boom Menu"]
         inside = [("Serum Bass", (SD, "SYNTH BASS"))] + [(f"Zebra {i}", (SD, "SYNTH PAD & LEAD")) for i in range(10)]
         self.ui = FakeCubase(FOLDERS, inside, loose, screen=8)
         dest = {"Menace Bass": (SD, "SYNTH BASS"), "Wide Bassss": (SD, "SYNTH BASS"),
-                "BG 1": ("BAND",), "Cello (D)": ("STRINGS",), "High Atmo 2": (SD, "SYNTH FX")}
+                "BG 1": ("BAND",), "Cello (D)": ("STRINGS",), "High Atmo 2": (SD, "SYNTH FX"),
+                "PRIM Vln Sus (D)": ("STRINGS",), "PRIM Vln Sus": ("STRINGS", "S+A PRIM"),
+                "Sub Boom Menu": (SD, "SYNTH IMPACT & TRANS")}
         self.moves = [{"name": n, "dest": dest.get(n, (SD, "SYNTH PAD & LEAD") if n.startswith("Pad") else None),
                        "why": "Stereo Out" if n == "Kept" else ""} for n in loose]
+        self.moves[-1] = dict(self.moves[-1], dest=None, why="unticked")   # one Sub Boom Menu stays
 
     def run_sort(self):
         with mock.patch.object(cc, "write_presets", self.ui.write_presets):
@@ -90,6 +95,9 @@ class SortTests(unittest.TestCase):
         out = self.run_sort()
         self.assertEqual(out["stopped"], "")
         self.assertEqual(sorted(out["moved"]), sorted(m["name"] for m in self.moves if m["dest"]))
+        self.assertEqual([t["path"] for t in self.ui.tracks if t["name"] == "Sub Boom Menu"],
+                         [(SD, "SYNTH IMPACT & TRANS"), None])      # the unticked one stays
+        self.assertEqual({t["name"]: t["path"] for t in self.ui.tracks}["PRIM Vln Sus"], ("STRINGS", "S+A PRIM"))
         where = {t["name"]: t["path"] for t in self.ui.tracks}
         self.assertEqual(where["Menace Bass"], (SD, "SYNTH BASS"))
         self.assertEqual(where["Pad 11"], (SD, "SYNTH PAD & LEAD"))
