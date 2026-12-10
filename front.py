@@ -75,3 +75,89 @@ def keep_front(tool, pid, stop, front=front_pid, bring=bring_to_front):
     raise stop("Stopped because Cubase is no longer in front and couldn't be brought back"
                if done < TRIES else
                f"Stopped because Cubase kept leaving the front ({TRIES} times brought back)")
+
+
+# ── pause instead of stop when the mouse is moved ──────────────────────────────────────────
+import threading
+
+STILL = 1.5          # seconds the mouse must rest before the work goes on
+PAUSE_LIMIT = 300    # a pause longer than this ends the run
+RESUMES = 20         # pauses per run before it stops instead
+
+cancel = threading.Event()      # a panel's Stop button sets it
+listener = None                 # a panel's function(paused: bool), called on the working thread
+
+
+class Resumed(Exception):
+    """The mouse was moved and has rested again: redo the current step from the start (what's
+    on screen may have changed). The tools catch it and repeat that one step."""
+
+
+def _tell(paused: bool):
+    if listener is not None:
+        try:
+            listener(paused)
+        except Exception:
+            pass
+
+
+def check_mouse(tool, pointer, stop, release=None):
+    """For a tool's guard(): nothing while the pointer is where the tool last put it (or a run's
+    Stop was pressed: stop). Moved: release() first if given (a drag: let go where it began),
+    tell the panel, wait until the mouse rests STILL seconds, then raise Resumed."""
+    if cancel.is_set():
+        raise stop("Stopped.")
+    if tool.mouse is None:
+        return
+    x, y = pointer()
+    if abs(x - tool.mouse[0]) <= 12 and abs(y - tool.mouse[1]) <= 12:
+        return
+    if release is not None:
+        try:
+            release()
+        except Exception:
+            pass
+    n = getattr(tool, "resumes", 0) + 1
+    tool.resumes = n
+    if n > RESUMES:
+        raise stop("Stopped: the mouse kept moving.")
+    _tell(True)
+    try:
+        last, rest, start = pointer(), time.time(), time.time()
+        while True:
+            if cancel.is_set():
+                raise stop("Stopped.")
+            if time.time() - start > PAUSE_LIMIT:
+                raise stop("Stopped: paused for more than five minutes.")
+            time.sleep(0.1)
+            p = pointer()
+            if abs(p[0] - last[0]) > 3 or abs(p[1] - last[1]) > 3:
+                last, rest = p, time.time()
+            elif time.time() - rest >= STILL:
+                break
+    finally:
+        _tell(False)
+    tool.mouse = None              # the next step puts it where it needs it
+    raise Resumed()
+
+
+def retry(step, stop, times=RESUMES):
+    """Run step(), again after each Resumed (each pause redoes the step from its start)."""
+    for _ in range(times):
+        try:
+            return step()
+        except Resumed:
+            continue
+    raise stop("Stopped: the mouse kept moving.")
+
+
+def start_run(on_pause=None):
+    """A panel starts a run: clear Stop, and get told about pauses (on the working thread)."""
+    global listener
+    cancel.clear()
+    listener = on_pause
+
+
+def end_run():
+    global listener
+    listener = None

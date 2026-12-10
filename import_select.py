@@ -11,7 +11,8 @@ Rules it keeps (diagnose_import_ocr.py's pictures of Cubase 15, 2026-11-30):
     same-named tracks in order, else the icon: audio/MIDI, else the folder for synth/sampling
     sections); when that doesn't settle it, every row of that name is ticked (Dmitry sorts
     them out afterwards)
-  - stops if the mouse is moved, Cubase leaves the front, or the dialog closes
+  - pauses while the mouse is moved (then redoes that track's search), brings Cubase back if it
+    leaves the front, stops if the dialog closes or Stop is pressed
   - ticked tracks stay in later search results, so a long result list is scrolled through
 
 For speed, neighbouring tracks that start with the same words share one search ("Flute I"
@@ -514,11 +515,23 @@ def select(ui, names: list[str], progress=lambda i, n, name: None,
         out["done"].append(name)
         progress(total - len(pending), total, name)
 
+    def again(step):
+        """step(), redone from scratch after a pause (the search box is typed again)."""
+        def fresh():
+            ui.searched = None
+            return step()
+        try:
+            return step()
+        except front.Resumed:
+            return front.retry(fresh, Stop)
+
     def search(query):
-        f = _search(ui, query)
-        note(f'searched "{query}"')
-        _sweep(ui, f, query, pending, done)
-        return f
+        def step():
+            f = _search(ui, query)
+            note(f'searched "{query}"')
+            _sweep(ui, f, query, pending, done)
+            return f
+        return again(step)
 
     def one(name):
         """Search for one track and tick it, unless that search's sweep already did."""
@@ -550,11 +563,14 @@ def select(ui, names: list[str], progress=lambda i, n, name: None,
             for name in members:
                 if name in pending:
                     try:
-                        one(name)
+                        again(lambda: one(name) if name in pending else None)
                     except Skip as e:
                         pending.remove(name)
                         out["skipped"].append((name, str(e)))
-        ui.click(ui.glance().clear_button)      # leave the full list showing
+        try:
+            ui.click(ui.glance().clear_button)  # leave the full list showing
+        except front.Resumed:
+            pass
         ui.searched = None
     except Stop as e:
         out["stopped"] = str(e)
@@ -609,10 +625,8 @@ class Cubase:
         return p.x, p.y
 
     def guard(self) -> dict:
-        if self.mouse is not None:
-            x, y = self._pointer()
-            if abs(x - self.mouse[0]) > 12 or abs(y - self.mouse[1]) > 12:
-                raise Stop("Stopped because the mouse was moved.")
+        # the mouse moved: pause until it rests, then Resumed (the step is redone)
+        front.check_mouse(self, self._pointer, Stop)
         w = self._window()
         front.keep_front(self, w["kCGWindowOwnerPID"], Stop)      # brings Cubase back if it slipped
         return w

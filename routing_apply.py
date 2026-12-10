@@ -13,6 +13,7 @@ right of the arrow, and a routing list that opens as a window of its own with a 
   6. read the output field again: it must show the new group; then close the window
 A track that's already on its target counts as done; one that doesn't go through is tried
 once more, then left with the reason, and the run goes on to the next.
+Moving the mouse pauses it; once the mouse rests it does that track again from the start.
 Rules (like the other screen tools): it never presses Tab or Esc, and Return only in the
 routing list once its search shows nothing but the target group (Return there picks the
 highlighted entry, as by hand: a click on the row didn't take, 2026-12-10); typing happens only
@@ -200,11 +201,8 @@ class Cubase:
         return p.x, p.y
 
     def guard(self):
-        if self.mouse is not None:
-            x, y = self._pointer()
-            if abs(x - self.mouse[0]) > 12 or abs(y - self.mouse[1]) > 12:
-                raise Stop("Stopped because the mouse was moved.")
         import front
+        front.check_mouse(self, self._pointer, Stop)     # moved: pause, then Resumed (redo)
         front.keep_front(self, self.pid, Stop)          # brings Cubase back if it slipped
 
     def wait_window(self, test, seconds=2.5) -> dict | None:
@@ -391,8 +389,8 @@ def close_settings(ui, cmd, win, before, note=lambda s: None) -> bool:
         ui.click_at(win, *CLOSE_BUTTON)
         if gone(0.8):
             return True
-    except Stop as e:
-        note(f"Channel Settings left open: {e}")
+    except Exception as e:                       # Stop, or a pause (Resumed) while closing
+        note(f"Channel Settings left open: {e or 'paused'}")
         return False
     note("Channel Settings left open (neither the command nor its close button closed it)")
     return False
@@ -420,7 +418,8 @@ def fix(fixes: list[dict], note=lambda s: None) -> dict:
             why = ""
             for attempt in (1, 2):               # a track that didn't go through: once more
                 try:
-                    r = fix_one(ui, cmd, f["track"], f["target"], f.get("now"), note)
+                    import front                 # a pause (mouse moved) redoes it, not a try
+                    r = front.retry(lambda: fix_one(ui, cmd, f["track"], f["target"], f.get("now"), note), Stop)
                     out["changed" if r == "changed" else "already"].append(f["track"])
                     why = ""
                     break

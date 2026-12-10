@@ -56,3 +56,43 @@ class BringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PauseTests(unittest.TestCase):
+    def setUp(self):
+        front.STILL, self.still = 0.2, front.STILL
+        front.cancel.clear()
+
+    def tearDown(self):
+        front.STILL = self.still
+        front.end_run()
+
+    def test_nothing_when_the_mouse_is_where_it_was_put(self):
+        t = Tool(); t.mouse = (100, 100)
+        front.check_mouse(t, lambda: (105, 100), Stop)
+
+    def test_moved_pauses_tells_the_panel_and_resumes(self):
+        t = Tool(); t.mouse = (100, 100)
+        told, released = [], []
+        front.start_run(told.append)
+        with self.assertRaises(front.Resumed):
+            front.check_mouse(t, lambda: (400, 300), Stop, release=lambda: released.append(1))
+        self.assertEqual((told, released, t.mouse), ([True, False], [1], None))
+
+    def test_stop_button_while_paused(self):
+        import threading
+        t = Tool(); t.mouse = (100, 100)
+        moving = iter(range(10_000))
+        threading.Timer(0.15, front.cancel.set).start()
+        with self.assertRaises(Stop):
+            front.check_mouse(t, lambda: (next(moving) * 10, 0), Stop)     # never rests
+
+    def test_retry_redoes_the_step(self):
+        calls = []
+        def step():
+            calls.append(1)
+            if len(calls) < 3:
+                raise front.Resumed()
+            return "done"
+        self.assertEqual(front.retry(step, Stop), "done")
+        self.assertEqual(len(calls), 3)

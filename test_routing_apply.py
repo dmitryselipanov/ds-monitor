@@ -300,3 +300,32 @@ class RunTests(unittest.TestCase):
         ui.read = read
         out = self.run_all(ui, [{"track": "Sketch Piano I", "target": "12m_SYNTH PADS HIGH DRY", "now": "Stereo Out"}])
         self.assertEqual((out["changed"], out["already"], out["left"]), ([], ["Sketch Piano I"], []))
+
+
+class PauseRunTests(RunTests):
+    def test_a_pause_redoes_the_track_without_using_its_second_try(self):
+        import front
+        ui = FakeCubase()
+        real = ui.type
+        state = {"n": 0}
+        def type_(text):
+            state["n"] += 1
+            if state["n"] <= 2:                          # paused twice while typing
+                raise front.Resumed()
+            real(text)
+        ui.type = type_
+        notes = []
+        from unittest import mock
+        import cubase_commands, routing_apply
+        cmd = RemoteCommands(ui)
+        cmd.close = lambda: None
+        ui.close = lambda: None
+        with mock.patch.object(cubase_commands, "write_presets"), \
+                mock.patch.object(cubase_commands, "installed", return_value=True), \
+                mock.patch.object(cubase_commands, "Commands", return_value=cmd), \
+                mock.patch.object(routing_apply, "Cubase", return_value=ui):
+            out = routing_apply.fix([{"track": "Sketch Piano I", "target": "12m_SYNTH PADS HIGH DRY",
+                                      "now": "Stereo Out"}], note=notes.append)
+        self.assertEqual((out["changed"], out["left"]), (["Sketch Piano I"], []))
+        self.assertFalse(any("trying once more" in n for n in notes))
+        self.assertFalse(ui.open)

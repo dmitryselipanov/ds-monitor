@@ -9,9 +9,20 @@ Suggestions, from the issue and the template:
   same    one name, several groups        → the one the template's track of that name uses, else
                                             the only section group among them; otherwise a pick
 "target" is None where nobody but Dmitry can tell: "choices" lists what to pick from.
+
+Where the template has no track of that name (Dmitry's own names: "Mid Pad", "Piano H910"),
+two more sources, in this order:
+  history  where tracks of that name go in the film's other cues: their XML exports next to
+           each .cpr carry every track's output group (cue_history); numbered copies
+           ("Propheeet Pad Mid 2") count with their base name
+  the name a word in it: pad → 12l/12m, arp/pulse → 12p/12q, lead → 12n, bass → 12k,
+           riser/whoosh/fx → 12s, impact/hit/boom → 12a/12b, piano → 06a, harp → 05a
+           (marked as a guess in "why")
 """
 
 import re
+from collections import Counter
+from pathlib import Path
 
 from cpr_routing import _group_rank
 
@@ -35,9 +46,86 @@ def _template_group(name: str, template: dict) -> str | None:
     return gs[0] if len(set(gs)) == 1 else None
 
 
-def suggest(issue: dict, template: dict, groups) -> dict:
+# words in a track's name → section codes, the likelier first (checked in this order)
+NAME_GUESS = [
+    (re.compile(r"\bpads?\b|padness", re.I), ("12l", "12m")),
+    (re.compile(r"\barps?\b|\bpulses?\b|\bseq", re.I), ("12p", "12q")),
+    (re.compile(r"\bleads?\b", re.I), ("12n",)),
+    (re.compile(r"\bbass|\bsub\b|\b808\b", re.I), ("12k",)),
+    (re.compile(r"riser|whoosh|reverse|sweep|\bsfx\b|\bfx\b", re.I), ("12s",)),
+    (re.compile(r"impact|\bhits?\b|\bboom|braam", re.I), ("12a", "12b")),
+    (re.compile(r"piano|\bkeys\b", re.I), ("06a",)),
+    (re.compile(r"\bharp", re.I), ("05a",)),
+]
+HIGH = re.compile(r"\b(high|hi|top)\b", re.I)
+
+
+def base_name(name: str) -> str:
+    """"Propheeet Pad Mid 2" → "Propheeet Pad Mid" (Cubase numbers copies)."""
+    return re.sub(r"\s+\d+$", "", name.strip())
+
+
+def guess(name: str, sections: list[str]) -> list[str]:
+    """Section groups the name points to, the likeliest first (none: nothing in the name)."""
+    for rx, codes in NAME_GUESS:
+        if rx.search(name):
+            if len(codes) == 2 and HIGH.search(name):
+                codes = codes[::-1]
+            out = []
+            for c in codes:
+                mine = [g for g in sections if g.startswith(c + "_")]
+                out += sorted(mine, key=lambda g: (not g.endswith(" DRY"), g))[:1]
+            if out:
+                return out
+    return []
+
+
+_history_cache: dict[str, tuple] = {}
+
+
+def cue_history(project_cpr, exports=None) -> dict[str, Counter]:
+    """{track name: Counter of output groups} over the film's other cues, from the XML exports
+    next to their .cpr files (the film's folder holds one folder per cue). exports: the XML
+    files to read instead (tests)."""
+    from xml_slim import is_slim
+    from tracks_with_data import read_tracks
+    project_cpr = Path(project_cpr)
+    if exports is None:
+        film = project_cpr.parent.parent
+        exports = [x for x in film.glob("*/*.xml") if x.parent != project_cpr.parent]
+    out: dict[str, Counter] = {}
+    for x in exports:
+        try:
+            st = x.stat()
+            hit = _history_cache.get(str(x))
+            if hit and hit[0] == (st.st_size, st.st_mtime_ns):
+                pairs = hit[1]
+            else:
+                pairs = [(t.get("name"), t.get("g")) for t in read_tracks(x)] if is_slim(x) else []
+                _history_cache[str(x)] = ((st.st_size, st.st_mtime_ns), pairs)
+        except Exception:
+            continue
+        for n, g in pairs:
+            if n and g and SECTION.match(g) and _group_rank(g) == 0:
+                out.setdefault(n, Counter())[g] += 1
+    return out
+
+
+def _from_history(name: str, history: dict | None, allowed: list[str]) -> tuple[str, int] | None:
+    """The group tracks of this name (or its base name) go to most in other cues."""
+    if not history:
+        return None
+    c = Counter()
+    for n in {name, base_name(name)}:
+        c.update(history.get(n) or {})
+    best = [(g, k) for g, k in c.most_common() if g in allowed]
+    return best[0] if best else None
+
+
+def suggest(issue: dict, template: dict, groups, history: dict | None = None) -> dict:
     """{"track", "kind", "now", "target" (group or None), "choices", "why"}.
-    template: cpr_routing.template_records; groups: every group name in the project."""
+    template: cpr_routing.template_records; groups: every group name in the project;
+    history: cue_history() of the film's other cues."""
     sections = section_groups(groups)
     name, kind, now = issue["track"], issue["kind"], list(issue.get("groups") or [])
     out = {"track": name, "kind": kind, "now": now[0] if len(now) == 1 else (now or ["Stereo Out"])[0],
@@ -55,19 +143,32 @@ def suggest(issue: dict, template: dict, groups) -> dict:
             out.update(choices=same or sections, why="pick the section's group")
     elif kind == "none":
         also = [g for g in issue.get("also") or [] if g in sections]
+        seen = _from_history(name, history, sections)
+        named = guess(name, sections)
         if tmpl in sections:
             out.update(target=tmpl, why="as the template's track of that name")
         elif len(set(also)) == 1:
             out.update(target=also[0], why="as the other track of that name")
+        elif seen:
+            out.update(target=seen[0], why=f"as in {seen[1]} other cue{'s' if seen[1] != 1 else ''}")
+        elif named:
+            out.update(target=named[0], choices=named[1:],
+                       why="a guess from the name" + (f" (or {named[1]})" if len(named) > 1 else ""))
         else:
             out.update(choices=sections, why="pick a section")
     elif kind == "family":
         fam = _family(now[0]) if now else ""
         mine = [g for g in sections if _family(g) == fam]
+        seen = _from_history(name, history, mine)
+        named = [g for g in guess(name, sections) if g in mine]
         if tmpl in mine:
             out.update(target=tmpl, why="as the template's track of that name")
         elif len(mine) == 1:
             out.update(target=mine[0], why="the family's only section")
+        elif seen:
+            out.update(target=seen[0], why=f"as in {seen[1]} other cue{'s' if seen[1] != 1 else ''}")
+        elif named:
+            out.update(target=named[0], why="a guess from the name")
         else:
             out.update(choices=mine or sections, why="pick the section")
     elif kind == "same":
@@ -86,13 +187,17 @@ def suggest(issue: dict, template: dict, groups) -> dict:
 NO_GROUP = ("Stereo Out", "No Bus")
 
 
-def fixes_for(issues: list[dict], template: dict, groups) -> list[dict]:
-    """suggest() for each Check Routing issue, plus "now" as routing_apply wants it and
-    "fixable": False (with "why") where it can't be done by name. "same" (one name, several
-    groups) can't: selecting by name picks every track of that name."""
+def fixes_for(issues: list[dict], template: dict, groups, history: dict | None = None) -> list[dict]:
+    """suggest() for each Check Routing issue, plus "now" as routing_apply wants it,
+    "fixable": False (with "why") where it can't be done by name ("same": one name, several
+    groups; selecting by name picks every track of that name), and "menu": every group the
+    row's menu offers (the suggestion and likely ones first, then every section)."""
+    sections = section_groups(groups)
     out = []
     for i in issues:
-        s = suggest(i, template, groups)
+        s = suggest(i, template, groups, history)
+        first = ([s["target"]] if s["target"] else []) + list(s["choices"])
+        s["menu"] = list(dict.fromkeys(first + sections))
         if i["kind"] == "same":
             s.update(fixable=False, now=None,
                      why="several tracks share this name: fix the wrong one by hand, or rename it")

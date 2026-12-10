@@ -169,20 +169,29 @@ class _Controller(NSObject):
         return True
 
     def select_(self, sender):
+        if self.running:                            # it's the Stop button while paused
+            import front
+            front.cancel.set()
+            sender.setEnabled_(False)
+            self.status.setStringValue_("Stopping…")
+            return
         names = self.chosen()
-        if self.running or not names:
+        if not names:
             return
         self.running = True
+        self._run_title = str(sender.title())
         sender.setEnabled_(False)
+        import front
+        front.start_run(lambda on: callAfter(self.paused, on))
         for label in self.labels:
             label.setTextColor_(NSColor.labelColor())
-        self.status.setStringValue_("Selecting… move the mouse to stop")
+        self.status.setStringValue_("Selecting… move the mouse to pause")
         self.panel.setIgnoresMouseEvents_(True)     # clicks pass through to the dialog under it
 
         _hand_to_cubase()
 
         def progress(i, n, name):
-            callAfter(self.status.setStringValue_, f"{i} of {n} · move the mouse to stop")
+            callAfter(self.status.setStringValue_, f"{i} of {n} · move the mouse to pause")
 
         def work():
             try:
@@ -196,8 +205,23 @@ class _Controller(NSObject):
 
         threading.Thread(target=work, daemon=True).start()
 
+
+    @objc.python_method
+    def paused(self, on):
+        """front's pause (the mouse moved): the panel takes clicks again and its button is Stop;
+        when the mouse rests, clicks pass through to Cubase again."""
+        if not self.running:
+            return
+        self.panel.setIgnoresMouseEvents_(not on)
+        self.button.setTitle_("Stop" if on else self._run_title)
+        self.button.setEnabled_(on)
+        self.status.setStringValue_("Paused: keep the mouse still to go on, or press Stop" if on
+                                    else "Going on… move the mouse to pause")
+
     @objc.python_method
     def finished(self, result):
+        import front
+        front.end_run()
         self.running = False
         self.panel.setIgnoresMouseEvents_(False)
         why = dict(result["skipped"])

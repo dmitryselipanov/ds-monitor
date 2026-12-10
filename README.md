@@ -12,7 +12,8 @@ regions each has. Tracks whose parts are all muted are listed separately at the 
 
 **Select in Cubase.** Tick tracks in the panel and press the button while the Import Tracks from Project
 track list is open. DS Monitor types each name into the dialog's search box and ticks that
-row. Move the mouse to stop (not Esc: that cancels Cubase's dialog). If Cubase loses the
+row. Moving the mouse pauses it (not Esc: that cancels Cubase's dialog): the panel's button
+turns into Stop, and once the mouse rests for a moment it goes on, redoing the track it was on. If Cubase loses the
 front while it works (a notification, a click on a panel), it's brought back and the work
 goes on, up to five times a run (`front.py`; also for Sort into Folders and Fix Outputs). It never presses
 Return or OK. A name on several rows: the row that fits the panel's track (its place
@@ -117,8 +118,9 @@ for more), drags them onto the folder's row, and reads the list again to check. 
 it hid is shown again at the end, also when it stops; if that fails, the result says so
 (Show All Tracks in Cubase puts them back). When it's done, every folder holding tracks with
 data (the cue's XML export, as in Tracks with Data) and every folder tracks went to is left
-open, with its parents; the rest are folded. Moving the mouse stops it, as do
-another app coming to the front or the project closing. Hidden tracks are left. It never
+open, with its parents; the rest are folded. Moving the mouse pauses it (a drag in progress is let go where it began, so nothing moves; the
+batch is redone once the mouse rests; Stop on the panel ends it), and it stops if the project
+closes. Hidden tracks are left. It never
 types into Cubase. A folder that was hidden (an empty one in a data view) is shown,
 possibly with its hidden buses: run your view macro.
 
@@ -159,8 +161,9 @@ isn't set up), check the window names the track and its output still shows what 
 Routing saw, click the output field, click the routing list's search box, type the group,
 Return once it's the only entry left, read the field back, close the window with the same
 command. A track already on its target counts as done; one that doesn't go through is tried
-once more, then turns orange with the reason, and the run goes on. Moving the mouse, Cubase
-leaving the front or no open project stop it. Then save in Cubase and **Check Again**.
+once more, then turns orange with the reason, and the run goes on. Moving the mouse pauses it
+(the panel's button turns into Stop; once the mouse rests it redoes that track); no open
+project stops it. Then save in Cubase and **Check Again**.
 Cubase's Undo takes a change back. One track from Terminal:
 `python3 routing_apply.py "Track" "12m_SYNTH PADS HIGH DRY" --now "Stereo Out"`.
 

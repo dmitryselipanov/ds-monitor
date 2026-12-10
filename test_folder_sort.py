@@ -173,3 +173,43 @@ class ChannelsAndOpenFoldersTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PauseTests(unittest.TestCase):
+    """A pause (front.Resumed) redoes the batch; tracks a drag already let go of count."""
+
+    def test_paused_right_after_a_drag(self):
+        import front
+        t = SortTests()
+        t.setUp()
+        ui = t.ui
+        real = ui.drag
+        state = {"dropped": False, "paused": False}
+        def drag(row, onto):
+            real(row, onto)
+            state["dropped"] = True
+        def wait_change(before, limit=0):           # the mouse moved just after the drop
+            if state["dropped"] and not state["paused"]:
+                state["paused"] = True
+                raise front.Resumed()
+        ui.drag, ui.wait_change = drag, wait_change
+        out = t.run_sort()
+        self.assertEqual(out["stopped"], "")
+        self.assertEqual(sorted(out["moved"]), sorted(m["name"] for m in t.moves if m["dest"]))
+        self.assertEqual([n for n, why in out["left"] if "no longer" in why], [])
+
+    def test_paused_before_a_drag_redoes_it(self):
+        import front
+        t = SortTests()
+        t.setUp()
+        ui = t.ui
+        real = ui.click
+        state = {"n": 0}
+        def click(row, add=False):
+            state["n"] += 1
+            if state["n"] == 1:
+                raise front.Resumed()
+            real(row, add)
+        ui.click = click
+        out = t.run_sort()
+        self.assertEqual(sorted(out["moved"]), sorted(m["name"] for m in t.moves if m["dest"]))

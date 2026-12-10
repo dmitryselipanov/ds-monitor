@@ -6,7 +6,8 @@ then drag one of them onto the folder's row. Cubase moves every selected track.
 
 Rules it keeps (like import_select.py):
   - never types: only clicks, ⌘-clicks, drags and scrolls in the track list
-  - stops if the mouse is moved, Cubase leaves the front, or the project window goes away
+  - pauses while the mouse is moved (a drag is let go where it began; the batch is redone),
+    brings Cubase back if it leaves the front, stops if the project window goes away
   - with the DS Sort commands installed, each folder is moved on its own: everything folded,
     that folder opened, every other loose track hidden for the moment, so the folder row and
     its tracks fit on screen however many tracks are waiting; all hidden tracks are shown
@@ -112,11 +113,9 @@ class ProjectWindow:
         p = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
         return p.x, p.y
 
-    def guard(self) -> dict:
-        if self.mouse is not None:
-            x, y = self._pointer()
-            if abs(x - self.mouse[0]) > 12 or abs(y - self.mouse[1]) > 12:
-                raise Stop("Stopped because the mouse was moved.")
+    def guard(self, release=None) -> dict:
+        # the mouse moved: pause until it rests, then Resumed (the step is redone)
+        front.check_mouse(self, self._pointer, Stop, release)
         w = self._window()
         front.keep_front(self, w["kCGWindowOwnerPID"], Stop)      # brings Cubase back if it slipped
         return w
@@ -223,7 +222,8 @@ class ProjectWindow:
             self.mouse = p
             time.sleep(0.012)
         time.sleep(0.15)               # let Cubase show where it will drop
-        self.guard()
+        # moved by hand meanwhile: let go where the drag began (the tracks stay put), pause
+        self.guard(release=lambda: self._post(Quartz.kCGEventLeftMouseUp, a))
         self._post(Quartz.kCGEventLeftMouseUp, z)
         time.sleep(0.05)
 
@@ -274,6 +274,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
     "stopped": ""}."""
     out = {"moved": [], "left": [], "stopped": ""}
     hidden: set[str] = set()             # loose tracks hidden for a folder's turn
+    dropped: set[str] = set()            # tracks a drag let go of (a pause may cut its check)
     try:
         by_dest: dict[tuple, list] = {}
         if cmd:
@@ -367,8 +368,12 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
             # other channels hidden meanwhile (names hidden anywhere in the file are left alone)
             clear = [n for n in own + chans[1:] if n not in never and n not in names] if first else []
             pending, size, went = list(names), len(names), []
-            while pending:
-                batch, later = pending[:size], pending[size:]
+
+            def turn(batch, later):
+                """One batch: bring it on screen with the folder row, drag, count. Redone from
+                the start after a pause (front.Resumed); tracks dropped before the pause count."""
+                from collections import Counter
+                key = track_list.match_key
                 # earlier batches of this folder are inside it now: out of the way too
                 rest = [n for n in elsewhere + later if n not in never or n in later] + clear + \
                     [n for n in went if n not in batch]
@@ -376,20 +381,23 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                 target = folder_row(rs, dest)
                 edge = first_channel_edge(rs, target, first) if target else None
                 if (target is None or (first and edge is None)) and size > 1:
-                    size = max(1, size // 2)
-                    continue
+                    return "halve"
                 if target is None:
-                    out["left"] += [(n, f"{where} isn't on screen") for n in pending]
-                    break
+                    return "missing"
                 # only this batch is planned to be on screen: match against it alone, so a
                 # near-namesake bound elsewhere ("PRIM Vln Sus (D)") can't take a row
                 mine = [m for m in moves if m["dest"] == dest and m["name"] in batch]
                 loose = track_list.loose(rs)
-                pairs = track_list.pair(loose, mine)
-                pending = later
+                still = {key(r["name"]) for r in loose}
+                # dropped before a pause cut the check short: moved if no longer loose
+                for m in mine:
+                    if m["name"] in dropped and key(m["name"]) not in still and m["name"] not in out["moved"]:
+                        out["moved"].append(m["name"])
+                pairs = [(r, m) for r, m in track_list.pair(loose, mine) if m["name"] not in out["moved"]]
                 if not pairs:
-                    out["left"] += [(n, "no longer outside a folder on screen") for n in batch]
-                    continue
+                    out["left"] += [(n, "no longer outside a folder on screen") for n in batch
+                                    if n not in out["moved"]]
+                    return "done"
                 if only_one:
                     pairs = pairs[:1]
                 for i, (r, m) in enumerate(pairs):
@@ -397,12 +405,11 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                 note(f"{len(pairs)} → {where}")
                 before = ui.signature()
                 ui.drag(pairs[0][0], edge or target)      # above the channels, else at the end
+                dropped.update(m["name"] for _, m in pairs)
+                went.extend(m["name"] for _, m in pairs)
                 ui.wait_change(before, 0.8)
-                went += [m["name"] for _, m in pairs]
                 # checked now, before the next turn hides some of them, by counting: a track
                 # of the same name that stays put (unticked) mustn't make a moved one look stuck
-                from collections import Counter
-                key = track_list.match_key
                 had = Counter(key(r["name"]) for r in loose)
                 now = Counter(key(r["name"]) for r in track_list.loose(ui.rows()))
                 sent = Counter(key(m["name"]) for _, m in pairs)
@@ -412,6 +419,25 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                         out["left"].append((m["name"], "still outside the folder after the drag"))
                     else:
                         out["moved"].append(m["name"])
+                return "done"
+
+            pauses = 0
+            while pending:
+                batch, later = pending[:size], pending[size:]
+                try:
+                    r = turn(batch, later)
+                except front.Resumed:                     # the mouse moved: this batch again
+                    pauses += 1
+                    if pauses > front.RESUMES:
+                        raise Stop("Stopped: the mouse kept moving.")
+                    continue
+                if r == "halve":
+                    size = max(1, size // 2)
+                    continue
+                if r == "missing":
+                    out["left"] += [(n, f"{where} isn't on screen") for n in pending]
+                    break
+                pending = later
                 if only_one:
                     break
             if only_one and dragged:

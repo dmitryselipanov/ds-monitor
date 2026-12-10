@@ -675,8 +675,9 @@ def check_routing_now():
     routing_state["issues"] = issues
     try:                                   # what each fixable track's output should become
         from cpr_routing import group_names
-        from routing_fix import fixes_for
-        routing_state["fixes"] = fixes_for(issues, tmpl, group_names(data).values())
+        from routing_fix import cue_history, fixes_for
+        history = cue_history(project)            # where these names go in the film's other cues
+        routing_state["fixes"] = fixes_for(issues, tmpl, group_names(data).values(), history)
     except Exception as e:
         log(f"[routing] suggestions failed: {e}")
         routing_state["fixes"] = None

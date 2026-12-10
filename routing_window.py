@@ -11,7 +11,12 @@ import threading
 import objc
 from AppKit import (NSApp, NSButton, NSColor, NSFont, NSMakeRect, NSPanel, NSPasteboard,
                     NSPopUpButton, NSScreen, NSScrollView, NSView, NSVisualEffectView)
-from data_window import NSButtonTypeSwitch
+import bisect
+
+from data_window import (KEY_A, KEY_DOWN, KEY_END, KEY_HOME, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_SPACE,
+                         KEY_UP, NSButtonTypeSwitch, NSEventModifierFlagCommand,
+                         NSEventModifierFlagShift)
+from pick_model import Picker
 from PyObjCTools.AppHelper import callAfter
 from Foundation import NSObject
 
@@ -39,6 +44,7 @@ SUGGEST_W = 220     # right-hand column: the output it should get (text, or a me
 CHECK_W = 24        # the tick box in front of a fixable row
 MIN_FIX_W = 600     # narrowest the window can be with the Fix Outputs column
 PICK = "Pick a group…"
+SET_TICKED = "Set ticked to…"
 
 _open = []          # panels and their controllers, kept so they aren't garbage-collected
 
@@ -50,6 +56,10 @@ class _RoutingController(NSObject):
             return None
         self.text, self.recheck = text, recheck
         self.items = []            # per fixable row: {fix, box, menu, name, sugg}
+        self.picker = Picker(0)
+        self.tops, self.heads, self.sections = [], [], []   # rows' and headings' y; (first, end)
+        self.highlight = self.view = None
+        self.dragging = False
         self.button = self.status = self.panel = None
         self.running, self.log = False, (lambda s: None)
         return self
@@ -66,20 +76,15 @@ class _RoutingController(NSObject):
         if self.recheck:
             self.recheck()
 
-    # ── fixing ──
+    # ── ticking (as in Tracks with Data: click, drag, shift-click, a heading, keys) ──
     @objc.python_method
     def chosen(self) -> list[dict]:
         """The ticked rows with a group: [{track, target, now}]."""
         out = []
-        for it in self.items:
-            if not it["box"].state():
-                continue
-            target = it["fix"]["target"]
-            if it["menu"] is not None:
-                t = str(it["menu"].titleOfSelectedItem() or "")
-                target = t if t != PICK else None
-            if target:
-                out.append({"track": it["fix"]["track"], "target": target, "now": it["fix"]["now"]})
+        for it, on in zip(self.items, self.picker.on):
+            t = str(it["menu"].titleOfSelectedItem() or "") if on else ""
+            if t and t != PICK:
+                out.append({"track": it["fix"]["track"], "target": t, "now": it["fix"]["now"]})
         return out
 
     @objc.python_method
@@ -90,25 +95,104 @@ class _RoutingController(NSObject):
         self.button.setTitle_(f"Fix {n} Output{'s' if n != 1 else ''}" if n else "Fix Outputs")
         self.button.setEnabled_(bool(n) and not self.running)
 
-    def toggleRow_(self, sender):
+    @objc.python_method
+    def refresh(self, follow=False):
+        for it, on in zip(self.items, self.picker.on):
+            if bool(it["box"].state()) != on:
+                it["box"].setState_(1 if on else 0)
+        i = self.picker.cursor
+        if self.highlight is not None:
+            self.highlight.setHidden_(i is None)
+            if i is not None:
+                f = self.highlight.frame()
+                f.origin.y = self.tops[i]
+                self.highlight.setFrame_(f)
+                if follow:
+                    self.view.scrollRectToVisible_(NSMakeRect(0, self.tops[i] - HEADING, 1, ROW + HEADING))
         self.count()
+
+    @objc.python_method
+    def row_at(self, y) -> int:
+        return max(0, bisect.bisect_right(self.tops, y) - 1)
+
+    @objc.python_method
+    def mouse_down(self, y, shift):
+        if self.running or not self.items:
+            return
+        self.dragging = False
+        for k, top in enumerate(self.heads):
+            if top <= y < top + 22:
+                self.picker.section(*self.sections[k])
+                break
+        else:
+            i = self.row_at(y)
+            if not (self.tops[i] <= y < self.tops[i] + ROW):
+                return                                   # between rows, or a row to fix by hand
+            self.picker.press(i, shift)
+            self.dragging = True
+        self.refresh()
+
+    @objc.python_method
+    def mouse_dragged(self, y):
+        if self.dragging and not self.running and self.items:
+            self.picker.drag(self.row_at(y))
+            self.refresh()
+
+    @objc.python_method
+    def key_down(self, code, shift, command, page) -> bool:
+        p, everything = self.picker, len(self.items)
+        step = {KEY_UP: -everything if command else -1, KEY_DOWN: everything if command else 1,
+                KEY_PAGE_UP: -page, KEY_PAGE_DOWN: page,
+                KEY_HOME: -everything, KEY_END: everything}.get(code)
+        if self.running or not self.items:
+            return False
+        if code == KEY_A and command:
+            p.set_all(not shift)
+        elif step is not None:
+            p.move(step, shift)
+        elif code == KEY_SPACE and not command:
+            p.toggle()
+        else:
+            return False
+        self.refresh(follow=code != KEY_A)
+        return True
 
     def pickGroup_(self, sender):
-        it = self.items[sender.tag()]
-        it["box"].setState_(0 if str(sender.titleOfSelectedItem()) == PICK else 1)
-        self.count()
+        """A row's menu: picking a group ticks the row (Pick a group… unticks it)."""
+        k = sender.tag()
+        self.picker.on[k] = str(sender.titleOfSelectedItem()) != PICK
+        self.refresh()
+
+    def setTicked_(self, sender):
+        """The Set ticked to… menu: that group for every ticked row."""
+        t = str(sender.titleOfSelectedItem() or "")
+        if t and t != SET_TICKED:
+            for it, on in zip(self.items, self.picker.on):
+                if on and it["menu"].indexOfItemWithTitle_(t) >= 0:
+                    it["menu"].selectItemWithTitle_(t)
+        sender.selectItemAtIndex_(0)
+        self.refresh()
 
     def fixOutputs_(self, sender):
+        if self.running:                            # it's the Stop button while paused
+            import front
+            front.cancel.set()
+            sender.setEnabled_(False)
+            self.status.setStringValue_("Stopping…")
+            return
         fixes = self.chosen()
-        if self.running or not fixes:
+        if not fixes:
             return
         self.running = True
+        self._run_title = str(sender.title())
         sender.setEnabled_(False)
+        import front
+        front.start_run(lambda on: callAfter(self.paused, on))
         for it in self.items:
             it["name"].setTextColor_(NSColor.labelColor())
             it["name"].setToolTip_("")
         self.status.setTextColor_(NSColor.secondaryLabelColor())
-        self.status.setStringValue_(f"Fixing {len(fixes)}… move the mouse to stop")
+        self.status.setStringValue_(f"Fixing {len(fixes)}… move the mouse to pause")
         self.panel.setIgnoresMouseEvents_(True)       # clicks pass through to Cubase
         from data_window import _hand_to_cubase
         _hand_to_cubase()
@@ -124,15 +208,31 @@ class _RoutingController(NSObject):
 
         threading.Thread(target=work, daemon=True).start()
 
+
+    @objc.python_method
+    def paused(self, on):
+        """front's pause (the mouse moved): the panel takes clicks again and its button is Stop;
+        when the mouse rests, clicks pass through to Cubase again."""
+        if not self.running:
+            return
+        self.panel.setIgnoresMouseEvents_(not on)
+        self.button.setTitle_("Stop" if on else self._run_title)
+        self.button.setEnabled_(on)
+        self.status.setStringValue_("Paused: keep the mouse still to go on, or press Stop" if on
+                                    else "Going on… move the mouse to pause")
+
     @objc.python_method
     def finished(self, r):
+        import front
+        front.end_run()
         self.running = False
         self.panel.setIgnoresMouseEvents_(False)
         done = set(r["changed"]) | set(r.get("already", []))
         why = dict(r["left"])
-        for it in self.items:
+        for k, it in enumerate(self.items):
             n = it["fix"]["track"]
             if n in done:
+                self.picker.on[k] = False
                 it["box"].setState_(0)
                 it["box"].setEnabled_(False)
                 it["name"].setTextColor_(NSColor.secondaryLabelColor())
@@ -157,13 +257,70 @@ class _RoutingController(NSObject):
         self.status.setStringValue_(text)
         self.status.setToolTip_("\n".join([text] + [f"{n}: {w}" for n, w in why.items()]))
         self.log(f"[routing] fix outputs: {text}" + "".join(f"; {n}: {w}" for n, w in why.items()))
-        self.count()
+        self.refresh()
 
     def windowWillClose_(self, note):
         for i, (panel, ctl) in enumerate(_open):
             if ctl is self:
                 _open.pop(i)
                 break
+
+
+class _FixList(_Flipped):
+    """The rows. It takes the clicks itself (the tick boxes only show the state), so a drag can
+    run across rows, and the keys; the group menus in the rows still get their own clicks."""
+    ctl = objc.ivar()
+
+    def hitTest_(self, point):
+        v = objc.super(_FixList, self).hitTest_(point)
+        if v is None:
+            return None
+        p = v
+        while p is not None and p is not self:
+            if p.isKindOfClass_(NSPopUpButton):
+                return v
+            p = p.superview()
+        return self
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def acceptsFirstResponder(self):
+        return True
+
+    def mouseDownCanMoveWindow(self):
+        return False
+
+    @objc.python_method
+    def _y(self, event):
+        return self.convertPoint_fromView_(event.locationInWindow(), None).y
+
+    def mouseDown_(self, event):
+        self.window().makeKeyWindow()
+        self.window().makeFirstResponder_(self)
+        self.ctl.mouse_down(self._y(event), bool(event.modifierFlags() & NSEventModifierFlagShift))
+
+    def mouseDragged_(self, event):
+        self.autoscroll_(event)
+        self.ctl.mouse_dragged(self._y(event))
+
+    @objc.python_method
+    def _key(self, event) -> bool:
+        flags = event.modifierFlags()
+        page = max(1, int(self.visibleRect().size.height // ROW) - 1)
+        return self.ctl.key_down(event.keyCode(), bool(flags & NSEventModifierFlagShift),
+                                 bool(flags & NSEventModifierFlagCommand), page)
+
+    def keyDown_(self, event):
+        if not self._key(event):
+            objc.super(_FixList, self).keyDown_(event)
+
+    def performKeyEquivalent_(self, event):
+        # a menu bar app has no Edit menu, so ⌘A has to be caught here
+        if (event.keyCode() == KEY_A and event.modifierFlags() & NSEventModifierFlagCommand
+                and self.window().firstResponder() == self):
+            return self._key(event)
+        return False
 
 
 def close_all():
@@ -193,16 +350,32 @@ def _place(groups):
 def _list_view(groups, w, fix_of=None, ctl=None):
     """fix_of: issue → its routing_fix suggestion (None: the window only reports)."""
     placed, list_h = _place(groups)
-    doc = _Flipped.alloc().initWithFrame_(NSMakeRect(0, 0, w, list_h))
+    fixing = fix_of is not None
+    doc = (_FixList if fixing else _Flipped).alloc().initWithFrame_(NSMakeRect(0, 0, w, list_h))
     doc.setAutoresizingMask_(NSViewWidthSizable)
+    if fixing:
+        doc.ctl, ctl.view = ctl, doc
+        hl = NSView.alloc().initWithFrame_(NSMakeRect(PAD - 6, 0, w - 2 * PAD + 12, ROW))
+        hl.setWantsLayer_(True)
+        hl.layer().setBackgroundColor_(NSColor.selectedContentBackgroundColor().colorWithAlphaComponent_(0.25).CGColor())
+        hl.layer().setCornerRadius_(5)
+        hl.setAutoresizingMask_(NSViewWidthSizable)
+        hl.setHidden_(True)
+        doc.addSubview_(hl)
+        ctl.highlight = hl
+    first_of_heading = None
     orange, secondary = NSColor.systemOrangeColor(), NSColor.secondaryLabelColor()
     tertiary = NSColor.tertiaryLabelColor()
-    fixing = fix_of is not None
     sx = w - PAD - SUGGEST_W if fixing else w - PAD      # the suggestion column
     tx = sx - (16 if fixing else 0) - TARGET_W            # where it goes now
     for it, y in placed:
         if it[0] == "heading":
             _, heading, n = it
+            if fixing:                     # the previous heading's rows end here
+                if first_of_heading is not None and len(ctl.items) > first_of_heading[1]:
+                    ctl.heads.append(first_of_heading[0])
+                    ctl.sections.append((first_of_heading[1], len(ctl.items)))
+                first_of_heading = (y, len(ctl.items))
             h = _text(heading.upper(), NSMakeRect(PAD, y + 2, w - 2 * PAD - 44, 16), size=11,
                       weight=NSFontWeightBold, color=orange)
             h.setAutoresizingMask_(NSViewWidthSizable)
@@ -248,27 +421,31 @@ def _list_view(groups, w, fix_of=None, ctl=None):
             box = NSButton.alloc().initWithFrame_(NSMakeRect(PAD, y + 3, 18, 18))   # as Tracks with Data
             box.setButtonType_(NSButtonTypeSwitch)
             box.setTitle_("")
-            box.setTarget_(ctl)
-            box.setAction_("toggleRow:")
-            box.setState_(1 if f["target"] else 0)
+            box.setEnabled_(True)
             doc.addSubview_(box)
-            menu = None
-            if not f["target"]:                     # nothing to suggest: Dmitry picks
-                sugg.setHidden_(True)
-                menu = NSPopUpButton.alloc().initWithFrame_pullsDown_(
-                    NSMakeRect(sx - 3, y, SUGGEST_W + 6, 24), False)
-                menu.setControlSize_(NSControlSizeSmall)
-                menu.setFont_(NSFont.systemFontOfSize_(11))
-                menu.addItemsWithTitles_([PICK] + list(f["choices"]))
-                menu.setTarget_(ctl)
-                menu.setAction_("pickGroup:")
-                menu.setTag_(len(ctl.items))
-                menu.setAutoresizingMask_(NSViewMinXMargin)
-                doc.addSubview_(menu)
-            else:
-                sugg.setToolTip_(f.get("why") or "")
-            box.setTag_(len(ctl.items))
+            # every fixable row: a menu set to the suggestion (or "Pick a group…"), every group in it
+            sugg.setHidden_(True)
+            menu = NSPopUpButton.alloc().initWithFrame_pullsDown_(
+                NSMakeRect(sx - 3, y, SUGGEST_W + 6, 24), False)
+            menu.setControlSize_(NSControlSizeSmall)
+            menu.setFont_(NSFont.systemFontOfSize_(11))
+            menu.addItemsWithTitles_([PICK] + list(f.get("menu") or ([f["target"]] if f["target"] else []) + list(f["choices"])))
+            if f["target"]:
+                menu.selectItemWithTitle_(f["target"])
+            menu.setToolTip_(f.get("why") or "")
+            menu.setTarget_(ctl)
+            menu.setAction_("pickGroup:")
+            menu.setTag_(len(ctl.items))
+            menu.setAutoresizingMask_(NSViewMinXMargin)
+            doc.addSubview_(menu)
+            ctl.tops.append(y)
             ctl.items.append({"fix": f, "box": box, "menu": menu, "name": name, "sugg": sugg})
+    if fixing:
+        if first_of_heading is not None and len(ctl.items) > first_of_heading[1]:
+            ctl.heads.append(first_of_heading[0])
+            ctl.sections.append((first_of_heading[1], len(ctl.items)))
+        ctl.picker = Picker(len(ctl.items))
+        ctl.picker.on = [bool(it["fix"]["target"]) for it in ctl.items]   # suggested: ticked
     return doc
 
 
@@ -373,9 +550,22 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         again.setFrame_(NSMakeRect(w - PAD - 90 - 8 - 120, 12, 120, 28))
         again.setAutoresizingMask_(NSViewMinXMargin)
         bg.addSubview_(again)
+    batch_w = 250 if fixes and any(f.get("fixable") for f in fixes) else 0
     status = _text("Save in Cubase first, then Check Again" if recheck else "",
-                   NSMakeRect(PAD, 46, w - 2 * PAD, 16), size=11,
+                   NSMakeRect(PAD, 46, w - 2 * PAD - batch_w, 16), size=11,
                    color=NSColor.tertiaryLabelColor())
+    if batch_w:
+        every = list(dict.fromkeys(g for f in fixes if f.get("fixable") for g in (f.get("menu") or [])))
+        batch = NSPopUpButton.alloc().initWithFrame_pullsDown_(
+            NSMakeRect(w - PAD - batch_w + 6, 41, batch_w - 6, 24), False)
+        batch.setControlSize_(NSControlSizeSmall)
+        batch.setFont_(NSFont.systemFontOfSize_(11))
+        batch.addItemsWithTitles_([SET_TICKED] + sorted(every))
+        batch.setTarget_(ctl)
+        batch.setAction_("setTicked:")
+        batch.setToolTip_("One group for every ticked row")
+        batch.setAutoresizingMask_(NSViewMinXMargin)
+        bg.addSubview_(batch)
     status.setAutoresizingMask_(NSViewWidthSizable)
     bg.addSubview_(status)
     ctl.status = status
@@ -396,7 +586,7 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         ok.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
         bg.addSubview_(ok)
 
-    ctl.count()
+    ctl.refresh()
     _open.append((panel, ctl))
     NSApp.activateIgnoringOtherApps_(True)
     panel.makeKeyAndOrderFront_(None)

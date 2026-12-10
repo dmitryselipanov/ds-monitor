@@ -101,17 +101,26 @@ class _SortController(NSObject):
         return _keys(self, code, shift, command, page)
 
     def sort_(self, sender):
+        if self.running:                            # it's the Stop button while paused
+            import front
+            front.cancel.set()
+            sender.setEnabled_(False)
+            self.status.setStringValue_("Stopping…")
+            return
         ticked = {self.index[k] for k, on in enumerate(self.picker.on) if on}
-        if self.running or not ticked:
+        if not ticked:
             return
         moves = chosen_moves(self.moves, ticked)
         self.running = True
+        self._run_title = str(sender.title())
         sender.setEnabled_(False)
+        import front
+        front.start_run(lambda on: callAfter(self.paused, on))
         for label in self.labels:
             label.setTextColor_(NSColor.labelColor())
             label.setToolTip_(None)
         self.status.setTextColor_(NSColor.secondaryLabelColor())
-        self.status.setStringValue_("Sorting… move the mouse to stop")
+        self.status.setStringValue_("Sorting… move the mouse to pause")
         self.panel.setIgnoresMouseEvents_(True)     # clicks pass through to Cubase
         dw._hand_to_cubase()
 
@@ -127,8 +136,23 @@ class _SortController(NSObject):
 
         threading.Thread(target=work, daemon=True).start()
 
+
+    @objc.python_method
+    def paused(self, on):
+        """front's pause (the mouse moved): the panel takes clicks again and its button is Stop;
+        when the mouse rests, clicks pass through to Cubase again."""
+        if not self.running:
+            return
+        self.panel.setIgnoresMouseEvents_(not on)
+        self.button.setTitle_("Stop" if on else self._run_title)
+        self.button.setEnabled_(on)
+        self.status.setStringValue_("Paused: keep the mouse still to go on, or press Stop" if on
+                                    else "Going on… move the mouse to pause")
+
     @objc.python_method
     def finished(self, r):
+        import front
+        front.end_run()
         self.running = False
         self.panel.setIgnoresMouseEvents_(False)
         meant = {self.moves[i]["name"] for k, i in enumerate(self.index) if self.picker.on[k]}
