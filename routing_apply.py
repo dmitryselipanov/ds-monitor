@@ -366,18 +366,35 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
         note(f"{track} → {target}")
         return "changed"
     finally:
-        try:
-            # a routing list still open takes the first click away from the window (closing the
-            # list unchanged): click the window's title bar for that, then its close button
-            if any(w["kCGWindowNumber"] not in before and w.get("kCGWindowLayer", 0) > 0
-                   and not w.get("kCGWindowName") and w["kCGWindowBounds"]["Height"] >= LIST_MIN_HEIGHT
-                   for w in ui.windows()):
-                ui.click_at(win, win["kCGWindowBounds"]["Width"] / 2, CLOSE_BUTTON[1])
-                time.sleep(0.25)
-            if any(w["kCGWindowNumber"] == win["kCGWindowNumber"] for w in ui.windows()):
-                ui.click_at(win, *CLOSE_BUTTON)
-        except Stop:
-            pass
+        close_settings(ui, cmd, win, before, note)
+
+
+def close_settings(ui, cmd, win, before, note=lambda s: None) -> bool:
+    """Close the Channel Settings window `win`: Edit Channel Settings again (it toggles, like the
+    channel's e button), else its close button. A routing list still open is closed first,
+    unchanged, by a click on the window's title bar. False (and a note) if it stays open."""
+    import cubase_commands
+    is_open = lambda: any(w["kCGWindowNumber"] == win["kCGWindowNumber"] for w in ui.windows())
+    gone = lambda limit: next((True for _ in range(int(limit / 0.05)) if not is_open() or time.sleep(0.05)), False)
+    try:
+        if any(w["kCGWindowNumber"] not in before and w.get("kCGWindowLayer", 0) > 0
+               and not w.get("kCGWindowName") and w["kCGWindowBounds"]["Height"] >= LIST_MIN_HEIGHT
+               for w in ui.windows()):
+            ui.click_at(win, win["kCGWindowBounds"]["Width"] / 2, CLOSE_BUTTON[1])
+            time.sleep(0.25)
+        if not is_open():
+            return True
+        cmd.run(cubase_commands.CHANNEL_SETTINGS, wait=0)
+        if gone(1.0):
+            return True
+        ui.click_at(win, *CLOSE_BUTTON)
+        if gone(0.8):
+            return True
+    except Stop as e:
+        note(f"Channel Settings left open: {e}")
+        return False
+    note("Channel Settings left open (neither the command nor its close button closed it)")
+    return False
 
 
 def fix(fixes: list[dict], note=lambda s: None) -> dict:

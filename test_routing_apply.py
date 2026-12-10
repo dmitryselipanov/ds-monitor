@@ -127,15 +127,16 @@ class FakeCommands:
 
 
 class RemoteCommands(FakeCommands):
-    """Generic Remote set up: CC 5 (Edit Channel Settings) opens the window."""
+    """Generic Remote set up: CC 5 (Edit Channel Settings) opens the window, and closes it
+    when it's open (toggle) unless `toggles` is False."""
 
-    def __init__(self, ui):
-        self.ui = ui
+    def __init__(self, ui, toggles=True):
+        self.ui, self.toggles = ui, toggles
 
     def run(self, name, wait=0):
         import cubase_commands
         if name == cubase_commands.CHANNEL_SETTINGS:
-            self.ui.open = True
+            self.ui.open = not self.ui.open if self.toggles else True
 
 
 class FixOneTests(unittest.TestCase):
@@ -149,7 +150,28 @@ class FixOneTests(unittest.TestCase):
     def test_opens_channel_settings_by_command_not_keystroke(self):
         ui = FakeCubase()
         ui.shortcut = lambda *k: self.fail("no keystroke when the command works")
+        ui.click_at = lambda w, x, y: (w is ui.lst) or self.fail("closed by the command, not a click")
         self.assertEqual(self.run_fix(ui, cmd=RemoteCommands(ui)), "changed")
+        self.assertFalse(ui.open)
+
+    def test_close_button_when_the_command_doesnt_close_it(self):
+        ui = FakeCubase()
+        self.assertEqual(self.run_fix(ui, cmd=RemoteCommands(ui, toggles=False)), "changed")
+        self.assertFalse(ui.open)
+        self.assertIn((193, 14, 14), ui.clicks)
+
+    def test_says_so_when_it_stays_open(self):
+        from unittest import mock
+        import cubase_commands
+        from routing_apply import fix_one
+        ui, notes = FakeCubase(), []
+        real = ui.click_at
+        ui.click_at = lambda w, x, y: None if w is ui.win and (x, y) == (14, 14) else real(w, x, y)
+        with mock.patch.object(cubase_commands, "write_presets"):
+            fix_one(ui, RemoteCommands(ui, toggles=False), "Sketch Piano I", "12m_SYNTH PADS HIGH DRY",
+                    "Stereo Out", notes.append)
+        self.assertTrue(ui.open)
+        self.assertTrue(any("left open" in n for n in notes))
 
     def test_changes_the_output_and_closes_the_window(self):
         ui = FakeCubase()
