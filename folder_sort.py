@@ -293,15 +293,18 @@ def closed_on_screen(rs: list[dict], paths) -> list[tuple]:
     return out
 
 
-def finish(ui, cmd, hidden, paths, check=(), note=lambda text: None) -> str:
+def finish(ui, cmd, hidden, paths, check=(), note=lambda text: None, folders=()) -> str:
     """The view every sort ends with, whatever happened before: what was hidden for a folder's
     turn shown again, everything folded, `paths` (and their parents) open, and disabled tracks,
     group and FX channels hidden (exactly Dmitry's Hide_Unhide disabled tracks preset), so the
     open folders show the instrument and audio tracks in use. The Open and Show presets are
     written together and only once Cubase has applied the show-again: Cubase reads a preset
     file when the command arrives, so rewriting one straight after its command (as before)
-    could leave the folders closed. `check`: folders that must read open afterwards; done
-    again, slower, if one doesn't. Returns a problem to report, or ""."""
+    could leave the folders closed. Then every folder of the template (`folders`: names) is
+    shown again: Cubase's "disabled" filter also takes a folder whose tracks are all disabled
+    (4m42: WW), and the folders stay in view, closed unless they hold tracks with data.
+    `check`: folders that must read open afterwards; done again, slower, if one doesn't.
+    Returns a problem to report, or ""."""
     names = sorted({part for p in paths for part in p})
 
     def look(fn, default=None):
@@ -332,6 +335,11 @@ def finish(ui, cmd, hidden, paths, check=(), note=lambda text: None) -> str:
                 cmd.run(cubase_commands.OPEN, wait=0.1 * slow)
             cmd.run(cubase_commands.SHOW, wait=0)
             settle(before, 0.35 * slow, 1.5 * slow)
+            if folders:                  # every folder in view, its tracks as they are
+                time.sleep(0.25 * slow)  # the Show preset above read before it's rewritten
+                cubase_commands.write_presets(open_names=names, show_names=sorted(set(folders)))
+                cmd.run(cubase_commands.SHOW, wait=0)
+                settle(look(ui.signature), 0.35 * slow, 1.0 * slow)
         except Exception as e:
             problem = f"Couldn't set the view ({e}): Show All Tracks in Cubase."
             continue
@@ -360,18 +368,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
     dropped: set[str] = set()            # tracks a drag let go of (a pause may cut its check)
     tracks = (project or {}).get("tracks", [])
     never = {t["name"] for t in tracks if t.get("hidden")}   # hidden somewhere: leave as is
-    was_open: set[tuple] = set()             # open on screen before the sort: open again after
     try:
-        if cmd:
-            known = {tuple(track_list.match_key(n) for n in f["path"]): f["path"]
-                     for f in (project or {}).get("folders", [])}
-            try:
-                for p in open_on_screen(ui.rows(0)):
-                    k = tuple(track_list.match_key(n) for n in p)
-                    if k in known:
-                        was_open.add(known[k])
-            except front.Resumed:
-                pass
         by_dest: dict[tuple, list] = {}
         if cmd:
             # every planned track, on screen or not: each folder's turn brings its own into view
@@ -554,12 +551,13 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
         out["stopped"] = str(e)
     finally:
         if cmd:
-            # always the same ending, stopped or not: folders with data, those open before the
-            # sort and those the tracks went to open, inactive tracks and channels hidden
+            # always the same ending, stopped or not: every folder shown, those with data and
+            # those the tracks went to open, the rest closed, inactive tracks and channels hidden
             dest_of = {m["name"]: m["dest"] for m in moves if m["dest"]}
             check = set(open_after) | {dest_of[n] for n in out["moved"] if n in dest_of}
             check |= {p[:i] for p in check for i in range(1, len(p))}
-            problem = finish(ui, cmd, hidden, check | was_open, check, note)
+            every = [f["path"][-1] for f in (project or {}).get("folders", [])]
+            problem = finish(ui, cmd, hidden, check, check, note, folders=every)
             if problem:
                 out["stopped"] = (out["stopped"] + " " if out["stopped"] else "") + problem
     return out

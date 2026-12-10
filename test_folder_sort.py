@@ -17,12 +17,13 @@ class FakeCubase:
         self.tracks = [{"name": n, "path": p, "hidden": False} for n, p in inside] + \
                       [{"name": n, "path": None, "hidden": False} for n in loose]
         self.screen, self.selected, self.presets = screen, [], {}
+        self.hidden_folders = set()
 
     # what Cubase shows
     def _all_rows(self):
         out = []
         for f in sorted(self.folders):
-            if all(self.folders.get(f[:i]) for i in range(1, len(f))):
+            if f not in self.hidden_folders and all(self.folders.get(f[:i]) for i in range(1, len(f))):
                 out.append({"name": f[-1], "folder": True, "level": len(f) - 1, "path": f,
                             "y": len(out)})
                 if self.folders[f]:
@@ -79,6 +80,9 @@ class FakeCubase:
                     t["hidden"] = True
                 elif t["name"] in p.get("show_names", ()):
                     t["hidden"] = False
+            for f in list(self.hidden_folders):
+                if f[-1] in p.get("show_names", ()):
+                    self.hidden_folders.discard(f)
 
 
 SD = "SYNTHETICS & DESIGN"
@@ -257,9 +261,9 @@ class EndingTests(unittest.TestCase):
         self.t, self.ui = t, t.ui
         self.data = {("STRINGS", "S+A PRIM")}
 
-    def assert_view(self, out_of_the_way=()):
+    def assert_view(self):
         ui = self.ui
-        for p in [("STRINGS",), ("STRINGS", "S+A PRIM"), (SD,), PAD, ("BAND",), *out_of_the_way]:
+        for p in [("STRINGS",), ("STRINGS", "S+A PRIM"), (SD,), PAD, ("BAND",)]:
             self.assertTrue(ui.folders[p], p)
         hidden = {t["name"] for t in ui.tracks if t["hidden"]}
         self.assertTrue({f"Zebra {i}" for i in range(10)} <= hidden)
@@ -283,12 +287,26 @@ class EndingTests(unittest.TestCase):
         self.assertTrue(self.ui.folders[("STRINGS", "S+A PRIM")])
         self.assertFalse(hidden & ({"BG 1"} | {f"Pad {i}" for i in range(5)}))
 
-    def test_folders_open_before_stay_open(self):
-        self.ui.folders = {f: f in {(SD,), (SD, "SYNTH BASS")} for f in FOLDERS}
-        self.ui.screen = 40                         # all of it on screen
-        self.ui.tracks.append({"name": "Serum Bass", "path": (SD, "SYNTH BASS"), "hidden": False})
+    def test_every_folder_stays_in_view_closed_unless_it_has_data(self):
+        """Cubase's disabled filter hides a folder whose tracks are all disabled (4m42: WW)."""
+        ui = self.ui
+        ui.screen = 60
+        ww = ("WW",)
+        ui.folders[ww] = True                       # open before the sort
+        ui.tracks.append({"name": "Flute 1", "path": ww, "hidden": False, "disabled": True})
+        self.t.project["folders"].append({"path": ww})
+        real = ui.run
+        def run(name, wait=0):
+            real(name, wait)
+            if name == cc.SHOW and ui.presets.get("hide_inactive"):
+                ui.hidden_folders.add(ww)
+        ui.run = run
         self.t.run_sort(open_after=self.data)
-        self.assert_view(out_of_the_way=[(SD, "SYNTH BASS")])
+        names = [r["name"] for r in ui.rows()]
+        self.assertIn("WW", names)                   # in view
+        self.assertFalse(ui.folders[ww])             # closed: no data
+        self.assertNotIn("Flute 1", names)
+        self.assert_view()
 
     def test_open_and_hide_presets_are_one_write(self):
         """Cubase reads a preset when its command arrives: Open and the last Show must not be
@@ -301,9 +319,11 @@ class EndingTests(unittest.TestCase):
         self.ui.run = run
         self.t.run_sort(open_after=self.data)
         last_open = max(i for i, (n, _) in enumerate(seen) if n == cc.OPEN)
-        self.assertEqual(seen[-1][0], cc.SHOW)
-        self.assertIs(seen[-1][1].get("hide_inactive"), True)
-        self.assertEqual(seen[last_open][1], seen[-1][1])
+        hide = next(i for i in range(last_open, len(seen)) if seen[i][0] == cc.SHOW)
+        self.assertIs(seen[hide][1].get("hide_inactive"), True)
+        self.assertEqual(seen[last_open][1], seen[hide][1])
+        self.assertEqual(seen[-1][0], cc.SHOW)          # then every folder shown again
+        self.assertIn("BAND", seen[-1][1].get("show_names", ()))
         self.assert_view()
 
     def test_done_again_when_cubase_missed_the_open(self):
