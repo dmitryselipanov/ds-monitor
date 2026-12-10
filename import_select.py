@@ -29,6 +29,8 @@ from pathlib import Path
 import AppKit
 import objc
 import Quartz
+
+import front
 from Foundation import NSURL, NSBundle
 
 # Vision is loaded straight from macOS, so no extra Python package is needed.
@@ -588,13 +590,8 @@ class Cubase:
         return w
 
     def _activate(self):
-        pid = self._window()["kCGWindowOwnerPID"]
-        app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
-        app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
-        for _ in range(80):
-            time.sleep(0.025)
-            if self._front() == pid:
-                return
+        if front.bring_to_front(self._window()["kCGWindowOwnerPID"]):
+            return
         raise Stop("Couldn't bring Cubase to the front. Click the dialog, then try again.")
 
     @staticmethod
@@ -617,8 +614,7 @@ class Cubase:
             if abs(x - self.mouse[0]) > 12 or abs(y - self.mouse[1]) > 12:
                 raise Stop("Stopped because the mouse was moved.")
         w = self._window()
-        if self._front() != w["kCGWindowOwnerPID"]:
-            raise Stop("Stopped because Cubase is no longer in front.")
+        front.keep_front(self, w["kCGWindowOwnerPID"], Stop)      # brings Cubase back if it slipped
         return w
 
     def _grab(self):

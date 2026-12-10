@@ -12,7 +12,9 @@ regions each has. Tracks whose parts are all muted are listed separately at the 
 
 **Select in Cubase.** Tick tracks in the panel and press the button while the Import Tracks from Project
 track list is open. DS Monitor types each name into the dialog's search box and ticks that
-row. Move the mouse to stop (not Esc: that cancels Cubase's dialog). It never presses
+row. Move the mouse to stop (not Esc: that cancels Cubase's dialog). If Cubase loses the
+front while it works (a notification, a click on a panel), it's brought back and the work
+goes on, up to five times a run (`front.py`; also for Sort into Folders and Fix Outputs). It never presses
 Return or OK. A name on several rows: the row that fits the panel's track (its place
 among same-named tracks in the export, its audio/MIDI icon, or its synth/sampling folder);
 when nothing settles it, every row of that name is ticked, to sort out afterwards. Names it

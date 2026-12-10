@@ -184,14 +184,9 @@ class Cubase:
         return w
 
     def _activate(self):
-        import AppKit
-        app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.pid)
-        app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
-        for _ in range(80):
-            time.sleep(0.025)
-            if self._front() == self.pid:
-                return
-        raise Stop("Couldn't bring Cubase to the front.")
+        import front
+        if not front.bring_to_front(self.pid):
+            raise Stop("Couldn't bring Cubase to the front.")
 
     def _front(self):
         Q = self.Q
@@ -209,8 +204,8 @@ class Cubase:
             x, y = self._pointer()
             if abs(x - self.mouse[0]) > 12 or abs(y - self.mouse[1]) > 12:
                 raise Stop("Stopped because the mouse was moved.")
-        if self._front() != self.pid:
-            raise Stop("Stopped because Cubase is no longer in front.")
+        import front
+        front.keep_front(self, self.pid, Stop)          # brings Cubase back if it slipped
 
     def wait_window(self, test, seconds=2.5) -> dict | None:
         end = time.time() + seconds
