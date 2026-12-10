@@ -139,5 +139,28 @@ class TemplateFolderTests(unittest.TestCase):
         self.assertEqual([m["name"] for m in moves], ["Piano Plucky", "CP Vibes"])   # Vibes re-routed
 
 
+class SameFamilyTests(unittest.TestCase):
+    """4m42 --why: the D2 kit (not in the template) in PERC › ETHNIC PERC › DMG 2 sends to
+    ORCHESTRAL's groups: same family, stays. CP Celeste re-routed to WW SHORTS and the new
+    pianos to 06a: another family, they move."""
+
+    def test_only_tracks_sent_to_another_family_move(self):
+        orch, cp, dmg = ("PERC", "ORCHESTRAL"), ("PERC", "ORCHESTRAL", "CINEPERC"), ("PERC", "ETHNIC PERC", "DMG 2")
+        pn = ("HARP & PIANO", "PIANO")
+        tracks = [{"name": n, "path": p, "at": i, "group": g} for i, (n, p, g) in enumerate([
+            ("D2 Cassa-BDrum", dmg, "03a_BASS DRUMS DRY"), ("D2 Trash Can-Lid", dmg, "03e_METALS LOW DRY"),
+            ("CP Celeste", cp, "01d_WW SHORTS DRY"), ("Piano Plucky", cp, "06a_PIANO DRY"),
+            ("03a_BASS DRUMS DRY", orch, None), ("03e_METALS LOW DRY", orch, None),
+            ("03h_LOW TUNED ORCH PERC DRY", cp, None),
+            ("01d_WW SHORTS DRY", ("WW",), None), ("06a_PIANO DRY", pn, None)])]
+        folders = [{"path": p, "at": 0, "end": 99} for p in
+                   [("WW",), ("PERC",), orch, cp, ("PERC", "ETHNIC PERC"), dmg, ("HARP & PIANO",), pn]]
+        routes = {"CP Celeste": ["03h_LOW TUNED ORCH PERC DRY"]}
+        where = {"CP Celeste": [list(cp)]}
+        moves = plan({"folders": folders, "tracks": tracks}, routes, where)
+        self.assertEqual([(m["name"], m["dest"]) for m in moves],
+                         [("CP Celeste", ("WW",)), ("Piano Plucky", pn)])
+
+
 if __name__ == "__main__":
     unittest.main()

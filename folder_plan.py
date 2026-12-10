@@ -210,9 +210,14 @@ def _misfiled(t, section, family, template, where=None) -> dict | None:
     m = SECTION.match(g)
     if not m:
         return None
+    # within its family it stays: library folders (PERC › ETHNIC PERC › DMG 2) send to the
+    # family's section groups (03a … in PERC › ORCHESTRAL) on purpose. Only a track sent to
+    # another family's group (a piano track in a percussion folder) is in the wrong folder.
     dest = section.get(m.group(1) + m.group(2)) if m.group(2) else family.get(m.group(1))
     if not dest or src[:len(dest)] == dest:
         return None                      # no folder for it, or already in it
+    if src[0] == dest[0]:
+        return None                      # same top folder (family): where you keep it
     return {"name": name, "at": t["at"], "group": g, "dest": dest, "src": src,
             "why": f"{g}, now in {' › '.join(src)}"}
 
