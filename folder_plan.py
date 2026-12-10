@@ -134,14 +134,18 @@ def data_folders(project: dict, rows: list[dict]) -> set[tuple]:
     return out
 
 
-def plan(project: dict, template: dict | None = None) -> list[dict]:
+def plan(project: dict, template: dict | None = None, where: dict | None = None) -> list[dict]:
     """The loose tracks below the folders, in list order, each with "dest" (a folder path, or
     None to leave it) and "why", "src" None. With `template` (cpr_routing.template_records:
     {name: its outputs in the template}): also the tracks inside a folder whose output now
     points to a group another folder holds (re-routed while working: a percussion track sent
     to the piano group), with "src" = the folder they're in. Only tracks whose output differs
     from the template's track of that name, or that the template hasn't got, so the
-    template's own routing (audited, some of it across folders on purpose) is left alone."""
+    template's own routing (audited, some of it across folders on purpose) is left alone.
+    where (template_where: {name: the folders the template keeps it in}): a track in a folder
+    where the template keeps one of that name counts only if the template's routing of it is
+    known and differs (disabled template tracks have no output records); any other track counts
+    whenever its output belongs to another folder (new tracks made inside a folder)."""
     folders, tracks = project["folders"], project["tracks"]
     if not folders:
         return []
@@ -162,7 +166,7 @@ def plan(project: dict, template: dict | None = None) -> list[dict]:
     out = []
     for t in tracks:
         if t["path"] and template is not None:
-            m = _misfiled(t, section, family, template)
+            m = _misfiled(t, section, family, template, where)
             if m:
                 out.append(m)
             continue
@@ -190,14 +194,18 @@ def plan(project: dict, template: dict | None = None) -> list[dict]:
     return out
 
 
-def _misfiled(t, section, family, template) -> dict | None:
-    """A track inside a folder, re-routed since the template to a group held by another folder:
-    its move, else None."""
+def _misfiled(t, section, family, template, where=None) -> dict | None:
+    """A track inside a folder whose output is a group held by another folder, not as the
+    template has it: its move, else None."""
     name, g, src = t["name"], t["group"], t["path"]
     if (t.get("hidden") or not g or SECTION.match(name) or NOT_MUSIC.match(name)
             or cr.UTILITY_TRACK.match(name.strip())):
         return None
-    if g in set(x for x in template.get(name, []) if x):
+    routes = set(x for x in template.get(name, []) if x)
+    at_home = where is not None and list(src) in where.get(name, [])
+    if at_home and (not routes or g in routes):
+        return None                      # the template's track where the template keeps it
+    if where is None and g in routes:
         return None                      # routed as in the template
     m = SECTION.match(g)
     if not m:
@@ -210,7 +218,32 @@ def _misfiled(t, section, family, template) -> dict | None:
 
 
 _ready: dict = {}        # (path, mtime) → plan, worked out ahead (DS Monitor does it on save)
-template_source = None   # () → cpr_routing.template_records of the template (monitor.py sets it)
+template_file = None     # () → the template's path (monitor.py sets it: routing_template)
+WHERE_CACHE = cr.TEMPLATE_CACHE.with_name("template-folders.json")
+
+
+def template_where(template: Path) -> dict[str, list[list[str]]]:
+    """{track name: the folders (paths) the template keeps a track of that name in}, cached
+    until the template changes. The template is only read."""
+    import json
+    st = template.stat()
+    key = [1, str(template), st.st_size, st.st_mtime_ns]
+    try:
+        cached = json.loads(WHERE_CACHE.read_text())
+        if cached.get("key") == key:
+            return cached["where"]
+    except Exception:
+        pass
+    out: dict[str, list] = {}
+    for t in read(template.read_bytes())["tracks"]:
+        if t["path"] and list(t["path"]) not in out.setdefault(t["name"], []):
+            out[t["name"]].append(list(t["path"]))
+    try:
+        WHERE_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        WHERE_CACHE.write_text(json.dumps({"key": key, "where": out}))
+    except Exception:
+        pass
+    return out
 
 
 def default_template() -> Path:
@@ -228,13 +261,15 @@ def default_template() -> Path:
 
 
 def _template():
+    """(template routing, template folders), or (None, None) without the template."""
     try:
-        if template_source:
-            return template_source()
-        t = default_template()
-        return cr.template_records(t) if t.exists() else None
-    except Exception:
-        return None                      # no template: loose tracks only
+        t = template_file() if template_file else default_template()
+        if not t.exists():
+            return None, None
+        return cr.template_records(t), template_where(t)
+    except Exception as e:
+        print(f"[sort] template: {e}")
+        return None, None                # no template: loose tracks only
 
 
 def summary(moves: list[dict]) -> str:
@@ -247,10 +282,10 @@ def summary(moves: list[dict]) -> str:
 def plan_for(cpr: Path) -> list[dict]:
     """The plan for a saved project; instant if prepare() already did it for this save."""
     cpr = Path(cpr)
-    tmpl = _template()
+    tmpl, where = _template()
     key = (str(cpr), cpr.stat().st_mtime_ns, tmpl is not None)
     if key not in _ready:
-        moves = plan(read(cpr.read_bytes()), tmpl)
+        moves = plan(read(cpr.read_bytes()), tmpl, where)
         if tmpl is None:
             print(f"[sort] {cpr.name}: template not found, tracks in the wrong folder not looked for")
         _ready.clear()                   # keep only the latest

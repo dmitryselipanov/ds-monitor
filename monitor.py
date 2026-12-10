@@ -498,7 +498,7 @@ def template_routes() -> dict | None:
 
 try:
     import folder_plan as _folder_plan
-    _folder_plan.template_source = template_routes
+    _folder_plan.template_file = lambda: routing_template()
 except Exception as _e:                      # Sort then plans loose tracks only
     print(f"[sort] folder_plan: {_e}")
 

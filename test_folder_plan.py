@@ -119,5 +119,25 @@ class CinePercTests(unittest.TestCase):
                          [("Piano Plucky", pn, cp), ("Piano Gongs", pn, cp)])
 
 
+class TemplateFolderTests(unittest.TestCase):
+    """4m42: CP Celeste (disabled, no output record in the template) and the D2 kit, kept by
+    the template in DMG 2 though routed to ORCHESTRAL's groups, stay; the new pianos move."""
+
+    def test_template_tracks_where_the_template_keeps_them_stay(self):
+        cp, pn, dmg = ("PERC", "ORCHESTRAL", "CINEPERC"), ("HARP & PIANO", "PIANO"), ("PERC", "ETHNIC PERC", "DMG 2")
+        tracks = [{"name": n, "path": p, "at": i, "group": g} for i, (n, p, g) in enumerate([
+            ("CP Celeste", cp, "01d_WW SHORTS DRY"), ("Piano Plucky", cp, "06a_PIANO DRY"),
+            ("D2 Cassa-BDrum", dmg, "03a_BASS DRUMS DRY"), ("CP Vibes", cp, "06a_PIANO DRY"),
+            ("01d_WW SHORTS DRY", ("WW",), None), ("03a_BASS DRUMS DRY", ("PERC", "ORCHESTRAL"), None),
+            ("06a_PIANO DRY", pn, None)])]
+        folders = [{"path": p, "at": 0, "end": 99} for p in
+                   [("WW",), ("PERC",), ("PERC", "ORCHESTRAL"), cp, ("PERC", "ETHNIC PERC"), dmg,
+                    ("HARP & PIANO",), pn]]
+        routes = {"D2 Cassa-BDrum": ["03a_BASS DRUMS DRY"], "CP Vibes": ["03c_PERC TUNED DRY"]}
+        where = {"CP Celeste": [list(cp)], "D2 Cassa-BDrum": [list(dmg)], "CP Vibes": [list(cp)]}
+        moves = plan({"folders": folders, "tracks": tracks}, routes, where)
+        self.assertEqual([m["name"] for m in moves], ["Piano Plucky", "CP Vibes"])   # Vibes re-routed
+
+
 if __name__ == "__main__":
     unittest.main()
