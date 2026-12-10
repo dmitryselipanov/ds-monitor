@@ -126,13 +126,30 @@ class FakeCommands:
         self.ran = name
 
 
+class RemoteCommands(FakeCommands):
+    """Generic Remote set up: CC 5 (Edit Channel Settings) opens the window."""
+
+    def __init__(self, ui):
+        self.ui = ui
+
+    def run(self, name, wait=0):
+        import cubase_commands
+        if name == cubase_commands.CHANNEL_SETTINGS:
+            self.ui.open = True
+
+
 class FixOneTests(unittest.TestCase):
-    def run_fix(self, ui, target="12m_SYNTH PADS HIGH DRY", now="Stereo Out"):
+    def run_fix(self, ui, target="12m_SYNTH PADS HIGH DRY", now="Stereo Out", cmd=None):
         from unittest import mock
         import cubase_commands
         from routing_apply import fix_one
         with mock.patch.object(cubase_commands, "write_presets"):
-            return fix_one(ui, FakeCommands(), "Sketch Piano I", target, now)
+            return fix_one(ui, cmd or FakeCommands(), "Sketch Piano I", target, now)
+
+    def test_opens_channel_settings_by_command_not_keystroke(self):
+        ui = FakeCubase()
+        ui.shortcut = lambda *k: self.fail("no keystroke when the command works")
+        self.assertEqual(self.run_fix(ui, cmd=RemoteCommands(ui)), "changed")
 
     def test_changes_the_output_and_closes_the_window(self):
         ui = FakeCubase()

@@ -4,7 +4,8 @@ Per track, through its Channel Settings window (diagnose_channel_ocr.py's pictur
 2026-12-10: a window titled "Channel Settings : <track> [stereo]", the output field at the top
 right of the arrow, and a routing list that opens as a window of its own with a search box):
   1. select the track by name (the DS Sort "Select" command: no clicking in the track list)
-  2. open its Channel Settings with Dmitry's shortcut (⌥E, Edit Channel Settings)
+  2. open its Channel Settings: Cubase's Edit Channel Settings over the DS Commands MIDI port
+     (cubase_commands CC 5), else Dmitry's shortcut ⌥E
   3. check the window's title names the track, and its output field shows the output Check
      Routing reported (another track of the same name would show something else: left alone)
   4. click the output field, click the list's search box, type the group's name
@@ -304,10 +305,15 @@ def fix_one(ui, cmd, track: str, target: str, now: str | None, note=lambda s: No
     if win is None:
         cubase_commands.write_presets(select_names=[track])
         cmd.run(cubase_commands.SELECT, wait=0.35)
-        for _ in range(2):                       # once more if Cubase missed the shortcut
+        # Cubase's Edit Channel Settings over the DS Commands port (no keystroke, no focus
+        # needed); ⌥E only if that isn't set up (the remote file not re-imported yet)
+        cmd.run(cubase_commands.CHANNEL_SETTINGS, wait=0)
+        win = ui.wait_window(mine, 1.5)
+        for _ in range(0 if win else 2):
             ui.shortcut(*OPEN_KEY)
             win = ui.wait_window(mine)
             if win is not None:
+                note("opened with ⌥E: re-import the Generic Remote file to skip the keystroke")
                 break
     if win is None:
         raise Skip("its Channel Settings didn't open (is ⌥E still Edit Channel Settings?)")

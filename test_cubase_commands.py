@@ -55,5 +55,36 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(actions, [cc.PREFIX + n for n in cc.COMMANDS])
 
 
+class ChannelSettingsCommandTests(unittest.TestCase):
+    XML = """<?xml version="1.0" encoding="utf-8"?>
+<KeyCommands><list name="Categories" type="list">
+ <item><string name="Name" value="Edit"/><list name="Commands" type="list">
+  <item><string name="Name" value="Undo"/><string name="Key" value="Cmd+Z"/></item>
+ </list></item>
+ <item><string name="Name" value="Mixer"/><list name="Commands" type="list">
+  <item><string name="Name" value="Edit Channel Settings"/><string name="Key" value="Option+E"/></item>
+ </list></item>
+</list></KeyCommands>"""
+
+    def test_finds_the_command_on_option_e(self):
+        import tempfile
+        from pathlib import Path
+        import cubase_commands as cc
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "Key Commands.xml"
+            p.write_text(self.XML, encoding="utf-8")
+            self.assertEqual(cc.find_command(path=p), ("Mixer", "Edit Channel Settings"))
+            p.write_text(self.XML.replace("Option+E", "Cmd+K"), encoding="utf-8")
+            self.assertEqual(cc.find_command(path=p), ("Mixer", "Edit Channel Settings"))   # by name
+            self.assertIsNone(cc.find_command(path=Path(d) / "missing.xml"))
+
+    def test_remote_file_gets_cc_5(self):
+        import cubase_commands as cc
+        x = cc.remote_xml(("Mixer", "Edit Channel Settings"))
+        self.assertIn("<addr>5</addr>", x)
+        self.assertIn("<category>Mixer</category><action>Edit Channel Settings</action>", x)
+        self.assertNotIn("<addr>5</addr>", cc.remote_xml())
+
+
 if __name__ == "__main__":
     unittest.main()

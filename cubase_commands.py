@@ -28,6 +28,43 @@ PREFIX = "DS Sort - "
 FOLD_ALL, SHOW, OPEN, SELECT = "Fold All", "Show", "Open", "Select"
 COMMANDS = {FOLD_ALL: 1, SHOW: 2, OPEN: 3, SELECT: 4}      # preset → CC number
 
+# Cubase commands of its own (not presets) on the same device: Edit Channel Settings opens the
+# selected track's Channel Settings window without a keystroke, whatever window has the focus
+# (routing_apply). Its category and name are read from Dmitry's Key Commands file: the command
+# on ⌥E. Only read, never written (the vault's rule: never load or save Key Commands).
+CHANNEL_SETTINGS = "Channel Settings"
+CUBASE_COMMANDS = {CHANNEL_SETTINGS: 5}
+KEY_COMMANDS = Path.home() / "Library/Preferences/Cubase 15/Key Commands.xml"
+CHANNEL_SETTINGS_KEYS = ("option+e", "alt+e")
+CHANNEL_SETTINGS_NAME = "Edit Channel Settings"
+
+
+def find_command(keys=CHANNEL_SETTINGS_KEYS, name=CHANNEL_SETTINGS_NAME,
+                 path: Path = KEY_COMMANDS) -> tuple[str, str] | None:
+    """(category, command) bound to one of `keys` in Cubase's Key Commands file, else the one
+    called `name`; None if neither is there."""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    by_key = by_name = None
+    for cat in root.iter("item"):
+        cname = next((c.get("value") for c in cat if c.tag == "string" and c.get("name") == "Name"), None)
+        cmds = next((c for c in cat if c.tag == "list" and c.get("name") == "Commands"), None)
+        if cname is None or cmds is None:
+            continue
+        for cmd in cmds:
+            n = next((c.get("value") for c in cmd if c.tag == "string" and c.get("name") == "Name"), None)
+            ks = [c.get("value", "") for c in cmd if c.tag == "string" and c.get("name") == "Key"]
+            for lst in (c for c in cmd if c.tag == "list" and c.get("name") == "Key"):
+                ks += [i.get("value", "") for i in lst]
+            if n and any(k.lower().replace(" ", "") in keys for k in ks):
+                by_key = by_key or (cname, n)
+            if n == name:
+                by_name = by_name or (cname, n)
+    return by_key or by_name
+
 # Project Logical Editor codes, read from Cubase 15 presets (factory and Dmitry's own)
 OPEN_FOLDER, VISIBILITY, SELECTION = 331, 343, 332      # track operation functions
 TRACK_OP = 4012
@@ -99,14 +136,19 @@ def installed(folder: Path = PRESET_DIR) -> bool:
     return all(preset_path(n, folder).exists() for n in COMMANDS)
 
 
-def remote_xml() -> str:
-    """The Generic Remote file to import: one CC per DS Sort preset, channel 16."""
+def remote_xml(channel_settings: tuple[str, str] | None = None) -> str:
+    """The Generic Remote file to import: one CC per DS Sort preset, channel 16, and CC 5 for
+    Edit Channel Settings (channel_settings: its (category, command), from find_command)."""
+    from xml.sax.saxutils import escape
+    cmds = [(n, cc, "Process Project Logical Editor", PREFIX + n) for n, cc in COMMANDS.items()]
+    if channel_settings:
+        cmds.append((CHANNEL_SETTINGS, CUBASE_COMMANDS[CHANNEL_SETTINGS], *channel_settings))
     ctrls = "".join(f"<ctrl><name>{PREFIX}{n}</name><stat>176</stat><chan>{CHANNEL}</chan>"
                     f"<addr>{cc}</addr><max>127</max><flags>1</flags></ctrl>\n"
-                    for n, cc in COMMANDS.items())
-    entries = "".join(f'<entry ctrl="{PREFIX}{n}">\n<command><category>Process Project Logical '
-                      f"Editor</category><action>{PREFIX}{n}</action><flags>1</flags></command>\n"
-                      f"</entry>\n" for n in COMMANDS)
+                    for n, cc, _, _ in cmds)
+    entries = "".join(f'<entry ctrl="{PREFIX}{n}">\n<command><category>{escape(cat)}</category>'
+                      f"<action>{escape(act)}</action><flags>1</flags></command>\n"
+                      f"</entry>\n" for n, _, cat, act in cmds)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<remotedescription version="1.1">\n'
             f'<ctrltable name="Standard MIDI">\n{ctrls}</ctrltable>\n'
             f'<bank name="DS Monitor">\n{entries}</bank>\n</remotedescription>\n')
@@ -125,7 +167,7 @@ class Commands:
         self.out.open_port(i)
 
     def run(self, name: str, wait: float = 0.6):
-        cc = COMMANDS[name]
+        cc = {**COMMANDS, **CUBASE_COMMANDS}[name]
         self.out.send_message([0xB0 | CHANNEL, cc, 127])
         time.sleep(0.02)
         self.out.send_message([0xB0 | CHANNEL, cc, 0])
@@ -140,6 +182,11 @@ if __name__ == "__main__":
     if "--install" in sys.argv:
         write_presets()
         print(f"Wrote {', '.join(PREFIX + n for n in COMMANDS)} in {PRESET_DIR}")
+    found = find_command()
     out = Path(__file__).with_name("DS Monitor Commands (Generic Remote).xml")
-    out.write_text(remote_xml(), encoding="utf-8")
+    out.write_text(remote_xml(found), encoding="utf-8")
     print(f"Generic Remote file: {out}")
+    if found:
+        print(f"CC 5 runs Cubase's \"{found[1]}\" ({found[0]}), the command on ⌥E.")
+    else:
+        print(f"Couldn't find the command on ⌥E in {KEY_COMMANDS}: CC 5 left out.")

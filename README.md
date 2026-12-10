@@ -135,6 +135,10 @@ One-time setup (done 2026-12-01):
    `DS Monitor Commands (Generic Remote).xml`; Studio Setup › + › Generic Remote › Import
    that file, MIDI Input `DS Commands`, Output Not Connected.
 4. Restart Cubase (it lists preset files at startup; their contents can change later).
+5. (2026-12-10, for fixing outputs) `python3 cubase_commands.py` writes the remote file again
+   with CC 5 = the Cubase command on ⌥E (read from `Key Commands.xml`, which is only read:
+   *Edit Channel Settings*); Studio Setup › the DS Monitor Generic Remote › **Import** it again.
+   Routing fixes then open Channel Settings without a keystroke; until then they send ⌥E.
 
 ## Cue stages from your work
 
