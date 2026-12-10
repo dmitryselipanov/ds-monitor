@@ -376,6 +376,9 @@ def _list_view(moves, w, ctl):
             ctl.index.append(x)
     ctl.picker = Picker(len(ctl.boxes))
     ctl.picker.set_all(True)
+    for k, i in enumerate(ctl.index):    # template tracks re-routed: maybe a slip, so unticked
+        if moves[i].get("ask"):
+            ctl.picker.on[k] = False
     return doc, y + 16
 
 

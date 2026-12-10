@@ -283,7 +283,9 @@ def project_issues(project: dict[str, list], template: dict[str, list]) -> list[
     """Routing slips in tracks added or re-routed since the template (the template itself was
     audited, so its own routing isn't reported again). Kinds: same (one name, several groups),
     bus (into a SUM/RVB/FX), family (straight into a family ALL/COMBINED bus or 00_2MIX, skipping
-    the section's DRY group: the old band-bus habit), none (Stereo Out or nothing)."""
+    the section's DRY group: the old band-bus habit), none (Stereo Out or nothing), away (a
+    template track now sent to another family's section group: a slip, or meant, and then Sort
+    into Folders moves it to that family's folder; 4m42's disabled CP Celeste → 01d WW SHORTS)."""
     issues = []
     for name, outs in sorted(project.items(), key=lambda kv: kv[0].lower()):
         if UTILITY_TRACK.match(name.strip()):
@@ -304,6 +306,9 @@ def project_issues(project: dict[str, list], template: dict[str, list]) -> list[
             issues.append({"track": name, "kind": "bus", "groups": [g for g in p if _group_rank(g) == 1][:1]})
         elif any(_group_rank(g) == 2 for g in (changed if known else p)) and not STEREO_BY_DESIGN.match(name):
             issues.append({"track": name, "kind": "family", "groups": [g for g in (changed if known else p) if _group_rank(g) == 2][:1]})
+        elif known and len(p) == 1 and changed and t and \
+                all(g[:2].isdigit() and g[:2] != p[0][:2] for g in t):
+            issues.append({"track": name, "kind": "away", "groups": p, "was": sorted(t)})
         elif lost_group:
             # "also": groups other records of this name go to (a disabled or hidden copy may be the
             # one on Stereo Out; only_enabled() decides with the export's track count)
@@ -323,6 +328,8 @@ def describe(issue: dict) -> str:
         return f'{issue["track"]}: outputs into {g[0]}, not a section group. Usually it should go to that section\'s DRY group.'
     if issue["kind"] == "family":
         return f'{issue["track"]}: outputs straight into {g[0]}, skipping a section. Route it to its section\'s DRY group (band: 13a KIT … 13g VOX BGV).'
+    if issue["kind"] == "away":
+        return f'{issue["track"]}: outputs to {g[0]}; the template sends it to {", ".join(issue.get("was") or [])}.'
     return f'{issue["track"]}: outputs to Stereo Out (or nothing), not a section group.'
 
 
@@ -356,7 +363,9 @@ def only_enabled(issues: list[dict], enabled: dict) -> tuple[list[dict], list[st
     keep, skipped = [], []
     for i in issues:
         n = enabled.get(i["track"], 0)
-        if not n or (i["kind"] == "none" and i.get("also") and n == 1):
+        if i["kind"] == "away":          # disabled or not: it plays wrong once enabled again
+            keep.append(i)
+        elif not n or (i["kind"] == "none" and i.get("also") and n == 1):
             skipped.append(i["track"])
         else:
             keep.append(i)
@@ -372,6 +381,8 @@ def short(issue: dict) -> str:
         return f'{issue["track"]} → {g[0]} (not a DRY group)'
     if issue["kind"] == "family":
         return f'{issue["track"]} → {g[0]} (family bus, not a DRY group)'
+    if issue["kind"] == "away":
+        return f'{issue["track"]} → {g[0]} (template: {", ".join(issue.get("was") or [])})'
     return f'{issue["track"]} → Stereo Out (no group)'
 
 
@@ -381,6 +392,8 @@ KINDS = [
                "(band: 13a KIT … 13g VOX BGV)."),
     ("none", "No group", "Goes straight to Stereo Out. Route each to its section's DRY group."),
     ("bus", "Into a SUM or reverb bus", "Not a section group. Usually it belongs in that section's DRY group."),
+    ("away", "Sent away from its template group", "The template sends these to another family's "
+             "group. Put them back, or untick to keep it (Sort then moves the track to that folder)."),
     ("same", "Same name, different groups", "Tracks sharing a name output to different groups. "
              "Rename one or fix its output."),
 ]

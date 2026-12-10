@@ -171,6 +171,14 @@ def suggest(issue: dict, template: dict, groups, history: dict | None = None) ->
             out.update(target=named[0], why="a guess from the name")
         else:
             out.update(choices=mine or sections, why="pick the section")
+    elif kind == "away":
+        was = [g for g in issue.get("was") or [] if g in sections]
+        if tmpl in sections:
+            out.update(target=tmpl, why="back to the template's group")
+        elif len(was) == 1:
+            out.update(target=was[0], why="back to the template's group")
+        else:
+            out.update(choices=was or sections, why="pick the group")
     elif kind == "same":
         own = [g for g in now if g in sections]
         if tmpl in now:
