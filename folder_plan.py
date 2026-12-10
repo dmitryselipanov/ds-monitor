@@ -272,5 +272,23 @@ def describe(moves: list[dict]) -> str:
                      f"   ({m['why']})" for m in moves) + f"\n{summary(moves)}"
 
 
+def _open_cpr() -> Path | None:
+    """The saved .cpr of the project open in Cubase (as Sort into Folders finds it)."""
+    try:
+        import folder_sort
+        name = folder_sort.open_project_name()
+        return folder_sort.find_cpr(name) if name else None
+    except Exception as e:
+        print(f"Couldn't ask Cubase which project is open: {e}")
+        return None
+
+
 if __name__ == "__main__":
-    print(describe(plan_for(Path(sys.argv[1]))))
+    # python3 folder_plan.py [cue.cpr]: without a path, the project open in Cubase
+    cpr = Path(sys.argv[1]).expanduser() if len(sys.argv) > 1 else _open_cpr()
+    if cpr is None:
+        sys.exit("No project open in Cubase (or not saved yet). Give the .cpr's path instead.")
+    if not cpr.exists():
+        sys.exit(f"No such file: {cpr}")
+    print(f"{cpr}\n")
+    print(describe(plan_for(cpr)))
