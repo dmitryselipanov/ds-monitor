@@ -20,7 +20,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 47291
-ACTIONS = ("sort", "rescan", "data", "routing", "palette")
+ACTIONS = ("sort", "rescan", "data", "routing", "fix", "palette")
 
 
 def serve(run, log=lambda msg: None, port: int = PORT):

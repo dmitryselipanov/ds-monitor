@@ -1872,6 +1872,16 @@ class DSMonitorApp(rumps.App):
                 self.tracks_with_data(None)
             elif action == "routing":
                 self.check_routing(None)
+            elif action == "fix":
+                # like Sort: with the Check Routing window open and rows ticked, press its
+                # Fix Outputs; otherwise check first (the window shows what would change)
+                import routing_window
+                open_ = routing_window._open
+                ctl = open_[0][1] if open_ else None
+                if ctl is not None and ctl.button is not None and not ctl.running and ctl.chosen():
+                    ctl.fixOutputs_(ctl.button)
+                else:
+                    self.check_routing(None)
             elif action == "palette":
                 import palette_window
                 palette_window.toggle(self.run_action, self.status_info())
