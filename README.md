@@ -123,34 +123,49 @@ ORCHESTRAL › CINEPERC and sent to 06a_PIANO DRY goes to HARP & PIANO › PIANO
 from CINEPERC"). Template tracks where the template keeps them are never moved, and a track in
 a library folder of its own family (PERC › ETHNIC PERC › DMG 2 sending to PERC › ORCHESTRAL's
 groups) stays. Only the template's folder layout is used, not its routing. Sort opens that
-folder, hides its other tracks for the moment and drags the track across.
+folder, hides its other tracks for the moment and drags the track across (2026-12-11: worked
+on 4m42, Piano Plucky and Piano Gongs from CINEPERC to PIANO).
 `python3 folder_plan.py --why` (the open project) shows the plan. Command line:
 `python3 folder_plan.py "/path/to/cue.cpr"` prints the plan.
 
-How it moves them (`folder_sort.py`), for each folder: it folds every folder, opens the
-folder and its parents, and hides for the moment every other loose track, the folder's own
-instruments and all but its first group/FX channel, so the folder's row, that channel and
-the tracks to move are on screen together however many tracks are waiting (4m41: 68). The
-tracks are dropped on the upper part of that first channel's row, so they land after the
-folder's instruments and before its groups and FX (a folder with no visible channel: at its
-end; the log says which for each batch).
-Tracks hidden in the saved project are never touched, so they stay hidden. If they still
-don't fit, it moves them in halves, quarters … Then it clicks that folder's tracks (⌘-click
-for more), drags them onto the folder's row, and reads the list again to check. Every track
-it hid is shown again at the end, also when it stops; if that fails, the result says so
-(Show All Tracks in Cubase puts them back). When it's done, every folder holding tracks with
-data (the cue's XML export, as in Tracks with Data) and every folder tracks went to is left
-open, with its parents; the rest are folded but stay in view (every template folder is shown
-again last: Cubase's disabled filter also takes a folder whose tracks are all disabled). This
-ending runs whatever happened, also after Stop, and is checked on screen and done again,
-slower, if a folder reads closed. Before that, disabled tracks and group and FX channels are hidden
-(exactly Dmitry's Hide_Unhide disabled tracks preset, rebuilt byte for byte; his presets are in
-`fixtures/ple`), so the open folders show the instrument and audio tracks in use. Dmitry's
-view macros show everything again. Moving the mouse pauses it (a drag in progress is let go where it began, so nothing moves; the
-batch is redone once the mouse rests; Stop on the panel ends it), and it stops if the project
-closes. Hidden tracks are left. It never
-types into Cubase. A folder that was hidden (an empty one in a data view) is shown,
-possibly with its hidden buses: run your view macro.
+How it moves them (`folder_sort.py`), for each folder (and, for tracks already inside a
+folder, each folder they come from):
+- **On screen together.** It folds every folder, opens the target folder's parents (and the
+  folder the tracks come from), and hides for the moment everything else directly in those
+  open folders: other loose tracks, the target's own instruments, all but its first group/FX
+  channel, and the tracks and channels of every folder opened above (4m42: opening CINEPERC
+  opens ORCHESTRAL, whose ~45 channels pushed HARP & PIANO off screen). So the target's row,
+  its first channel and the tracks to move fit however many are waiting (4m41: 68); if they
+  still don't, it moves them in halves, quarters …
+- **Hidden in the saved file.** Showing a folder by name in Cubase also brings back what was
+  hidden inside it. A project saved with the hide-disabled preset on has its channels and
+  disabled tracks marked hidden, so these are hidden again by name too. Only names that were
+  shown in the saved file are shown again afterwards.
+- **Always above the channels.** It clicks the tracks (⌘-click for more) and drops them on the
+  upper part of the first channel's row, so they land after the folder's instruments and
+  before its groups and FX. If that row isn't on screen, the tracks are left where they are,
+  orange, with the reason: never at the folder's end, below the channels. Then it reads the
+  list again to check.
+- **Mouse and Stop.** Moving the mouse pauses it (a drag in progress is let go where it
+  began, so nothing moves; the batch is redone once the mouse rests; Stop on the panel ends
+  it), and it stops if the project closes. It never types into Cubase. Find Track/Channel was
+  considered and left out: it doesn't hide anything, doesn't reliably scroll to the track,
+  and needs a key command.
+
+**The ending, always the same** (also after Stop or an error): what was hidden for a turn is
+shown again; every folder folded; open again: the folders holding tracks with data (the cue's
+XML export, as in Tracks with Data), or, when the cue has no export yet, the folders that were
+open when Sort started, plus every folder tracks went to, with their parents. Disabled tracks
+and group and FX channels are hidden (exactly Dmitry's Hide_Unhide disabled tracks preset,
+rebuilt byte for byte; his presets are in `fixtures/ple`). Then the folders that stay closed
+are shown again (Cubase's disabled filter also takes a folder whose tracks are all disabled,
+4m42: WW); open folders are never shown by name, since that would bring their channels back.
+These four steps (Fold All, Open, Show = hide inactive, Select = show those folders) come from
+one preset write: Cubase reads a preset when its command arrives, and a file rewritten while
+commands were still queued gave the wrong view on 1,846 tracks. The result is read on screen
+(folders tracks went to must be open, no group/FX channel shown) and the same commands are
+re-sent, slower, up to three times; if it's still wrong the result says so. Dmitry's view
+macros show everything again.
 
 Folding and opening go through Cubase commands, not keystrokes (`cubase_commands.py`,
 idea from Studio Connect): a Generic Remote of its own maps CC 1–4 on MIDI channel 16 of
