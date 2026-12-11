@@ -18,6 +18,7 @@ class FakeCubase:
                       [{"name": n, "path": None, "hidden": False} for n in loose]
         self.screen, self.selected, self.presets = screen, [], {}
         self.hidden_folders = set()
+        self.reveal = True             # showing a folder shows its hidden tracks (Cubase, 4m42)
 
     # what Cubase shows
     def _all_rows(self):
@@ -78,7 +79,8 @@ class FakeCubase:
                     t["hidden"] = True                  # disabled, or a group/FX channel
                 elif t["name"] in hide:
                     t["hidden"] = True
-                elif t["name"] in p.get("show_names", ()):
+                elif t["name"] in p.get("show_names", ()) or \
+                        (self.reveal and t["path"] and t["path"][-1] in p.get("show_names", ())):
                     t["hidden"] = False
             for f in list(self.hidden_folders):
                 if f[-1] in p.get("show_names", ()):
@@ -86,7 +88,7 @@ class FakeCubase:
         elif name == cc.SELECT and p.get("select_shows") is not None:
             shows = set(p["select_shows"])              # the Select preset showing tracks
             for t in self.tracks:
-                if t["name"] in shows:
+                if t["name"] in shows or (self.reveal and t["path"] and t["path"][-1] in shows):
                     t["hidden"] = False
             for f in list(self.hidden_folders):
                 if f[-1] in shows:
@@ -332,7 +334,8 @@ class EndingTests(unittest.TestCase):
         self.assertEqual(seen[last_open][1], seen[hide][1])
         self.assertEqual(seen[-1][0], cc.SELECT)        # then every folder shown again,
         self.assertEqual(seen[-1][1], seen[hide][1])    # from the same write
-        self.assertIn("BAND", seen[-1][1].get("select_shows", ()))
+        self.assertIn("SYNTH FX", seen[-1][1].get("select_shows", ()))   # ends closed
+        self.assertNotIn("BAND", seen[-1][1].get("select_shows", ()))   # open: not re-shown
         self.assert_view()
 
     def test_done_again_when_cubase_missed_the_open(self):
@@ -378,6 +381,48 @@ class EndingTests(unittest.TestCase):
         ui.folders[("STRINGS",)] = ui.folders[("STRINGS", "S+A PRIM")] = True
         self.t.run_sort(open_after=None)
         self.assertTrue(ui.folders[("STRINGS", "S+A PRIM")])
+
+
+class HiddenWhenSavedTests(unittest.TestCase):
+    """4m42: saved with the hide-disabled preset on, so PERC's channels are hidden in the file;
+    showing PERC/ORCHESTRAL by name brought them back, flooding the list and the end view."""
+
+    def setUp(self):
+        perc, orch, cine = ("PERC",), ("PERC", "ORCHESTRAL"), ("PERC", "ORCHESTRAL", "CINEPERC")
+        hp, piano = ("HARP & PIANO",), ("HARP & PIANO", "PIANO")
+        folders = [perc, orch, cine, hp, piano, ("WW",)]
+        inside = [(f"03{chr(97 + i % 11)}_PERC CH {i} DRY", orch) for i in range(40)] + \
+                 [(f"Cine {i}", cine) for i in range(15)] + [("Piano Plucky", cine), ("Piano Gongs", cine)] + \
+                 [("Steinway", piano), ("06a_PIANO DRY", piano), ("06b_PIANO RVB", piano)] + \
+                 [("Flute 1", ("WW",))]
+        self.ui = FakeCubase(folders, inside, [], screen=14)
+        for t in self.ui.tracks:                  # hidden when saved: channels, disabled tracks
+            if t["name"][:2].isdigit() or t["name"].startswith("Cine") or t["name"] == "Flute 1":
+                t["hidden"] = t["disabled"] = True
+        self.ui.tracks[-1]["disabled"] = True
+        self.project = {"tracks": [{"name": t["name"], "path": t["path"], "hidden": t["hidden"]}
+                                   for t in self.ui.tracks], "folders": [{"path": f} for f in folders]}
+        self.moves = [{"name": n, "dest": piano, "src": cine, "why": ""}
+                      for n in ("Piano Plucky", "Piano Gongs")]
+        self.ui.hidden_folders.add(("WW",))      # all disabled: the hide preset took it
+
+    def run_sort(self):
+        with mock.patch.object(cc, "write_presets", self.ui.write_presets):
+            return folder_sort.sort(self.ui, self.moves, cmd=self.ui, project=self.project,
+                                    open_after=None)
+
+    def test_moves_and_ends_clean(self):
+        out = self.run_sort()
+        where = {t["name"]: t["path"] for t in self.ui.tracks}
+        self.assertEqual(where["Piano Plucky"], ("HARP & PIANO", "PIANO"), out)
+        self.assertEqual(where["Piano Gongs"], ("HARP & PIANO", "PIANO"), out)
+        piano = [t["name"] for t in self.ui.tracks if t["path"] == ("HARP & PIANO", "PIANO")]
+        self.assertLess(piano.index("Piano Gongs"), piano.index("06a_PIANO DRY"))
+        self.assertEqual(out["stopped"], "")
+        shown = [r["name"] for r in self.ui._all_rows()]
+        self.assertFalse([n for n in shown if n[:2].isdigit()], shown)   # no channels
+        self.assertIn("WW", shown)
+        self.assertNotIn("Flute 1", shown)
 
 
 class OpenOnScreenTests(unittest.TestCase):

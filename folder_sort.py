@@ -391,6 +391,11 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
     dropped: set[str] = set()            # tracks a drag let go of (a pause may cut its check)
     tracks = (project or {}).get("tracks", [])
     never = {t["name"] for t in tracks if t.get("hidden")}   # hidden somewhere: leave as is
+    # names with a copy shown in the saved file: the only ones shown again at the end. The
+    # others were hidden when it was saved (Dmitry's hide-disabled preset: 4m42's PERC channels
+    # and disabled tracks) and showing a folder by name brings them back, so a folder's turn
+    # hides them again by name, and they stay hidden.
+    visible = {t["name"] for t in tracks if not t.get("hidden")}
     try:
         if cmd and open_after is None:
             open_after = open_on_screen(ui.rows(0))
@@ -431,8 +436,8 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
 
 
         def inside(dest):
-            """(own visible instruments, visible group/FX channels) directly in `dest`."""
-            own = [t for t in tracks if t["path"] == dest and not t.get("hidden")]
+            """(own instruments, group/FX channels) directly in `dest`, hidden ones too."""
+            own = [t for t in tracks if t["path"] == dest]     # hidden ones too (see `visible`)
             chans = [t["name"] for t in own if folder_plan.SECTION.match(t["name"])]
             return [t["name"] for t in own if not folder_plan.SECTION.match(t["name"])], chans
 
@@ -447,7 +452,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
             cmd.run(cubase_commands.SHOW, wait=0.35)     # let Cubase read it before the rewrite
             opened = list(dest if open_it else dest[:-1]) + list(src or ())
             cubase_commands.write_presets(open_names=opened, hide_names=rest)
-            hidden.update(rest)
+            hidden.update(n for n in rest if not tracks or n in visible)
             cmd.run(cubase_commands.FOLD_ALL, wait=0)
             if rest:
                 cmd.run(cubase_commands.SHOW, wait=0)    # now hides `rest`
@@ -490,17 +495,17 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
             first = chans[0] if chans and project else None
             # the folder opened to drop above its first channel: its own instruments and the
             # other channels hidden meanwhile (names hidden anywhere in the file are left alone)
-            clear = [n for n in own + chans[1:] if n not in never and n not in names] if first else []
+            clear = [n for n in own + chans[1:] if n not in names] if first else []
             # re-routed tracks: their folder opened, its other tracks hidden meanwhile
-            src_clear = [t["name"] for t in tracks if src and t["path"] == src and not t.get("hidden")
-                         and t["name"] not in names and t["name"] not in never]
+            src_clear = [t["name"] for t in tracks if src and t["path"] == src
+                         and t["name"] not in names]
             # the folders opened above them: their own tracks and channels out of the way too
             # (4m42: opening CINEPERC opens ORCHESTRAL, whose ~45 channels pushed HARP & PIANO
             # off screen; SYNTHETICS & DESIGN's pushed PERC's first channel off, so D2 Snares
             # went to the folder's end, below its channels)
             above = {p[:i] for p in (dest, src) if p for i in range(1, len(p))} - {dest, src}
-            anc_clear = [t["name"] for t in tracks if t["path"] in above and not t.get("hidden")
-                         and t["name"] not in names and t["name"] not in never and t["name"] != first]
+            anc_clear = [t["name"] for t in tracks if t["path"] in above
+                         and t["name"] not in names and t["name"] != first]
             pool = (lambda rs, src=src: in_folder(rs, src)) if src else track_list.loose
             pending, size, went = list(names), len(names), []
             missing_seen = ["", where]
@@ -608,8 +613,15 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
             dest_of = {m["name"]: m["dest"] for m in moves if m["dest"]}
             check = set(open_after or ()) | {dest_of[n] for n in out["moved"] if n in dest_of}
             check |= {p[:i] for p in check for i in range(1, len(p))}
-            every = [f["path"][-1] for f in (project or {}).get("folders", [])]
-            problem = finish(ui, cmd, hidden, check, check, note, folders=every)
+            # folders shown again (WW: all disabled, so the hide preset takes the folder too),
+            # only those that end closed: showing an open one brings back what's hidden inside
+            # it (4m42: PERC's channels). Closed, what comes back inside stays out of sight.
+            every = [f["path"][-1] for f in (project or {}).get("folders", [])
+                     if f["path"] not in check and (len(f["path"]) == 1 or f["path"][:-1] in check)]
+            # checked open afterwards: only where tracks went (they hold one at least). A folder
+            # open with everything in it hidden reads as closed on screen: no false alarm.
+            went_to = {dest_of[n] for n in out["moved"] if n in dest_of}
+            problem = finish(ui, cmd, hidden, check, went_to, note, folders=every)
             if problem:
                 out["stopped"] = (out["stopped"] + " " if out["stopped"] else "") + problem
     return out
