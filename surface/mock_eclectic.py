@@ -25,6 +25,36 @@ TRACKS = [
 ]
 
 
+def _inst(h, name, rgb, inst="SINE Player"):
+    return {"handle": h, "name": name, "type": "Instrument", "color": dict(zip("rgba", rgb + (255,))),
+            "arts": [], "fx": [], "inst": inst}
+
+
+def _folder(h, name, rgb):
+    return {"handle": h, "name": name, "type": "Folder", "color": dict(zip("rgba", rgb + (255,))),
+            "arts": [], "fx": [], "inst": None}
+
+
+# a small template: folders with tracks, in track-list order (handle, depth, parent)
+TRACKS += [_folder(100, "Strings", (26, 120, 239)), _inst(6, "Violins 2", (26, 120, 239)),
+           _inst(7, "Violas", (26, 120, 239)), _inst(8, "Celli", (26, 120, 239)), _inst(9, "Basses", (26, 120, 239)),
+           _folder(101, "Brass", (232, 160, 40)), _inst(10, "Trumpets", (232, 160, 40)),
+           _folder(103, "Low Brass", (232, 160, 40)), _inst(11, "Trombones", (232, 160, 40)),
+           _folder(102, "Synths", (140, 90, 220)), _inst(12, "Bass Synth", (140, 90, 220), "Pigments")]
+ORDER = [(100, 0, 0), (3, 1, 100), (6, 1, 100), (7, 1, 100), (8, 1, 100), (9, 1, 100),
+         (101, 0, 0), (4, 1, 101), (10, 1, 101), (103, 1, 101), (11, 2, 103),
+         (102, 0, 0), (5, 1, 102), (12, 1, 102)]
+TAGS = {3: ["strings", "high"], 6: ["strings", "high"], 7: ["strings"], 8: ["strings", "low"],
+        9: ["strings", "low"], 4: ["brass"], 10: ["brass"], 11: ["brass", "low"], 5: ["synth"], 12: ["synth"]}
+PRESETS = [("Strings", 0, True), ("Warm Strings", 1, False), ("Bright Strings", 1, False),
+           ("Synth", 0, True), ("Soft Pad", 1, False)]
+EFFECTS = ["Gain", "Compressor", "Reverb", "Pro-Q 4", "Pro-C 2", "Valhalla Room", "Pro-L 2", "Saturator"]
+
+
+def _norm(s):
+    return "".join(ch for ch in s.lower() if ch.isalnum())
+
+
 COMMANDS = ["Play / Stop", "Toggle Cycle", "Undo", "Redo", "Save", "Go To Start",
             "Open Instrument Editor", "Activate/Deactivate Track"]
 
@@ -52,6 +82,7 @@ class Mock:
         self.notes_selected = 0
         self.midi = []             # bytes sent with send_midi
         self.params = {}           # (plugin handle, id) → value
+        self.filter = ""           # the track list's search box
 
     # events -----------------------------------------------------------------------------------
     def emit(self, name, **args):
@@ -84,6 +115,22 @@ class Mock:
         self.selected = [handle] if handle else []
         self.emit("selectedTracksChanged", count=len(self.selected))
 
+    def _matches(self, query):
+        """The track list's search: every term must match; #tag terms match tags."""
+        terms = str(query or "").split()
+        out = []
+        for h, depth, parent in ORDER:
+            tr = self.tracks[h]
+            ok = True
+            for term in terms:
+                if term.startswith("#"):
+                    ok = ok and term[1:].lower() in TAGS.get(h, [])
+                else:
+                    ok = ok and _norm(term) in _norm(tr["name"])
+            if ok:
+                out.append(tr)
+        return out
+
     # calls ------------------------------------------------------------------------------------
     def api(self, name, a):
         self.calls.append((name, a))
@@ -110,7 +157,41 @@ class Mock:
                     "instrument_name": tr["name"] + " - patch"}
         if name == "get_loaded_instruments":
             return [{"track_handle": h, "name": x["name"], "instrument": x["inst"], "status": "Loaded"}
-                    for h, x in self.tracks.items()]
+                    for h, x in self.tracks.items() if x["inst"]]
+        if name == "get_tracks":
+            return [{k: self.tracks[h][k] for k in ("handle", "name", "type", "color")} for h, _, _ in ORDER]
+        if name == "get_track_tree":
+            return [{"handle": h, "name": self.tracks[h]["name"], "type": self.tracks[h]["type"],
+                     "depth": d, "parent_handle": p} for h, d, p in ORDER]
+        if name == "get_track_tags":
+            return list(TAGS.get(t()["handle"], []))
+        if name == "search_tracks":
+            return [{k: tr[k] for k in ("handle", "name", "type", "color")} for tr in self._matches(a.get("query"))]
+        if name == "search":
+            self.filter = str(a.get("text") or "")
+            hits = self._matches(self.filter) if self.filter else []
+            if hits and self.selected != [hits[0]["handle"]]:
+                self.select(hits[0]["handle"])
+            return None
+        if name == "get_instrument_presets":
+            return [{"name": n, "path": f"/Presets/{n}.instrumentpreset", "depth": d, "is_folder": f}
+                    for n, d, f in PRESETS]
+        if name == "apply_instrument_preset":
+            tr = t("track_handle")
+            if a.get("preset_name") not in [n for n, _, f in PRESETS if not f]:
+                raise KeyError(f"no preset {a.get('preset_name')!r}")
+            tr["inst"] = "SINE Player"
+            self.emit("trackInstrumentReplaced", track_handle=tr["handle"])
+            return None
+        if name == "get_installed_effects":
+            return [{"name": n, "format": "Vst3"} for n in EFFECTS]
+        if name == "create_insert_effect":
+            if a.get("plugin_name") not in EFFECTS:
+                raise KeyError(f"{a.get('plugin_name')!r} isn't installed")
+            tr = self._track(a.get("chain_handle", 0) // 10)
+            tr["fx"].append(a["plugin_name"])
+            self.emit("insertEffectCreated", chain_handle=a["chain_handle"])
+            return None
         if name == "get_automation_parameters":
             t("track_handle")
             return [{"handle": 57, "name": "Modulation", "kind": "cc", "cc_number": 1},

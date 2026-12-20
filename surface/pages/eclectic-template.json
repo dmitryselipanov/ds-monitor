@@ -1,0 +1,60 @@
+{
+  "name": "Eclectic · Template",
+  "match": {
+    "app": "Eclectic"
+  },
+  "manual": true,
+  "columns": 8,
+  "items": [
+    {
+      "block": "eclectic.track",
+      "span": 5,
+      "at": [
+        1,
+        1
+      ]
+    },
+    {
+      "block": "eclectic.transport",
+      "span": 3,
+      "at": [
+        6,
+        1
+      ]
+    },
+    {
+      "section": "Template",
+      "at": [
+        1,
+        2
+      ],
+      "span": 8
+    },
+    {
+      "block": "eclectic.groups",
+      "span": 8,
+      "rows": 5,
+      "at": [
+        1,
+        3
+      ]
+    },
+    {
+      "section": "Presets and inserts",
+      "at": [
+        1,
+        8
+      ],
+      "span": 8
+    },
+    {
+      "block": "eclectic.presets",
+      "span": 8,
+      "rows": 3,
+      "at": [
+        1,
+        9
+      ]
+    }
+  ]
+}

@@ -7,6 +7,7 @@
     GET  /meta?k=KEY            what the editor offers (control types, actions, binds, pages)
     GET  /source?k=KEY&id=ID    a page file as written, for the editor
     GET  /commands?k=KEY&q=…    Eclectic command palette names containing every word, for the editor
+    GET  /library?k=KEY         the template (track groups, tags), presets and effects, for template pages
     POST /save                  {"id", "page"}: check and save a page to the user's folder
 
 POSTs carry the key in an X-Surface-Key header. The key is made once and kept in
@@ -372,6 +373,8 @@ class Hub:
         block, op = req.get("block"), req.get("op")
         h = ecl.track_handle
         st = ecl.snapshot()
+        if block == "eclectic.groups":
+            return self._groups_op(ecl, op, req)
         if block == "eclectic.transport":
             if op not in TRANSPORT_OPS:
                 raise ValueError("unknown transport op")
@@ -408,7 +411,86 @@ class Hub:
             return f"CC{cc}"
         if block == "eclectic.plugin":
             return self._plugin_op(ecl, st, op, req)
+        if block == "eclectic.presets":
+            return self._presets_op(ecl, h, op, req)
         raise ValueError("unknown block op")
+
+    # template pages ---------------------------------------------------------------------------
+    def _lib(self, ecl):
+        if ecl.library is None:
+            raise RuntimeError("the template isn't read yet")
+        return ecl.library
+
+    def _groups_op(self, ecl, op, req) -> str:
+        lib = self._lib(ecl)
+        if op == "go":
+            t = lib.track(req.get("handle"))
+            if not t:
+                raise ValueError("no such track (template changed?)")
+            # Eclectic has no "select this track" call; its track list search selects the first
+            # match. Check first that the name finds this track before any other.
+            hits = ecl.call("search_tracks", {"query": t["name"]}) or []
+            if not hits or hits[0].get("handle") != t["handle"]:
+                raise ValueError(f"another track matches \u201c{t['name']}\u201d first: rename one to pick it here")
+            steps = [{"type": "eclectic", "call": "search", "args": {"text": t["name"]}}]
+            if req.get("show") != "only":
+                steps.append({"type": "eclectic", "call": "search", "args": {}})
+            self.runner.submit({"type": "sequence", "steps": steps}, t["name"])
+            return t["name"]
+        if op == "scene":
+            tag = str(req.get("tag") or "").strip().lower()
+            if tag and tag not in {x["tag"] for x in lib.data()["tags"]}:
+                raise ValueError("no track has that tag")
+            args = {"text": "#" + tag} if tag else {}
+            self.runner.submit({"type": "eclectic", "call": "search", "args": args}, tag or "all tracks")
+            return f"#{tag}" if tag else "all tracks"
+        if op == "watch":
+            hs = req.get("handles")
+            if not isinstance(hs, list):
+                raise ValueError("watch needs handles")
+            return f"watching {lib.set_watch(hs)}"
+        h = req.get("handle")
+        w = lib.summary()["watched"].get(str(h))
+        if w is None:
+            raise ValueError("that track isn't shown")
+        if op == "vol":
+            self._value(f"vol:{h}", [({"min": -60.0, "max": 6.0, "value": {
+                "type": "eclectic", "call": "set_track_volume",
+                "args": {"track_handle": h, "value": "$value", "db": True}}}, req.get("value"))])
+            return "volume"
+        if op in ("mute", "solo"):
+            cur = bool(w[op])
+            call, arg = ("set_track_mute", "muted") if op == "mute" else ("set_track_solo", "soloed")
+            self.runner.submit({"type": "eclectic", "call": call, "args": {"track_handle": h, arg: not cur}}, op)
+            return f"{op} {'off' if cur else 'on'}"
+        raise ValueError("unknown groups op")
+
+    def _presets_op(self, ecl, h, op, req) -> str:
+        lib = self._lib(ecl)
+        if op == "reload":
+            lib.kick("presets", "effects")
+            return "reloading"
+        name = req.get("name")
+        if op == "preset":
+            if name not in [p["name"] for p in lib.presets if not p["folder"]]:
+                raise ValueError("no such preset")
+            # replaces the track's instrument and can't be undone: the iPad asks first
+            self.runner.submit({"type": "eclectic", "call": "apply_instrument_preset",
+                                "args": {"track_handle": h, "preset_name": name}}, name)
+            lib.usage.bump("preset", name)
+            return name
+        if op == "insert":
+            if name not in lib.effects:
+                raise ValueError("that effect isn't installed")
+            chain = ecl.call("get_primary_effect_chain", {"track_handle": h})
+            if not isinstance(chain, int) or not chain:
+                raise RuntimeError("this track has no insert chain")
+            self.runner.submit({"type": "eclectic", "call": "create_insert_effect",
+                                "args": {"plugin_name": name, "chain_handle": chain, "open_editor": True}}, name)
+            lib.usage.bump("effect", name)
+            lib.kick("effects")
+            return name
+        raise ValueError("unknown presets op")
 
     @staticmethod
     def _unit(v) -> float:
@@ -515,11 +597,16 @@ def make_server(hub: Hub, key: str, host="0.0.0.0", port=PORT, web_dir=WEB_DIR) 
             path = urllib.parse.urlsplit(self.path).path
             if path == "/events":
                 return self._events()
-            if path in ("/meta", "/source", "/commands"):
+            if path in ("/meta", "/source", "/commands", "/library"):
                 if not self._key_ok():
                     return self._json(403, {"error": "wrong key"})
                 if path == "/meta":
                     return self._json(200, meta(hub))
+                if path == "/library":
+                    lib = hub.eclectic.library if hub.eclectic else None
+                    return self._json(200, lib.data() if lib else {"rev": 0, "groups": [], "tags": [],
+                                                                    "presets": [], "effects": [],
+                                                                    "usual_effects": []})
                 if path == "/commands":
                     q = (self._query().get("q") or [""])[0][:100]
                     try:
@@ -597,11 +684,13 @@ class Surface:
     def __init__(self, dsmonitor=None, log=print, port=PORT, use_focus=True, eclectic_port=17525):
         from .eclectic import Eclectic
         from .learn import Learned
+        from .library import Library, Usage
         self.log = log
         self.port = port
         self.key = load_key()
         self.eclectic = Eclectic(on_change=lambda s: self.hub.set_eclectic(s), log=log,
                                  port=eclectic_port, learned=Learned())
+        self.eclectic.library = Library(self.eclectic, Usage(), log)
         self.runner = actions.Runner(eclectic=self.eclectic, dsmonitor=dsmonitor, log=log)
         self.hub = Hub(self.runner, self.eclectic, log=log, snaps=Snaps.Store())
         self.server = None

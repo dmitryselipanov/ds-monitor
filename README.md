@@ -500,6 +500,23 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
   - **Eclectic · Expression** page (pick it from the page list): an XY pad for dynamics
     (CC1+CC11) and vibrato (CC21), the CC faders, and four snapshots. CC numbers differ between
     libraries: change them in Edit.
+- **Template pages (batch 3, 2026-12-20):** the **Eclectic · Template** page (pick it from the
+  page list) is filled in from the open project, nothing to set up:
+  - **Groups:** one chip per top-level folder, with its tracks as buttons (sub-folders as
+    headings, tags under each name) and **Recent** (the last 10 tracks selected). **Select**
+    picks a track; **Mix** turns the group into faders with M/S.
+  - **Picking a track:** Eclectic has no "select track" call, so the page types the name into the
+    track list's search (which selects the first match), then clears it (**Show all**) or leaves
+    it filtered (**Show only it**). A name that another track matches first is refused with a
+    message: rename one of them.
+  - **Scenes:** shows the tracks with a tag (`#strings`); All tracks clears it. Its first track
+    gets selected (Eclectic's search does that).
+  - **Instrument presets** (asks first: it replaces the instrument and can't be undone) and
+    **Add insert** (opens the new effect's window). The effects you add most come first, counted
+    in `~/Library/Application Support/ds-monitor/surface/usage.json`. Find filters both lists.
+  - No AI suggestions: recent tracks and most-used effects cover it without sending anything out.
+  - To check with the real Eclectic: whether search picks the exact name first, and whether
+    clearing the search keeps the selection.
 - **Without the Mac app:** `python3 -m surface.server --mock --no-focus` runs the page with a
   stand-in Eclectic (`surface/mock_eclectic.py`) on any computer.
 - **Not yet checked with the real Eclectic:** whether Eclectic's own app name is "Eclectic" (the
@@ -510,7 +527,8 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
   which MIDI channel `send_midi` CCs need.
 - Tests: `test_surface_pages.py`, `test_surface_actions.py`, `test_surface_server.py` (stand-in
   Eclectic end to end), `test_surface_import.py`, `test_surface_context.py` (articulation groups,
-  context pages, learn, CC), `test_surface_batch2.py` (menu, snapshots, CC targets, gestures).
+  context pages, learn, CC), `test_surface_batch2.py` (menu, snapshots, CC targets, gestures),
+  `test_surface_batch3.py` (template groups, scenes, group mixer, presets, inserts).
 
 ## Setup
 

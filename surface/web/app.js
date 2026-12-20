@@ -150,7 +150,7 @@ function render() {
 
 // default heights of Eclectic blocks, in rows, when a page doesn't say
 const BLOCK_ROWS = {'eclectic.track': 1, 'eclectic.transport': 1, 'eclectic.articulations': 4,
-  'eclectic.inserts': 1, 'eclectic.plugin': 2, 'eclectic.cc': 3};
+  'eclectic.inserts': 1, 'eclectic.plugin': 2, 'eclectic.cc': 3, 'eclectic.groups': 5, 'eclectic.presets': 3};
 
 function build(items, columns, edit) {
   const grid = $('grid');
@@ -760,6 +760,7 @@ function mkSnapshots(it, edit) {
 
 // ── live values and Eclectic blocks ────────────────────────────────────────────────────────
 function update() {
+  loadLibrary();
   for (const id in views) views[id].update(S.binds ? S.binds[id] : undefined, S.values ? S.values[id] : undefined);
   document.querySelectorAll('#grid > .block').forEach((b) => fillBlock(b, b.dataset.block, S.eclectic));
 }
@@ -798,6 +799,8 @@ function blockKey(block, E) {
     case 'eclectic.inserts': return JSON.stringify([t, E.instrument, E.inserts, E.plugin && E.plugin.handle]);
     case 'eclectic.plugin': return JSON.stringify([t, E.plugin && [E.plugin.handle, E.plugin.name, E.plugin.params.map((p) => [p.id, p.name])], E.learn, renaming]);
     case 'eclectic.cc': return JSON.stringify([t, E.cc.map((c) => [c.cc, c.name])]);
+    case 'eclectic.groups': return JSON.stringify([LIB && LIB.rev, t, G.group, G.mode, G.show, G.group === 'recent' && E.recent]);
+    case 'eclectic.presets': return JSON.stringify([LIB && LIB.rev, t, E.instrument && E.instrument.name, G.tab]);
   }
   return block;
 }
@@ -828,6 +831,7 @@ function buildBlock(b, block, E) {
     b.appendChild(box);
     return;
   }
+  if (block === 'eclectic.groups') return buildGroups(b, E);
   if (!t) { emptyNote(b, 'No track selected'); return; }
   if (block === 'eclectic.track') {
     const card = el('div', 'trk');
@@ -876,6 +880,10 @@ function buildBlock(b, block, E) {
     b.appendChild(rack);
   } else if (block === 'eclectic.plugin') {
     return buildPlugin(b, E);
+  } else if (block === 'eclectic.groups') {
+    return buildGroups(b, E);
+  } else if (block === 'eclectic.presets') {
+    return buildPresets(b, E);
   } else if (block === 'eclectic.cc') {
     const strip = el('div', 'strip cc-strip');
     const shows = E.cc.map((c) => {
@@ -946,6 +954,170 @@ function buildPlugin(b, E) {
       if (q && q.value != null) k._show(q.value);
     }
   };
+}
+
+// ── template pages: track groups, scenes, presets, inserts ─────────────────────────────────
+// The template (up to a couple of thousand tracks) isn't in every state message: the state says
+// library_rev and the list is fetched once per change.
+let LIB = null, libWant = -1, libBusy = false;
+const G = Object.assign({group: null, mode: 'select', show: 'all', tab: 'presets'},
+  JSON.parse(localStorage.getItem('ds_surface_groups') || '{}'));
+const saveG = () => localStorage.setItem('ds_surface_groups', JSON.stringify(G));
+
+function loadLibrary() {
+  const E = S && S.eclectic;
+  if (!E || !E.connected || libBusy || !S.page) return;
+  if (!S.page.items.some((i) => i.block === 'eclectic.groups' || i.block === 'eclectic.presets')) return;
+  if (LIB && LIB.rev === E.library_rev) return;
+  if (libWant === E.library_rev) return;    // asked already, an error toast was shown
+  libBusy = true; libWant = E.library_rev;
+  get('library').then((d) => { LIB = d; }).catch((e) => toast(e.message, true))
+    .finally(() => { libBusy = false; update(); });
+}
+
+function seg(options, value, pick, cls) {
+  const box = el('div', 'seg' + (cls ? ' ' + cls : ''));
+  for (const [v, label] of options) box.appendChild(tapEl('button', 'opt' + (v === value ? ' on' : ''), () => pick(v)));
+  [...box.children].forEach((c, i) => { c.textContent = options[i][1]; });
+  return box;
+}
+
+function buildGroups(b, E) {
+  if (!LIB) { emptyNote(b, 'Reading the template…'); return; }
+  if (!LIB.groups.length) { emptyNote(b, 'No tracks in this project'); return; }
+  const groups = LIB.groups;
+  if (G.group !== 'recent' && !groups.some((g) => String(g.handle) === G.group)) G.group = String(groups[0].handle);
+  const cur = E.track ? E.track.handle : 0;
+  const box = el('div', 'grp');
+  // head: groups as chips, then what a tap does
+  const head = el('div', 'grp-head');
+  const chips = el('div', 'chips');
+  const chip = (id, name, color, n) => {
+    const c = tapEl('button', 'chip' + (G.group === id ? ' on' : ''), () => { G.group = id; saveG(); update(); });
+    if (color) c.style.setProperty('--c', color);
+    c.append(el('i'), el('span', '', name));
+    if (n != null) c.appendChild(el('span', 'n', String(n)));
+    return c;
+  };
+  if (E.recent && E.recent.length) chips.appendChild(chip('recent', 'Recent', null, null)).classList.add('recent');
+  for (const g of groups) chips.appendChild(chip(String(g.handle), g.name, g.color, g.items.filter((x) => !x.folder).length));
+  head.appendChild(chips);
+  head.appendChild(seg([['select', 'Select'], ['mix', 'Mix']], G.mode, (v) => { G.mode = v; saveG(); update(); }));
+  if (G.mode === 'select') {
+    const only = tapEl('button', 'pill-btn' + (G.show === 'only' ? ' on' : ''), () => { G.show = G.show === 'only' ? 'all' : 'only'; saveG(); update(); });
+    only.textContent = G.show === 'only' ? 'Show only it' : 'Show all';
+    only.title = 'After picking a track: keep the track list filtered to it, or show every track';
+    head.appendChild(only);
+  }
+  if (LIB.tags.length) {
+    const sc = tapEl('button', 'pill-btn', () => popover(sc, 'Scenes · show tracks tagged',
+      [['All tracks', () => act({block: 'eclectic.groups', op: 'scene', tag: ''})]].concat(
+        LIB.tags.map((t) => ['#' + t.tag + '  ·  ' + t.count, () => act({block: 'eclectic.groups', op: 'scene', tag: t.tag})]))));
+    sc.textContent = 'Scenes';
+    head.appendChild(sc);
+  }
+  box.appendChild(head);
+  // body
+  let items;
+  if (G.group === 'recent') items = (E.recent || []).map((r) => ({handle: r.handle, name: r.name, color: r.color, depth: 0}));
+  else items = groups.find((g) => String(g.handle) === G.group).items;
+  const group = groups.find((g) => String(g.handle) === G.group);
+  if (!items.length) { emptyNote(box, 'Nothing here yet'); b.appendChild(box); return; }
+  if (G.mode === 'select') {
+    const grid = el('div', 'tgrid');
+    for (const x of items) {
+      if (x.folder) { grid.appendChild(el('div', 'sub caps', x.name)).style.setProperty('--d', x.depth); continue; }
+      const btn = tapEl('button', 'tb' + (x.handle === cur ? ' on' : ''),
+        () => act({block: 'eclectic.groups', op: 'go', handle: x.handle, show: G.show}, btn));
+      btn.style.setProperty('--c', x.color || (group && group.color) || 'var(--tx4)');
+      btn.appendChild(el('span', 'nm', x.name));
+      if (x.tags && x.tags.length) btn.appendChild(el('span', 'tg', x.tags.map((t) => '#' + t).join(' ')));
+      grid.appendChild(btn);
+    }
+    box.appendChild(grid);
+    b.appendChild(box);
+    return;
+  }
+  // mix: a fader per track, with mute and solo
+  const tracks = items.filter((x) => !x.folder);
+  post('act', {block: 'eclectic.groups', op: 'watch', handles: tracks.map((x) => x.handle)}).catch((e) => toast(e.message, true));
+  const strip = el('div', 'strip mix-strip');
+  const rows = tracks.map((x) => {
+    const id = 'vol:' + x.handle;
+    const col = el('div', 'mx' + (x.handle === cur ? ' cur' : ''));
+    col.style.setProperty('--c', x.color || (group && group.color) || 'var(--tx4)');
+    const f = mkFader({id, kind: 'fader', label: '', vertical: true, bind: 'eclectic.volume_db', min: -60, max: 6, default: 0,
+      onValue: (v) => sendValue(id, {block: 'eclectic.groups', op: 'vol', handle: x.handle, value: v})}, false);
+    const ms = el('div', 'ms');
+    const m = sq('M', 'mute', false, () => act({block: 'eclectic.groups', op: 'mute', handle: x.handle}));
+    const so = sq('S', 'solo', false, () => act({block: 'eclectic.groups', op: 'solo', handle: x.handle}));
+    ms.append(m, so);
+    col.append(f, ms, el('div', 'nm', x.name));
+    strip.appendChild(col);
+    return [x.handle, f, m, so];
+  });
+  box.appendChild(strip);
+  b.appendChild(box);
+  return (E2) => {
+    const w = E2.watched || {};
+    for (const [h, f, m, so] of rows) {
+      const v = w[h];
+      if (!v) continue;
+      if (v.volume_db != null) f._show(v.volume_db);
+      m.classList.toggle('on', !!v.mute);
+      so.classList.toggle('on', !!v.solo);
+    }
+  };
+}
+
+function buildPresets(b, E) {
+  if (!LIB) { emptyNote(b, 'Reading presets and effects…'); return; }
+  const t = E.track;
+  const box = el('div', 'prs');
+  const head = el('div', 'grp-head');
+  head.appendChild(seg([['presets', 'Instrument presets'], ['inserts', 'Add insert']], G.tab, (v) => { G.tab = v; saveG(); update(); }));
+  head.appendChild(el('span', 'on-trk caps', 'on ' + t.name));
+  const find = el('input', 'find');
+  find.type = 'search'; find.placeholder = 'Find'; find.autocomplete = 'off';
+  head.appendChild(find);
+  const reload = tapEl('button', 'pill-btn', () => act({block: 'eclectic.presets', op: 'reload'}));
+  reload.textContent = 'Reload'; reload.title = 'Read presets and installed effects again';
+  head.appendChild(reload);
+  box.appendChild(head);
+  const grid = el('div', 'pgrid');
+  const btns = [];
+  const button = (name, cls, fire) => {
+    const x = tapEl('button', 'pb ' + cls, () => fire(x));
+    x.appendChild(el('span', '', name));
+    x.dataset.n = name.toLowerCase();
+    btns.push(x);
+    return x;
+  };
+  if (G.tab === 'presets') {
+    if (!LIB.presets.length) emptyNote(box, 'No instrument presets saved yet');
+    for (const p of LIB.presets) {
+      if (p.folder) { grid.appendChild(el('div', 'sub caps', p.name)); continue; }
+      grid.appendChild(button(p.name, '', (x) => popover(x, `Load on ${t.name}?`, [
+        [`Replace ${E.instrument ? E.instrument.name : 'the instrument'} with \u201c${p.name}\u201d. Can\u2019t be undone`,
+          () => act({block: 'eclectic.presets', op: 'preset', name: p.name}, x), 'danger'],
+        ['Cancel', () => {}]])));
+    }
+  } else {
+    if (!LIB.effects.length) emptyNote(box, 'No effects found');
+    const usual = new Set(LIB.usual_effects);
+    if (usual.size) grid.appendChild(el('div', 'sub caps', 'Usual'));
+    const ins = (name) => button(name, '', (x) => act({block: 'eclectic.presets', op: 'insert', name}, x));
+    LIB.usual_effects.forEach((n) => grid.appendChild(ins(n)));
+    if (usual.size) grid.appendChild(el('div', 'sub caps', 'All effects'));
+    LIB.effects.filter((n) => !usual.has(n)).forEach((n) => grid.appendChild(ins(n)));
+  }
+  box.appendChild(grid);
+  find.addEventListener('input', () => {
+    const words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
+    for (const x of btns) x.hidden = !words.every((w) => x.dataset.n.includes(w));
+    grid.querySelectorAll('.sub').forEach((s) => { s.hidden = words.length > 0; });
+  });
+  b.appendChild(box);
 }
 
 // ── page picker ────────────────────────────────────────────────────────────────────────────

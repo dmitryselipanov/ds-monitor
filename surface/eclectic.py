@@ -33,6 +33,8 @@ EVENTS = [
     "projectOpened", "projectClosed",
     "selectedNotesChanged", "selectedAudioRegionsChanged", "focusedEditorChanged",
     "pluginParameterChanged", "automationParameterValueChanged",
+    # the template's tree and tags (library.py)
+    "trackCreated", "trackDuplicated", "trackMoved", "trackHierarchyChanged", "trackTag*", "pluginScan*",
 ]
 EDITORS = {0: None, 1: "timeline", 2: "midi", 3: "score", 4: "modular"}
 DEFAULT_CC = ((1, "Modulation"), (11, "Expression"))
@@ -147,6 +149,7 @@ class Eclectic:
         self._values = {}            # (plugin handle, param id) → 0..1, as last seen
         self._cc_handles = {}        # automation parameter handle → CC number
         self._last_transport_read = 0.0
+        self.library = None          # a library.Library, when template pages are wanted
 
     # public ------------------------------------------------------------------------------------
     def start(self):
@@ -167,7 +170,10 @@ class Eclectic:
 
     def snapshot(self) -> dict:
         with self._lock:
-            return json.loads(json.dumps(self.state))
+            out = json.loads(json.dumps(self.state))
+        if self.library is not None:
+            out.update(self.library.summary())
+        return out
 
     @property
     def track_handle(self):
@@ -263,6 +269,8 @@ class Eclectic:
 
     # reading state -----------------------------------------------------------------------------
     def refresh_all(self):
+        if self.library is not None:
+            self.library.kick()
         self.refresh_track(notify=False)
         self.refresh_transport(notify=False)
         self._changed()
@@ -288,6 +296,8 @@ class Eclectic:
             self._read_plugins(h)
             self._read_cc(h)
             if before != h:
+                if self.library is not None:
+                    self.library.note_selected(h)
                 with self._lock:
                     self.state["plugin"] = None
                 inst = self.state["instrument"]
@@ -434,6 +444,8 @@ class Eclectic:
 
     # events ------------------------------------------------------------------------------------
     def handle(self, name: str, args: dict):
+        if self.library is not None:
+            self.library.handle(name, args)
         mine = args.get("track_handle") == self.track_handle and self.track_handle is not None
         if name in ("selectedTracksChanged", "projectOpened", "projectClosed", "trackDeleted"):
             self.refresh_track()
