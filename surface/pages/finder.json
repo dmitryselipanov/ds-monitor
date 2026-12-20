@@ -1,0 +1,34 @@
+{
+  "name": "Finder",
+  "match": {"app": "Finder"},
+  "columns": 6,
+  "items": [
+    {"section": "Go"},
+    {"label": "Home", "action": {"type": "keys", "keys": "cmd+shift+h"}},
+    {"label": "Downloads", "action": {"type": "keys", "keys": "cmd+opt+l"}},
+    {"label": "Desktop", "action": {"type": "keys", "keys": "cmd+shift+d"}},
+    {"label": "Go to Folder…", "action": {"type": "keys", "keys": "cmd+shift+g"}},
+    {"label": "Enclosing", "action": {"type": "keys", "keys": "cmd+up"}},
+    {"label": "New Window", "action": {"type": "keys", "keys": "cmd+n"}},
+    {"section": "View"},
+    {"type": "multi", "label": "View as", "span": 4,
+     "options": [
+       {"label": "Icons", "action": {"type": "keys", "keys": "cmd+1"}},
+       {"label": "List", "action": {"type": "keys", "keys": "cmd+2"}},
+       {"label": "Columns", "action": {"type": "keys", "keys": "cmd+3"}},
+       {"label": "Gallery", "action": {"type": "keys", "keys": "cmd+4"}}
+     ]},
+    {"label": "Show Path Bar", "span": 2, "action": {"type": "menu", "path": ["View", "Show Path Bar"]}},
+    {"section": "Files"},
+    {"label": "New Folder", "action": {"type": "keys", "keys": "cmd+shift+n"}},
+    {"label": "Duplicate", "action": {"type": "keys", "keys": "cmd+d"}},
+    {"label": "Get Info", "action": {"type": "keys", "keys": "cmd+i"}},
+    {"label": "Quick Look", "action": {"type": "keys", "keys": "space"}},
+    {"label": "Copy Path", "action": {"type": "keys", "keys": "cmd+opt+c"}},
+    {"label": "Trash", "color": "#e5484d", "action": {"type": "keys", "keys": "cmd+backspace"}},
+    {"type": "pad", "label": "Select", "span": 2, "rows": 2,
+     "up": {"type": "keys", "keys": "up"}, "down": {"type": "keys", "keys": "down"},
+     "left": {"type": "keys", "keys": "left"}, "right": {"type": "keys", "keys": "right"},
+     "tap": {"type": "keys", "keys": "cmd+o"}}
+  ]
+}

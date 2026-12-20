@@ -1,0 +1,510 @@
+"""The web server the iPad talks to, and the hub that ties the parts together.
+
+    GET  /                      the page (surface/web/), no key needed: it holds nothing private
+    GET  /events?k=KEY          Server-Sent Events: "state" with everything the page shows
+    POST /act                   {"id": control id, …} or {"block": …, "op": …}: run what the page file says
+    POST /pin                   {"page": id or null}: keep a page on screen whatever is in front
+    GET  /meta?k=KEY            what the editor offers (control types, actions, binds, pages)
+    GET  /source?k=KEY&id=ID    a page file as written, for the editor
+    GET  /commands?k=KEY&q=…    Eclectic command palette names containing every word, for the editor
+    POST /save                  {"id", "page"}: check and save a page to the user's folder
+
+POSTs carry the key in an X-Surface-Key header. The key is made once and kept in
+~/Library/Application Support/ds-monitor/surface/key; the iPad gets it in the link
+(http://<mac>:47292/#k=KEY) and keeps it.
+
+    python3 -m surface.server [--mock]     runs it alone (--mock: with a stand-in Eclectic)
+"""
+
+import hmac
+import json
+import math
+import os
+import queue
+import secrets
+import socket
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import actions, pages as P
+
+PORT = 47292
+WEB_DIR = Path(__file__).parent / "web"
+BASE_DIR = P.USER_DIR.parent
+KEY_FILE = BASE_DIR / "key"
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml",
+         ".png": "image/png", ".webmanifest": "application/manifest+json"}
+# Only "Play / Stop" is named in Eclectic's documentation; other commands go on buttons, found with
+# the editor's command search (search_commands), so no palette name is guessed here.
+TRANSPORT_OPS = {"play": "Play / Stop"}
+
+
+def load_key(path: Path = KEY_FILE) -> str:
+    try:
+        key = path.read_text().strip()
+        if len(key) >= 16:
+            return key
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = secrets.token_urlsafe(18)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(key + "\n")
+    return key
+
+
+def lan_address() -> str:
+    """The Mac's address on the local network (no packet is sent)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+def local_hostname() -> str | None:
+    """The Mac's Bonjour name (Name.local): it survives the router handing out a new address,
+    so a Home Screen link keeps working."""
+    try:
+        import subprocess
+        out = subprocess.run(["/usr/sbin/scutil", "--get", "LocalHostName"], capture_output=True,
+                             text=True, timeout=2).stdout.strip()
+        return f"{out}.local" if out else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+class Hub:
+    """Everything the page shows, and who is listening."""
+
+    def __init__(self, runner: actions.Runner, eclectic=None, page_dirs=(P.BUILTIN_DIR, P.USER_DIR),
+                 log=lambda m: None):
+        self.runner = runner
+        self.eclectic = eclectic
+        self.page_dirs = tuple(page_dirs)
+        self.log = log
+        self.lock = threading.RLock()
+        self.pages = {}
+        self.front = {"app": "", "bundle": "", "title": ""}
+        self.pinned = None
+        self.ecl_state = None
+        self.listeners: list[queue.Queue] = []
+        self._dir_stamp = None
+        self._values = {}              # control id → latest (action, value…) waiting to be sent
+        self._values_ready = threading.Event()
+        threading.Thread(target=self._value_worker, name="surface-values", daemon=True).start()
+        self.reload_pages()
+
+    # pages ------------------------------------------------------------------------------------
+    def _stamp(self):
+        out = []
+        for d in self.page_dirs:
+            try:
+                out.extend((f.name, f.stat().st_mtime_ns) for f in Path(d).glob("*.json"))
+            except OSError:
+                pass
+        return sorted(out)
+
+    def reload_pages(self, force=True):
+        stamp = self._stamp()
+        if not force and stamp == self._dir_stamp:
+            return False
+        self._dir_stamp = stamp
+        loaded = P.load_all(self.page_dirs, self.log)
+        with self.lock:
+            self.pages = loaded
+            if self.pinned and self.pinned not in loaded:
+                self.pinned = None
+        self.broadcast()
+        return True
+
+    def current_page(self):
+        with self.lock:
+            if self.pinned:
+                return self.pages.get(self.pinned)
+            return P.pick(self.pages, self.front["app"], self.front["bundle"], self.front["title"])
+
+    # inputs -----------------------------------------------------------------------------------
+    def set_front(self, app, bundle="", title=""):
+        with self.lock:
+            new = {"app": app, "bundle": bundle, "title": title}
+            if new == self.front:
+                return
+            self.front = new
+        self.broadcast()
+
+    def set_eclectic(self, state):
+        with self.lock:
+            self.ecl_state = state
+        self.broadcast()
+
+    # what the page gets -----------------------------------------------------------------------
+    def snapshot(self) -> dict:
+        with self.lock:
+            page = self.current_page()
+            ecl = self.ecl_state
+            binds = {}
+            if page and self.eclectic is not None:
+                for it in page["items"]:
+                    if "bind" in it:
+                        binds[it["id"]] = self.eclectic.bound(it["bind"])
+            return {"page": P.public(page), "front": {"app": self.front["app"], "title": self.front["title"]},
+                    "pinned": self.pinned, "eclectic": ecl, "binds": binds,
+                    "pages": sorted(({"id": p["id"], "name": p["name"]} for p in self.pages.values()),
+                                    key=lambda p: p["name"].lower())}
+
+    def subscribe(self) -> queue.Queue:
+        q = queue.Queue(maxsize=50)
+        with self.lock:
+            self.listeners.append(q)
+        q.put(self.snapshot())
+        return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            if q in self.listeners:
+                self.listeners.remove(q)
+
+    def broadcast(self):
+        snap = self.snapshot()
+        with self.lock:
+            listeners = list(self.listeners)
+        for q in listeners:
+            try:
+                while q.qsize() > 5:          # a slow page only needs the newest state
+                    q.get_nowait()
+                q.put_nowait(snap)
+            except (queue.Full, queue.Empty):
+                pass
+
+    def pin(self, page_id):
+        with self.lock:
+            if page_id is not None and page_id not in self.pages:
+                raise KeyError("no such page")
+            self.pinned = page_id
+        self.broadcast()
+
+    # acting -----------------------------------------------------------------------------------
+    def _track(self):
+        return self.eclectic.track_handle if self.eclectic is not None else None
+
+    def act(self, req: dict) -> str:
+        """Run what a control stands for. Returns a short description; raises on a bad request."""
+        if "block" in req:
+            return self._block(req)
+        with self.lock:
+            ctl = P.find_control(self.pages, str(req.get("id", "")))
+        if not ctl:
+            raise KeyError("no such control (page changed?)")
+        kind = ctl["kind"]
+        label = ctl.get("label") or ctl["id"]
+        if kind == "button":
+            return self._run(ctl["action"], label)
+        if kind == "toggle":
+            on = req.get("on")
+            if "bind" in ctl and self.eclectic is not None:
+                on = not bool(self.eclectic.bound(ctl["bind"]))
+            if not isinstance(on, bool):
+                raise ValueError("toggle needs on: true/false")
+            return self._run(ctl["on" if on else "off"], f"{label} {'on' if on else 'off'}")
+        if kind == "multi":
+            i = req.get("index")
+            if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(ctl["options"]):
+                raise ValueError("multi needs an option index")
+            opt = ctl["options"][i]
+            return self._run(opt["action"], f"{label} {opt['label']}")
+        if kind == "pad":
+            d = req.get("dir")
+            if d not in P.PAD_DIRS or d not in ctl:
+                raise ValueError("pad needs a direction it has")
+            return self._run(ctl[d], f"{label} {d}")
+        if kind in ("fader", "knob"):
+            self._value(ctl["id"], [(ctl, req.get("value"))])
+            return f"{label} = {req.get('value')}"
+        if kind == "xy":
+            self._value(ctl["id"], [(ctl["x"], req.get("x")), (ctl["y"], req.get("y"))])
+            return f"{label} = {req.get('x')}, {req.get('y')}"
+        raise ValueError(f"can't act on {kind}")
+
+    def _run(self, action, label):
+        if _needs_track(action):
+            action = actions.fill(action, track=self._track())
+        self.runner.submit(action, label)
+        return label
+
+    def _value(self, cid, axes):
+        jobs = []
+        for spec, v in axes:
+            if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v):
+                raise ValueError("value must be a number")
+            v = min(spec["max"], max(spec["min"], float(v)))
+            jobs.append((spec["value"], v))
+        with self.lock:
+            self._values[cid] = jobs
+        self._values_ready.set()
+
+    def _value_worker(self):
+        """Faders send many values; only the newest per control is sent, one at a time."""
+        while True:
+            self._values_ready.wait()
+            with self.lock:
+                batch, self._values = self._values, {}
+                self._values_ready.clear()
+            for cid, jobs in batch.items():
+                for action, v in jobs:
+                    try:
+                        self.runner.run(actions.fill(action, value=v, track=self._track()))
+                    except Exception as e:
+                        self.log(f"[surface] {cid}: {e}")
+
+    def _block(self, req) -> str:
+        ecl = self.eclectic
+        if ecl is None:
+            raise RuntimeError("Eclectic isn't set up")
+        block, op = req.get("block"), req.get("op")
+        h = ecl.track_handle
+        st = ecl.snapshot()
+        if block == "eclectic.transport":
+            if op not in TRANSPORT_OPS:
+                raise ValueError("unknown transport op")
+            self.runner.submit({"type": "eclectic_command", "name": TRANSPORT_OPS[op]}, op)
+            return op
+        if h is None:
+            raise RuntimeError("no track selected in Eclectic")
+        if block == "eclectic.track" and op in ("mute", "solo"):
+            cur = bool(st[op])
+            call = "set_track_mute" if op == "mute" else "set_track_solo"
+            arg = "muted" if op == "mute" else "soloed"
+            self.runner.submit({"type": "eclectic", "call": call, "args": {"track_handle": h, arg: not cur}}, op)
+            return f"{op} {'off' if cur else 'on'}"
+        if block == "eclectic.articulations" and op == "set":
+            name = req.get("name")
+            if name not in st["articulations"]:
+                raise ValueError("no such articulation on this track")
+            self.runner.submit({"type": "eclectic", "call": "set_playback_articulation",
+                                "args": {"track_handle": h, "name": name}}, name)
+            return name
+        raise ValueError("unknown block op")
+
+
+def _needs_track(obj) -> bool:
+    if obj == "$track":
+        return True
+    if isinstance(obj, dict):
+        return any(_needs_track(v) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_needs_track(v) for v in obj)
+    return False
+
+
+def meta(hub: Hub) -> dict:
+    return {"controls": list(P.CONTROLS), "actions": {k: list(v) for k, v in P.ACTION_FIELDS.items()},
+            "value_actions": list(P.VALUE_TYPES), "binds": list(P.BINDS), "blocks": list(P.BLOCKS),
+            "pad_dirs": list(P.PAD_DIRS), "front": hub.front,
+            "pages": [{"id": p["id"], "name": p["name"], "match": p["match"]} for p in hub.pages.values()]}
+
+
+def make_server(hub: Hub, key: str, host="0.0.0.0", port=PORT, web_dir=WEB_DIR) -> ThreadingHTTPServer:
+    web_dir = Path(web_dir).resolve()
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "DSSurface"
+
+        def log_message(self, *a):
+            pass
+
+        # helpers -------------------------------------------------------------------------------
+        def _send(self, code, body: bytes, ctype="application/json", extra=None):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _json(self, code, obj):
+            self._send(code, json.dumps(obj).encode())
+
+        def _query(self):
+            return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+
+        def _key_ok(self):
+            given = self.headers.get("X-Surface-Key") or (self._query().get("k") or [""])[0]
+            return hmac.compare_digest(given.encode(), key.encode())
+
+        def _body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 1_000_000:
+                raise ValueError("too large")
+            data = json.loads(self.rfile.read(n) or b"{}")
+            if not isinstance(data, dict):
+                raise ValueError("body is a JSON object")
+            return data
+
+        # routes --------------------------------------------------------------------------------
+        def do_GET(self):
+            path = urllib.parse.urlsplit(self.path).path
+            if path == "/events":
+                return self._events()
+            if path in ("/meta", "/source", "/commands"):
+                if not self._key_ok():
+                    return self._json(403, {"error": "wrong key"})
+                if path == "/meta":
+                    return self._json(200, meta(hub))
+                if path == "/commands":
+                    q = (self._query().get("q") or [""])[0][:100]
+                    try:
+                        names = hub.eclectic.call("search_commands", {"query": q}) if hub.eclectic else []
+                    except Exception as e:
+                        return self._json(502, {"error": str(e)})
+                    return self._json(200, {"names": (names or [])[:200]})
+                pid = (self._query().get("id") or [""])[0]
+                src = P.source(pid, hub.page_dirs) if P.SAFE_ID.match(pid) else None
+                return self._json(200 if src is not None else 404,
+                                  src if src is not None else {"error": "no such page"})
+            return self._static(path)
+
+        do_HEAD = do_GET
+
+        def _static(self, path):
+            name = "index.html" if path in ("/", "") else path.lstrip("/")
+            f = (web_dir / name).resolve()
+            if web_dir not in f.parents or not f.is_file():
+                return self._json(404, {"error": "not found"})
+            self._send(200, f.read_bytes(), TYPES.get(f.suffix, "application/octet-stream"))
+
+        def _events(self):
+            if not self._key_ok():
+                return self._json(403, {"error": "wrong key"})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.close_connection = True
+            q = hub.subscribe()
+            try:
+                self.wfile.write(b"retry: 700\n\n")
+                while True:
+                    try:
+                        snap = q.get(timeout=15)
+                        msg = b"event: state\ndata: " + json.dumps(snap, separators=(",", ":")).encode() + b"\n\n"
+                    except queue.Empty:
+                        msg = b": keepalive\n\n"
+                    self.wfile.write(msg)
+                    self.wfile.flush()
+            except OSError:
+                pass
+            finally:
+                hub.unsubscribe(q)
+
+        def do_POST(self):
+            path = urllib.parse.urlsplit(self.path).path
+            if not self._key_ok():
+                return self._json(403, {"error": "wrong key"})
+            try:
+                req = self._body()
+                if path == "/act":
+                    return self._json(200, {"ok": hub.act(req)})
+                if path == "/pin":
+                    hub.pin(req.get("page"))
+                    return self._json(200, {"ok": True})
+                if path == "/save":
+                    dest = P.save(str(req.get("id", "")), req.get("page"), hub.page_dirs[-1])
+                    hub.reload_pages()
+                    return self._json(200, {"ok": True, "file": dest.name})
+            except (KeyError, ValueError, P.PageError, RuntimeError, TypeError) as e:
+                return self._json(400, {"error": str(e).strip("'\"")})
+            self._json(404, {"error": "not found"})
+
+    srv = ThreadingHTTPServer((host, port), Handler)
+    srv.daemon_threads = True
+    return srv
+
+
+class Surface:
+    """Everything together, as DS Monitor runs it: server, focus watcher, Eclectic feed."""
+
+    def __init__(self, dsmonitor=None, log=print, port=PORT, use_focus=True, eclectic_port=17525):
+        from .eclectic import Eclectic
+        self.log = log
+        self.port = port
+        self.key = load_key()
+        self.eclectic = Eclectic(on_change=lambda s: self.hub.set_eclectic(s), log=log,
+                                 port=eclectic_port)
+        self.runner = actions.Runner(eclectic=self.eclectic, dsmonitor=dsmonitor, log=log)
+        self.hub = Hub(self.runner, self.eclectic, log=log)
+        self.server = None
+        self.watcher = None
+        self.use_focus = use_focus
+        self._stop = threading.Event()
+
+    @property
+    def link(self) -> str:
+        return f"http://{local_hostname() or lan_address()}:{self.port}/#k={self.key}"
+
+    def start(self):
+        self.server = make_server(self.hub, self.key, port=self.port)
+        threading.Thread(target=self.server.serve_forever, name="surface-http", daemon=True).start()
+        self.eclectic.start()
+        if self.use_focus:
+            from .focus import Watcher
+            self.watcher = Watcher(lambda f: self.hub.set_front(f.app, f.bundle, f.title), log=self.log)
+            self.watcher.start()
+        threading.Thread(target=self._watch_pages, name="surface-pages", daemon=True).start()
+        self.log(f"[surface] iPad page on port {self.port}")
+
+    def _watch_pages(self):
+        while not self._stop.wait(2.0):
+            try:
+                self.hub.reload_pages(force=False)
+            except Exception as e:
+                self.log(f"[surface] reading pages: {e}")
+
+    def stop(self):
+        self._stop.set()
+        if self.watcher:
+            self.watcher.stop()
+        self.eclectic.stop()
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description="DS Surface: the iPad page, without DS Monitor")
+    ap.add_argument("--mock", action="store_true", help="with a stand-in Eclectic on port 17526")
+    ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--no-focus", action="store_true", help="don't follow the front app (not on a Mac)")
+    a = ap.parse_args()
+    eport = 17525
+    if a.mock:
+        from . import mock_eclectic
+        eport = 17526
+        m = mock_eclectic.Mock()
+        srv = mock_eclectic.make_server(m, port=eport)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    s = Surface(log=print, port=a.port, use_focus=not a.no_focus, eclectic_port=eport)
+    s.start()
+    print("Open on the iPad:", s.link)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        s.stop()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,26 @@
+{
+  "name": "Eclectic",
+  "match": {"app": "Eclectic"},
+  "columns": 8,
+  "items": [
+    {"block": "eclectic.track"},
+    {"block": "eclectic.transport"},
+    {"section": "Mixer"},
+    {"type": "fader", "label": "Volume", "min": -60, "max": 6, "default": 0, "rows": 3, "bind": "eclectic.volume_db",
+     "value": {"type": "eclectic", "call": "set_track_volume", "args": {"track_handle": "$track", "value": "$value", "db": true}}},
+    {"type": "knob", "label": "Pan", "min": -1, "max": 1, "default": 0, "rows": 3, "bind": "eclectic.pan",
+     "value": {"type": "eclectic", "call": "set_track_pan", "args": {"track_handle": "$track", "pan": "$value"}}},
+    {"type": "toggle", "label": "Mute", "bind": "eclectic.mute", "rows": 3, "color": "#e5c84d",
+     "on": {"type": "eclectic", "call": "set_track_mute", "args": {"track_handle": "$track", "muted": true}},
+     "off": {"type": "eclectic", "call": "set_track_mute", "args": {"track_handle": "$track", "muted": false}}},
+    {"type": "toggle", "label": "Solo", "bind": "eclectic.solo", "rows": 3, "color": "#4da3e5",
+     "on": {"type": "eclectic", "call": "set_track_solo", "args": {"track_handle": "$track", "soloed": true}},
+     "off": {"type": "eclectic", "call": "set_track_solo", "args": {"track_handle": "$track", "soloed": false}}},
+    {"label": "Instrument", "span": 2, "rows": 3, "action": {"type": "eclectic_command", "name": "Open Instrument Editor"}},
+    {"label": "Play / Stop", "span": 2, "rows": 3, "color": "#3fbf7f", "action": {"type": "eclectic_command", "name": "Play / Stop"}},
+    {"section": "Articulations"},
+    {"block": "eclectic.articulations"},
+    {"section": "Inserts"},
+    {"block": "eclectic.inserts"}
+  ]
+}

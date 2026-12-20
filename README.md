@@ -434,6 +434,43 @@ Settings (optional) in `~/.ds-monitor-config.json`: `takes_inbox`, `takes_length
 (`[-1.0, 2.0]`), `takes_buses` (`{"oboe": "01b_WW HIGH LONGS DRY"}`: exact instrument → bus, wins over
 the template rule), `takes_preproduction_folder` (where theme projects live).
 
+## iPad control surface (2026-12-20, first version, untested on the Mac)
+
+A Home Screen page on the iPad that follows what's in front on the Mac (app, and window title, e.g.
+a plug-in window) and shows the page made for it. For Eclectic it talks straight to Eclectic's own
+API (no MIDI): the selected track with its fader, pan, mute/solo, articulations and inserts, kept
+live from Eclectic's event feed. For other apps buttons run keys, menu commands, Keyboard Maestro
+macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for Cubase.
+
+- **Switch on:** Settings › iPad Surface (copies the link). On the iPad open it in Safari, then
+  Share › Add to Home Screen. Settings › Copy iPad Link copies it again. The link carries a key
+  (kept in `~/Library/Application Support/ds-monitor/surface/key`); without it nothing runs.
+  Mac and iPad must be on the same network; port 47292.
+- **Controls:** button, toggle, multi (segmented), fader, knob, XY pad, gesture pad (tap, swipe
+  up/down/left/right, hold), section headings, and live Eclectic blocks (track, articulations,
+  inserts, transport). Toggles, faders and knobs can show live state (`bind`, e.g. the track's
+  mute or volume).
+- **Edit on the iPad:** Edit (top right) changes the page in front: add, change, move, duplicate
+  or delete controls, set what each sends; for Eclectic commands "Find in Eclectic…" searches its
+  command palette for the exact name. Save writes the page to
+  `~/Library/Application Support/ds-monitor/surface/pages/` (the old one kept as `.json.bak`);
+  built-in pages in `surface/pages/` are never changed. Pages are plain JSON (format in
+  `surface/pages.py`) and reload by themselves when a file changes.
+- **Page choice:** a page whose window title pattern matches wins over the app's plain page,
+  which wins over a `*` page. Tap the page name to pin a page or pick a "manual" one.
+- **From MetaGrid:**
+  `python3 -m surface.import_metagrid ~/path/Backup.mbackup --list`, then
+  `python3 -m surface.import_metagrid ~/path/Backup.mbackup --profile Finder --profile "Keyboard Maestro"`.
+  Keys, text, pauses, Keyboard Maestro, Shortcuts, menu commands, window tiling and AppleScript
+  convert, laid out as in MetaGrid; MIDI-only controls are left out and counted in the report.
+- **Without the Mac app:** `python3 -m surface.server --mock --no-focus` runs the page with a
+  stand-in Eclectic (`surface/mock_eclectic.py`) on any computer.
+- **Not yet checked with the real Eclectic:** whether Eclectic's own app name is "Eclectic" (the
+  built-in page matches that), whether fader moves are written as automation while recording,
+  and how Safari keeps the page awake (iPad Auto-Lock may need to be off while working).
+- Tests: `test_surface_pages.py`, `test_surface_actions.py`, `test_surface_server.py` (stand-in
+  Eclectic end to end), `test_surface_import.py`.
+
 ## Setup
 
 ```bash

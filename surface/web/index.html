@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="DS Surface">
+<meta name="theme-color" content="#0e0f12">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="app.css">
+<title>DS Surface</title>
+</head>
+<body>
+<header id="bar">
+  <span id="dot" class="dot" title="Connection"></span>
+  <button id="pageBtn" class="bar-btn"><span id="pageName">—</span><span id="pinMark" class="pin" hidden>pinned</span></button>
+  <span id="front" class="front"></span>
+  <span class="grow"></span>
+  <button id="editBtn" class="bar-btn">Edit</button>
+</header>
+<main id="grid" class="grid"></main>
+<div id="empty" class="empty" hidden></div>
+<div id="toast" class="toast" hidden></div>
+<div id="sheet" class="sheet" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

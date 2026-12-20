@@ -78,6 +78,25 @@ def load_extra_watch_dirs():
         log(f"[config] failed to load extra watch dirs: {e}")
     return []
 
+def load_surface_enabled():
+    """The iPad control surface (surface/), off unless switched on in Settings."""
+    try:
+        if DS_CONFIG_PATH.exists():
+            return bool(json.loads(DS_CONFIG_PATH.read_text()).get("surface", False))
+    except Exception as e:
+        log(f"[config] failed to read surface: {e}")
+    return False
+
+def save_surface_enabled(on):
+    try:
+        data = json.loads(DS_CONFIG_PATH.read_text()) if DS_CONFIG_PATH.exists() else {}
+        data["surface"] = bool(on)
+        tmp = DS_CONFIG_PATH.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, indent=2) + "\n")
+        tmp.replace(DS_CONFIG_PATH)
+    except Exception as e:
+        log(f"[config] failed to save surface: {e}")
+
 def load_music_start_bar():
     """Bar number where music starts — notes before this bar are ignored in AI analysis."""
     try:
@@ -1862,6 +1881,9 @@ class DSMonitorApp(rumps.App):
         self.auto_item = rumps.MenuItem("Open Tracks with Data on Import Tracks", callback=self.toggle_auto)
         self.keys_item = rumps.MenuItem("Keyboard Shortcuts…", callback=self.edit_shortcuts)
         self.log_item = rumps.MenuItem("Open Log", callback=lambda _: os.system(f'open -a Console "{LOG_PATH}"'))
+        self.surface_item = rumps.MenuItem("iPad Surface", callback=self.toggle_surface)
+        self.surface_link_item = rumps.MenuItem("Copy iPad Link", callback=self.copy_surface_link)
+        self._surface = None
         self._auto = True
         self._import_events = []
         self._auto_panel = None
@@ -1933,6 +1955,54 @@ class DSMonitorApp(rumps.App):
             trigger.serve(lambda a: callAfter(self.run_action, a), log)
         except Exception as e:
             log(f"[trigger] failed: {e}")
+        if load_surface_enabled():
+            self._start_surface()
+
+    # ── iPad control surface (surface/) ──
+    def _start_surface(self):
+        if self._surface is not None:
+            return True
+        try:
+            from PyObjCTools.AppHelper import callAfter
+            from surface.server import Surface
+            s = Surface(dsmonitor=lambda a: callAfter(self.run_action, a), log=log)
+            s.start()
+            self._surface = s
+            return True
+        except Exception as e:
+            log(f"[surface] couldn't start: {e}")
+            return False
+
+    def _stop_surface(self):
+        if self._surface is not None:
+            try:
+                self._surface.stop()
+            except Exception as e:
+                log(f"[surface] stopping: {e}")
+            self._surface = None
+
+    def toggle_surface(self, _):
+        if self._surface:
+            self._stop_surface()
+            save_surface_enabled(False)
+        elif self._start_surface():
+            save_surface_enabled(True)
+            self.copy_surface_link(None)
+        else:
+            rumps.alert("iPad Surface", "Couldn't start it: see the log.")
+        self.update_menu()
+
+    def copy_surface_link(self, _):
+        if not self._surface:
+            return
+        import subprocess
+        link = self._surface.link
+        try:
+            subprocess.run(["/usr/bin/pbcopy"], input=link.encode(), check=False, timeout=3)
+            rumps.notification("iPad Surface", "Link copied",
+                               "Open it in Safari on the iPad, then Share › Add to Home Screen.")
+        except Exception as e:
+            log(f"[surface] copying the link: {e}")
 
     def apply_shortcuts(self, mapping):
         if self._hotkeys is None:
@@ -2256,11 +2326,14 @@ class DSMonitorApp(rumps.App):
         # settings
         if self.settings_item is None:      # built once: an item can only be in one menu
             self.settings_item = rumps.MenuItem("Settings")
-            for it in (self.keys_item, self.auto_item, self.ai_item, self.log_item):
+            for it in (self.keys_item, self.auto_item, self.ai_item, self.surface_item,
+                       self.surface_link_item, self.log_item):
                 self.settings_item.add(it)
             self._decorate(self.settings_item, "gearshape")
         self.auto_item.state = 1 if self._auto else 0
         self.ai_item.state = 1 if AI_ENABLED else 0
+        self.surface_item.state = 1 if self._surface else 0
+        self.surface_link_item.set_callback(self.copy_surface_link if self._surface else None)
         items.append(self.settings_item)
         items.append(rumps.MenuItem("Quit DS//Monitor", callback=rumps.quit_application))
 
