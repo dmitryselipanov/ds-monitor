@@ -55,11 +55,11 @@ function act(body, tile) {
 
 // newest value wins: at most one request in flight per control
 const sending = {};
-function sendValue(id, body) {
+function sendValue(id, body) {   // id: which control's queue; body: what /act gets
   const s = sending[id] || (sending[id] = {busy: false, next: null});
   if (s.busy) { s.next = body; return; }
   s.busy = true;
-  post('act', Object.assign({id}, body)).catch((e) => toast(e.message, true)).finally(() => {
+  post('act', body).catch((e) => toast(e.message, true)).finally(() => {
     s.busy = false;
     if (s.next) { const n = s.next; s.next = null; sendValue(id, n); }
   });
@@ -112,7 +112,12 @@ function showEmpty(text) {
 // ── rendering ──────────────────────────────────────────────────────────────────────────────
 function render() {
   if (!S) return;
-  $('front').textContent = S.front.app + (S.front.title ? ' — ' + S.front.title : '');
+  const E = S.eclectic;
+  const ctx = E && E.connected && /eclectic/i.test(S.front.app || '')
+    ? [E.editor && {midi: 'MIDI editor', timeline: 'Timeline', score: 'Score', modular: 'Modular'}[E.editor],
+       E.notes_selected ? E.notes_selected + ' notes' : E.audio_selected ? E.audio_selected + ' regions' : ''].filter(Boolean).join(' · ')
+    : '';
+  $('front').textContent = S.front.app + (S.front.title ? ' — ' + S.front.title : '') + (ctx ? '  ·  ' + ctx : '');
   $('pinMark').hidden = !S.pinned;
   if (editing) { $('pageName').textContent = 'Editing ' + (editing.src.name || editing.id); return; }
   $('pageName').textContent = S.page ? S.page.name : 'No page';
@@ -163,7 +168,8 @@ function makeItem(it, columns, edit) {
     return sec;
   }
   if (it.kind === 'block') {
-    const b = el('div', 'block' + (it.block === 'eclectic.articulations' ? ' tall' : ''));
+    const tall = {'eclectic.articulations': ' tall', 'eclectic.plugin': ' tall', 'eclectic.cc': ' tall3'}[it.block] || '';
+    const b = el('div', 'block' + tall);
     b.dataset.block = it.block;
     if (edit) b.appendChild(el('div', 'muted', 'Eclectic: ' + it.block.split('.')[1]));
     return b;
@@ -257,7 +263,9 @@ function mkFader(it, edit) {
   };
   show(it.default != null ? it.default : null);
   if (edit) return n;
-  views[it.id] = {update: (v) => { if (!dragging.has(it.id)) show(it.bind ? v : local[it.id]); }};
+  const emit = it.onValue || ((v) => sendValue(it.id, {id: it.id, value: v}));
+  n._show = (v) => { if (!dragging.has(it.id)) show(v); };
+  if (!it.onValue) views[it.id] = {update: (v) => { if (!dragging.has(it.id)) show(it.bind ? v : local[it.id]); }};
   const at = (e) => {
     const r = n.getBoundingClientRect();
     const f = vertical ? 1 - (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
@@ -271,12 +279,12 @@ function mkFader(it, edit) {
     const now = Date.now();
     const v = (now - lastTap < 300 && it.default != null) ? it.default : at(e);
     lastTap = now;
-    local[it.id] = v; show(v); sendValue(it.id, {value: v});
+    local[it.id] = v; show(v); emit(v);
   });
   n.addEventListener('pointermove', (e) => {
     if (!dragging.has(it.id)) return;
     const v = at(e);
-    local[it.id] = v; show(v); sendValue(it.id, {value: v});
+    local[it.id] = v; show(v); emit(v);
   });
   const end = () => setTimeout(() => dragging.delete(it.id), 400);
   n.addEventListener('pointerup', end);
@@ -312,7 +320,9 @@ function mkKnob(it, edit) {
   };
   show(it.default != null ? it.default : null);
   if (edit) return n;
-  views[it.id] = {update: (v) => { if (!dragging.has(it.id)) show(it.bind ? v : local[it.id]); }};
+  const emit = it.onValue || ((v) => sendValue(it.id, {id: it.id, value: v}));
+  n._show = (v) => { if (!dragging.has(it.id)) show(v); };
+  if (!it.onValue) views[it.id] = {update: (v) => { if (!dragging.has(it.id)) show(it.bind ? v : local[it.id]); }};
   let y0 = 0, v0 = 0, lastTap = 0;
   n.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -320,18 +330,18 @@ function mkKnob(it, edit) {
     dragging.add(it.id);
     const now = Date.now();
     if (now - lastTap < 300 && it.default != null) {
-      local[it.id] = it.default; show(it.default); sendValue(it.id, {value: it.default});
+      local[it.id] = it.default; show(it.default); emit(it.default);
     }
     lastTap = now;
     y0 = e.clientY;
-    const b = it.bind ? S.binds[it.id] : null;
-    v0 = local[it.id] != null ? local[it.id] : (b != null ? b : (it.default != null ? it.default : lo));
+    const b = it.bind ? S.binds[it.id] : (it.current ? it.current() : null);
+    v0 = local[it.id] != null && !it.current ? local[it.id] : (b != null ? b : (it.default != null ? it.default : lo));
   });
   n.addEventListener('pointermove', (e) => {
     if (!dragging.has(it.id)) return;
     const v = clamp(v0 + (y0 - e.clientY) / 220 * (hi - lo), lo, hi);
     if (v === local[it.id]) return;
-    local[it.id] = v; show(v); sendValue(it.id, {value: v});
+    local[it.id] = v; show(v); emit(v);
   });
   const end = () => setTimeout(() => dragging.delete(it.id), 400);
   n.addEventListener('pointerup', end);
@@ -361,7 +371,7 @@ function mkXY(it, edit) {
             Y.min + clamp(1 - (e.clientY - r.top) / r.height, 0, 1) * (Y.max - Y.min)];
   };
   let on = false;
-  const go = (e) => { const [x, y] = at(e); show(x, y); sendValue(it.id, {x, y}); };
+  const go = (e) => { const [x, y] = at(e); show(x, y); sendValue(it.id, {id: it.id, x, y}); };
   n.addEventListener('pointerdown', (e) => { e.preventDefault(); n.setPointerCapture(e.pointerId); on = true; go(e); });
   n.addEventListener('pointermove', (e) => { if (on) go(e); });
   n.addEventListener('pointerup', () => { on = false; });
@@ -410,7 +420,34 @@ function blkBtn(text, cls, on, fire) {
 }
 
 function fillBlock(b, block, E) {
-  b.innerHTML = '';
+  const key = blockKey(block, E);
+  if (b._key !== key) {
+    b._key = key;
+    b.innerHTML = '';
+    b._update = buildBlock(b, block, E) || (() => {});
+  }
+  b._update(E);
+}
+
+function blockKey(block, E) {
+  if (!E || !E.connected) return 'off';
+  const t = E.track ? E.track.handle : 0;
+  switch (block) {
+    case 'eclectic.transport': return JSON.stringify(E.transport);
+    case 'eclectic.track': return JSON.stringify([E.track, E.mute, E.solo, E.volume_db]);
+    case 'eclectic.articulations': return JSON.stringify([t, E.articulations, E.articulation, E.notes_selected]);
+    case 'eclectic.inserts': return JSON.stringify([t, E.instrument, E.inserts, E.plugin && E.plugin.handle]);
+    case 'eclectic.plugin': return JSON.stringify([t, E.plugin && [E.plugin.handle, E.plugin.params.map((p) => [p.id, p.name])], E.learn, renaming]);
+    case 'eclectic.cc': return JSON.stringify([t, E.cc.map((c) => [c.cc, c.name])]);
+  }
+  return block;
+}
+
+const GROUP_ORDER = ['Legato', 'Long', 'Short', 'Trem & Trill', 'FX'];
+const GROUP_COLOR = {'Legato': '#4da3e5', 'Long': '#3fbf7f', 'Short': '#e8a028', 'Trem & Trill': '#b07cf0', 'FX': '#e5484d'};
+let renaming = false;
+
+function buildBlock(b, block, E) {
   if (!E || !E.connected) { b.appendChild(el('div', 'muted', 'Eclectic isn’t running')); return; }
   const t = E.track;
   if (block === 'eclectic.transport') {
@@ -436,15 +473,98 @@ function fillBlock(b, block, E) {
     b.appendChild(blkBtn('S', 'solo', E.solo, () => act({block, op: 'solo'})));
   } else if (block === 'eclectic.articulations') {
     if (!E.articulations.length) { b.appendChild(el('div', 'muted', 'No articulations on ' + t.name)); return; }
-    const g = el('div', 'arts');
-    E.articulations.forEach((name, i) => g.appendChild(blkBtn(name, '', i === E.articulation, () => act({block, op: 'set', name}))));
-    b.appendChild(g);
+    if (E.notes_selected) b.appendChild(el('div', 'note-hint', `Applies to ${E.notes_selected} selected note${E.notes_selected > 1 ? 's' : ''}`));
+    const wrap = el('div', 'art-groups');
+    for (const g of GROUP_ORDER) {
+      const items = E.articulations.map((a, i) => [a, i]).filter(([a]) => a.group === g);
+      if (!items.length) continue;
+      const col = el('div', 'art-group');
+      col.style.setProperty('--c', GROUP_COLOR[g]);
+      col.appendChild(el('div', 'art-head', g));
+      for (const [a, i] of items) col.appendChild(blkBtn(a.name, 'art', i === E.articulation, () => act({block, op: 'set', name: a.name})));
+      wrap.appendChild(col);
+    }
+    b.appendChild(wrap);
   } else if (block === 'eclectic.inserts') {
     const c = el('div', 'chips');
-    if (!E.inserts.length) c.appendChild(el('div', 'muted', 'No inserts'));
-    E.inserts.forEach((x) => c.appendChild(el('div', 'chip', x.name)));
+    const chip = (p, cls) => {
+      const x = el('button', 'chip ' + cls + (E.plugin && E.plugin.handle === p.handle ? ' on' : ''), p.name);
+      x.addEventListener('pointerdown', (e) => { e.preventDefault(); act({block: 'eclectic.plugin', op: 'focus', handle: p.handle}); });
+      return x;
+    };
+    if (E.instrument) c.appendChild(chip(E.instrument, 'inst'));
+    E.inserts.forEach((x) => c.appendChild(chip(x, '')));
+    if (!E.instrument && !E.inserts.length) c.appendChild(el('div', 'muted', 'No plug-ins'));
     b.appendChild(c);
+  } else if (block === 'eclectic.plugin') {
+    return buildPlugin(b, E);
+  } else if (block === 'eclectic.cc') {
+    const row = el('div', 'cc-row');
+    const shows = E.cc.map((c) => {
+      const id = 'cc:' + c.cc;
+      const f = mkFader({id, kind: 'fader', label: c.name, rows: 3, min: 0, max: 127,
+        onValue: (v) => sendValue(id, {block, op: 'set', cc: c.cc, value: v / 127})}, false);
+      f.appendChild(el('div', 'cc-num', 'CC' + c.cc));
+      row.appendChild(f);
+      return [c.cc, f];
+    });
+    b.appendChild(row);
+    return (E2) => {
+      for (const [cc, f] of shows) {
+        const c = E2.cc.find((x) => x.cc === cc);
+        if (c && c.value != null) f._show(Math.round(c.value * 127));
+      }
+    };
   }
+}
+
+function buildPlugin(b, E) {
+  const head = el('div', 'plug-head');
+  const p = E.plugin;
+  head.appendChild(el('div', 'plug-name', p ? p.name : 'Plug-in controls'));
+  head.appendChild(blkBtn(E.learn ? 'Learning…' : 'Learn', 'learn', E.learn, () => act({block: 'eclectic.plugin', op: 'learn', on: !E.learn})));
+  if (p && p.params.length) head.appendChild(blkBtn(renaming ? 'Done' : 'Names', '', renaming, () => { renaming = !renaming; update(); }));
+  b.appendChild(head);
+  if (!p) {
+    b.appendChild(el('div', 'muted', E.learn
+      ? 'Move a control in a plug-in window of the selected track: it appears here.'
+      : 'Open a plug-in window or tap a plug-in above. Learn, then move its controls, to put them here.'));
+    return;
+  }
+  if (!p.params.length) {
+    b.appendChild(el('div', 'muted', E.learn ? `Move controls in ${p.name}: each one appears here.` : `Nothing learned for ${p.name} yet: tap Learn, then move its controls.`));
+    return;
+  }
+  const row = el('div', 'plug-row');
+  const shows = [];
+  for (const q of p.params) {
+    if (renaming) {
+      const x = el('div', 'ctl');
+      x.appendChild(el('div', 'lb', q.name));
+      x.appendChild(el('div', 'sub', 'tap to rename'));
+      x.addEventListener('click', () => {
+        const name = prompt(`Name for ${q.name} (empty: remove it)`, q.name);
+        if (name === null) return;
+        act(name.trim() ? {block: 'eclectic.plugin', op: 'rename', id: q.id, name: name.trim()} : {block: 'eclectic.plugin', op: 'remove', id: q.id});
+      });
+      row.appendChild(x);
+      continue;
+    }
+    const id = `plugin:${p.handle}:${q.id}`;
+    const k = mkKnob({id, kind: 'knob', label: q.name, min: 0, max: 1,
+      current: () => { const cur = S.eclectic.plugin && S.eclectic.plugin.params.find((x) => x.id === q.id); return cur ? cur.value : null; },
+      onValue: (v) => sendValue(id, {block: 'eclectic.plugin', op: 'set', id: q.id, value: v})}, false);
+    row.appendChild(k);
+    shows.push([q.id, k]);
+  }
+  b.appendChild(row);
+  return (E2) => {
+    if (!E2.plugin) return;
+    for (const [pid, k] of shows) {
+      const q = E2.plugin.params.find((x) => x.id === pid);
+      if (q && q.value != null) k._show(q.value);
+    }
+  };
 }
 
 // ── page picker ────────────────────────────────────────────────────────────────────────────
@@ -569,6 +689,8 @@ function openPage() {
   useFront.addEventListener('click', () => { appIn.value = (S && S.front.app) || appIn.value; });
   sh.appendChild(useFront);
   const titleIn = field(sh, '…and the window title contains (optional pattern)', src.match.title || '', {hint: 'e.g. Pro-Q for a plug-in window. Pages with a title win over the app’s plain page.'});
+  const edIn = field(sh, '…in this Eclectic editor (optional)', src.match.editor || '', {choices: ['', 'timeline', 'midi', 'score', 'modular']});
+  const selIn = field(sh, '…while this is selected in Eclectic (optional)', src.match.selection || '', {choices: ['', 'notes', 'audio']});
   const colsIn = field(sh, 'Columns', src.columns || 6, {type: 'number'});
   const showIn = field(sh, 'Shows', src.manual ? 'only when picked' : 'automatically', {choices: ['automatically', 'only when picked'], hint: 'Only when picked: a second page for the same app, chosen from the page list.'});
   const apply = () => {
@@ -576,11 +698,13 @@ function openPage() {
     src.name = nameIn.value.trim() || editing.id;
     src.match = {app: appIn.value.trim() || '*'};
     if (titleIn.value.trim()) src.match.title = titleIn.value.trim();
+    if (edIn.value) src.match.editor = edIn.value;
+    if (selIn.value) src.match.selection = selIn.value;
     src.columns = Math.max(1, Math.min(16, parseInt(colsIn.value, 10) || 6));
     if (showIn.value === 'only when picked') src.manual = true; else delete src.manual;
     drawEdit();
   };
-  for (const i of [fileIn, nameIn, appIn, titleIn, colsIn, showIn]) i.addEventListener('change', apply);
+  for (const i of [fileIn, nameIn, appIn, titleIn, edIn, selIn, colsIn, showIn]) i.addEventListener('change', apply);
   sh.appendChild(el('h4', '', 'Add'));
   sheetButtons(sh, [
     ['Button', () => addItem({label: 'New', action: {type: 'keys', keys: ''}})],

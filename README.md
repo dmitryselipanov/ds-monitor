@@ -457,7 +457,24 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
   built-in pages in `surface/pages/` are never changed. Pages are plain JSON (format in
   `surface/pages.py`) and reload by themselves when a file changes.
 - **Page choice:** a page whose window title pattern matches wins over the app's plain page,
-  which wins over a `*` page. Tap the page name to pin a page or pick a "manual" one.
+  which wins over a `*` page. Pages can also ask for Eclectic's context: `"editor"` (timeline,
+  midi, score, modular) and `"selection"` (notes, audio). Selected notes beat the editor, which
+  beats the title. Tap the page name to pin a page or pick a "manual" one.
+- **Filled in from Eclectic (2026-12-20, batch 1):**
+  - **Articulations** of the selected track, grouped from each articulation's notation axes into
+    Legato · Long · Short · Trem & Trill · FX (colour-coded), the active one lit. With notes
+    selected a tap sets those notes' articulation, otherwise the track's playback articulation.
+  - **Notes page** (`eclectic-notes.json`) comes up by itself while notes are selected: velocity
+    pp–ff, step/octave moves (in key), doubling a 3rd/6th/octave, thin every 2nd/3rd/4th, and
+    the articulations. **MIDI editor page** (`eclectic-midi.json`) while the MIDI editor has focus.
+  - **Controllers:** one fader per CC lane the track has, plus Modulation and Expression; moving
+    one sends the CC through Eclectic's `send_midi` (into the armed/selected track, recorded while
+    recording).
+  - **Plug-ins:** the instrument and inserts as chips. Learn, then move controls in the plug-in's
+    window: each touched parameter becomes a knob (up to 48 per plug-in, kept in
+    `~/Library/Application Support/ds-monitor/surface/learned.json`). Names renames or removes
+    them. The page shows a plug-in's knobs when its window comes to the front, or when the track
+    is selected. Eclectic has no call that lists a plug-in's parameters, hence learning.
 - **From MetaGrid:**
   `python3 -m surface.import_metagrid ~/path/Backup.mbackup --list`, then
   `python3 -m surface.import_metagrid ~/path/Backup.mbackup --profile Finder --profile "Keyboard Maestro"`.
@@ -467,9 +484,13 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
   stand-in Eclectic (`surface/mock_eclectic.py`) on any computer.
 - **Not yet checked with the real Eclectic:** whether Eclectic's own app name is "Eclectic" (the
   built-in page matches that), whether fader moves are written as automation while recording,
-  and how Safari keeps the page awake (iPad Auto-Lock may need to be off while working).
+  how Safari keeps the page awake (iPad Auto-Lock may need to be off while working), whether the
+  parameter number in Eclectic's change event is the one `set_plugin_parameter` takes, whether an
+  insert's handle matches the plug-in handle in events, the plug-in window title format, and
+  which MIDI channel `send_midi` CCs need.
 - Tests: `test_surface_pages.py`, `test_surface_actions.py`, `test_surface_server.py` (stand-in
-  Eclectic end to end), `test_surface_import.py`.
+  Eclectic end to end), `test_surface_import.py`, `test_surface_context.py` (articulation groups,
+  context pages, learn, CC).
 
 ## Setup
 

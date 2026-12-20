@@ -1,0 +1,227 @@
+{
+  "name": "Eclectic \u00b7 Notes",
+  "match": {
+    "app": "Eclectic",
+    "selection": "notes"
+  },
+  "columns": 8,
+  "items": [
+    {
+      "block": "eclectic.track"
+    },
+    {
+      "section": "Velocity"
+    },
+    {
+      "type": "multi",
+      "label": "Set velocity",
+      "span": 8,
+      "options": [
+        {
+          "label": "pp 30",
+          "action": {
+            "type": "eclectic",
+            "call": "set_selected_note_velocities",
+            "args": {
+              "velocity": 0.2362
+            }
+          }
+        },
+        {
+          "label": "p 50",
+          "action": {
+            "type": "eclectic",
+            "call": "set_selected_note_velocities",
+            "args": {
+              "velocity": 0.3937
+            }
+          }
+        },
+        {
+          "label": "mp 70",
+          "action": {
+            "type": "eclectic",
+            "call": "set_selected_note_velocities",
+            "args": {
+              "velocity": 0.5512
+            }
+          }
+        },
+        {
+          "label": "mf 90",
+          "action": {
+            "type": "eclectic",
+            "call": "set_selected_note_velocities",
+            "args": {
+              "velocity": 0.7087
+            }
+          }
+        },
+        {
+          "label": "f 105",
+          "action": {
+            "type": "eclectic",
+            "call": "set_selected_note_velocities",
+            "args": {
+              "velocity": 0.8268
+            }
+          }
+        },
+        {
+          "label": "ff 120",
+          "action": {
+            "type": "eclectic",
+            "call": "set_selected_note_velocities",
+            "args": {
+              "velocity": 0.9449
+            }
+          }
+        }
+      ]
+    },
+    {
+      "section": "Move"
+    },
+    {
+      "label": "Step up (in key)",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "transpose_selected_notes_in_key",
+        "args": {
+          "direction": "up",
+          "interval": 1
+        }
+      }
+    },
+    {
+      "label": "Step down (in key)",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "transpose_selected_notes_in_key",
+        "args": {
+          "direction": "down",
+          "interval": 1
+        }
+      }
+    },
+    {
+      "label": "Octave up",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "transpose_selected_notes",
+        "args": {
+          "direction": "up",
+          "interval": 12
+        }
+      }
+    },
+    {
+      "label": "Octave down",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "transpose_selected_notes",
+        "args": {
+          "direction": "down",
+          "interval": 12
+        }
+      }
+    },
+    {
+      "section": "Double"
+    },
+    {
+      "label": "3rd above (in key)",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "duplicate_selected_notes_in_key",
+        "args": {
+          "direction": "up",
+          "interval": 2
+        }
+      }
+    },
+    {
+      "label": "6th below (in key)",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "duplicate_selected_notes_in_key",
+        "args": {
+          "direction": "down",
+          "interval": 5
+        }
+      }
+    },
+    {
+      "label": "Octave above",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "duplicate_selected_notes",
+        "args": {
+          "direction": "up",
+          "interval": 12
+        }
+      }
+    },
+    {
+      "label": "Octave below",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "duplicate_selected_notes",
+        "args": {
+          "direction": "down",
+          "interval": 12
+        }
+      }
+    },
+    {
+      "section": "Thin selection"
+    },
+    {
+      "label": "Every 2nd",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "select_every_nth_selected_note",
+        "args": {
+          "n": 2
+        }
+      }
+    },
+    {
+      "label": "Every 3rd",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "select_every_nth_selected_note",
+        "args": {
+          "n": 3
+        }
+      }
+    },
+    {
+      "label": "Every 4th",
+      "span": 2,
+      "action": {
+        "type": "eclectic",
+        "call": "select_every_nth_selected_note",
+        "args": {
+          "n": 4
+        }
+      }
+    },
+    {
+      "section": "Articulation of the selected notes"
+    },
+    {
+      "block": "eclectic.articulations"
+    }
+  ]
+}

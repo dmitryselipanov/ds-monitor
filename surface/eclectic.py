@@ -5,8 +5,11 @@ Events: ws://127.0.0.1:17525/events, {"subscribe": [...]}, then {"event", "seq",
         {"dropped": n} means events were lost and what's shown has to be read again.
 
 The state follows the selected track (the first one when several are selected): its name and
-colour, mute/solo/fader/pan, articulations and inserts, plus the transport. Opening a project
-replays nothing, so the state is read again on connect, on projectOpened and after "dropped".
+colour, mute/solo/fader/pan, articulations (grouped Long / Short / Legato / Trem & Trill / FX
+from each patch's notation axes), inserts, its instrument, its CC lanes and the plug-in whose
+controls are shown; plus the transport and the context: which editor has focus and what is
+selected. Opening a project replays nothing, so the state is read again on connect, on
+projectOpened and after "dropped".
 """
 
 import json
@@ -28,7 +31,20 @@ EVENTS = [
     "transportStarted", "transportStopped", "transportRecordStarted", "transportRecordStopped",
     "transportCycleChanged", "transportBarChanged", "transportSeeked", "tempoChanged",
     "projectOpened", "projectClosed",
+    "selectedNotesChanged", "selectedAudioRegionsChanged", "focusedEditorChanged",
+    "pluginParameterChanged", "automationParameterValueChanged",
 ]
+EDITORS = {0: None, 1: "timeline", 2: "midi", 3: "score", 4: "modular"}
+DEFAULT_CC = ((1, "Modulation"), (11, "Expression"))
+
+GROUPS = {"Legato": "#4da3e5", "Long": "#3fbf7f", "Short": "#e8a028",
+          "Trem & Trill": "#b07cf0", "FX": "#e5484d"}
+SHORT_LENGTHS = {"Staccatissimo", "Staccato"}
+SHORT_PRODUCTIONS = {"Pizzicato", "SnapPizzicato", "ColLegnoBattuto"}
+_NAME_HINTS = (("Legato", ("legato", "slur", "lgt")),
+               ("Trem & Trill", ("trem", "trill", "flutter", "flz")),
+               ("FX", ("fx", "effect", "harmonic", "col legno", "rip", "fall", "gliss", "cluster", "bend")),
+               ("Short", ("stacc", "spicc", "pizz", "short", "marc", "sfz", "stab", "bartok", "snap")))
 
 
 class EclecticError(RuntimeError):
@@ -48,6 +64,30 @@ def hex_color(c) -> str | None:
         return "#%02x%02x%02x" % (int(c["r"]), int(c["g"]), int(c["b"]))
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def art_group(patch: dict) -> str:
+    """Musical function of an articulation patch, from its notation axes (what Eclectic writes in
+    the score), falling back to words in its name."""
+    ax = patch.get("notation_axes") or {}
+    legato = patch.get("legato") or ax.get("legato")
+    if legato in ("Legato", "Fast"):
+        return "Legato"
+    if ax.get("reiteration") not in (None, "None"):
+        return "Trem & Trill"
+    if (ax.get("pitch") == "Harmonic" or ax.get("production") == "ColLegnoTratto"
+            or ax.get("onset") not in (None, "None") or ax.get("release") not in (None, "None")
+            or ax.get("stroke") == "Ricochet"):
+        return "FX"
+    if ax.get("production") in SHORT_PRODUCTIONS or ax.get("length") in SHORT_LENGTHS:
+        return "Short"
+    if ax.get("length") or ax.get("production"):
+        return "Long"
+    name = (patch.get("name") or "").lower()
+    for group, words in _NAME_HINTS:
+        if any(w in name for w in words):
+            return group
+    return "Long"
 
 
 class Client:
@@ -79,6 +119,8 @@ class Client:
 def empty_state() -> dict:
     return {"connected": False, "track": None, "mute": None, "solo": None, "volume_db": None,
             "pan": None, "articulations": [], "articulation": None, "inserts": [],
+            "instrument": None, "cc": [], "plugin": None, "learn": False,
+            "editor": None, "notes_selected": 0, "audio_selected": 0,
             "transport": {"playing": False, "recording": False, "cycle": False,
                           "position": "", "tempo": None}}
 
@@ -89,17 +131,21 @@ class Eclectic:
     on_change(state) is called (from that thread) with a copy whenever something shown changes.
     """
 
-    def __init__(self, on_change=lambda s: None, log=lambda m: None, host=HOST, port=PORT):
+    def __init__(self, on_change=lambda s: None, log=lambda m: None, host=HOST, port=PORT,
+                 learned=None):
         self.client = Client(host, port)
         self.host, self.port = host, port
         self.on_change = on_change
         self.log = log
+        self.learned = learned
         self.state = empty_state()
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._conn = None
         self._thread = None
-        self._art_plugin = None
+        self._plugins = {}           # plugin handle → name, for the selected track
+        self._values = {}            # (plugin handle, param id) → 0..1, as last seen
+        self._cc_handles = {}        # automation parameter handle → CC number
         self._last_transport_read = 0.0
 
     # public ------------------------------------------------------------------------------------
@@ -129,9 +175,12 @@ class Eclectic:
             t = self.state["track"]
             return t["handle"] if t else None
 
-    @property
-    def articulation_plugin(self):
-        return self._art_plugin
+    def context(self) -> dict:
+        """What the page choice can use: the focused editor and the kind of selection."""
+        with self._lock:
+            s = self.state
+            sel = "notes" if s["notes_selected"] else "audio" if s["audio_selected"] else None
+            return {"editor": s["editor"], "selection": sel} if s["connected"] else {}
 
     # feed loop ---------------------------------------------------------------------------------
     def _run(self):
@@ -160,8 +209,7 @@ class Eclectic:
                 self._set_connected(False)
 
     def _read(self, conn):
-        pinger = threading.Thread(target=self._ping, args=(conn,), daemon=True)
-        pinger.start()
+        threading.Thread(target=self._ping, args=(conn,), daemon=True).start()
         conn.sock.settimeout(30)
         while not self._stop.is_set():
             try:
@@ -192,8 +240,10 @@ class Eclectic:
             if self.state["connected"] == on:
                 return
             if not on:
+                learn = self.state["learn"]
                 self.state = empty_state()
-                self._art_plugin = None
+                self.state["learn"] = learn
+                self._plugins, self._values, self._cc_handles = {}, {}, {}
             else:
                 self.state["connected"] = True
         self._changed()
@@ -203,6 +253,13 @@ class Eclectic:
             self.on_change(self.snapshot())
         except Exception as e:  # a listener must never stop the feed
             self.log(f"[surface] state listener: {e}")
+
+    def _try(self, name, args=None, default=None):
+        try:
+            out = self.call(name, args)
+            return default if out is None else out
+        except EclecticError:
+            return default
 
     # reading state -----------------------------------------------------------------------------
     def refresh_all(self):
@@ -214,51 +271,83 @@ class Eclectic:
         sel = self.call("get_selected_tracks") or []
         t = sel[0] if sel else None
         with self._lock:
+            before = self.track_handle
             if not t:
                 self.state.update(track=None, mute=None, solo=None, volume_db=None, pan=None,
-                                  articulations=[], articulation=None, inserts=[])
-                self._art_plugin = None
+                                  articulations=[], articulation=None, inserts=[], instrument=None,
+                                  cc=[], plugin=None)
+                self._plugins, self._cc_handles = {}, {}
             else:
                 self.state["track"] = {"handle": t["handle"], "name": t.get("name", ""),
                                        "type": t.get("type", ""), "color": hex_color(t.get("color")),
                                        "count": len(sel)}
         if t:
-            self._read_mix(t["handle"])
-            self._read_articulations(t["handle"])
-            self._read_inserts(t["handle"])
+            h = t["handle"]
+            self._read_mix(h)
+            self._read_articulations(h)
+            self._read_plugins(h)
+            self._read_cc(h)
+            if before != h:
+                with self._lock:
+                    self.state["plugin"] = None
+                inst = self.state["instrument"]
+                if inst and self.learned and self.learned.params(inst["name"]):
+                    self.focus_plugin(inst["handle"], notify=False)
         if notify:
             self._changed()
 
     def _read_mix(self, h):
-        try:
-            mix = self.call("get_track_mix_state", {"handle": h}) or {}
-        except EclecticError:
-            mix = {}
+        mix = self._try("get_track_mix_state", {"handle": h}, {})
         with self._lock:
             self.state.update(mute=mix.get("mute"), solo=mix.get("solo"),
                               volume_db=mix.get("volume_db"), pan=mix.get("pan"))
 
     def _read_articulations(self, h):
-        try:
-            a = self.call("get_track_articulations", {"track_handle": h}) or {}
-        except EclecticError:
-            a = {}
-        names = [p.get("name", "") for p in a.get("patches") or [] if isinstance(p, dict)]
+        a = self._try("get_track_articulations", {"track_handle": h}, {})
+        arts = [{"name": p.get("name", ""), "group": art_group(p)}
+                for p in a.get("patches") or [] if isinstance(p, dict)]
+        active = a.get("active_index")
         with self._lock:
-            self._art_plugin = a.get("plugin_handle")
-            self.state["articulations"] = names
-            self.state["articulation"] = a.get("active_index") if names else None
+            self.state["articulations"] = arts
+            self.state["articulation"] = active if arts and isinstance(active, int) and active >= 0 else None
 
-    def _read_inserts(self, h):
-        try:
-            chain = self.call("get_primary_effect_chain", {"track_handle": h})
-            fx = self.call("get_effects", {"chain_handle": chain}) if chain else []
-        except EclecticError:
-            fx = []
+    def _read_plugins(self, h):
+        chain = self._try("get_primary_effect_chain", {"track_handle": h})
+        fx = self._try("get_effects", {"chain_handle": chain}, []) if chain else []
         ins = [{"handle": e.get("handle"), "name": e.get("plugin_name", "")}
-               for e in fx or [] if isinstance(e, dict) and e.get("type") == "Insert"]
+               for e in fx if isinstance(e, dict) and e.get("type") == "Insert"]
+        full = self._try("get_track_full", {"handle": h}, {})
+        inst = None
+        ih = full.get("instrument_handle") if isinstance(full, dict) else None
+        if ih:
+            name = next((i.get("instrument") for i in self._try("get_loaded_instruments", None, [])
+                         if isinstance(i, dict) and i.get("track_handle") == h and i.get("instrument")),
+                        None) or full.get("instrument_name") or "Instrument"
+            inst = {"handle": ih, "name": name}
         with self._lock:
             self.state["inserts"] = ins
+            self.state["instrument"] = inst
+            self._plugins = {i["handle"]: i["name"] for i in ins}
+            if inst:
+                self._plugins[inst["handle"]] = inst["name"]
+            p = self.state["plugin"]
+            if p and p["handle"] not in self._plugins:
+                self.state["plugin"] = None
+
+    def _read_cc(self, h):
+        params = self._try("get_automation_parameters", {"track_handle": h}, [])
+        lanes, handles = {}, {}
+        for p in params:
+            if isinstance(p, dict) and p.get("kind") == "cc" and isinstance(p.get("cc_number"), int) \
+                    and 0 <= p["cc_number"] < 128:
+                lanes[p["cc_number"]] = p.get("name") or f"CC{p['cc_number']}"
+                handles[p.get("handle")] = p["cc_number"]
+        for n, name in DEFAULT_CC:
+            lanes.setdefault(n, name)
+        with self._lock:
+            old = {c["cc"]: c.get("value") for c in self.state["cc"]}
+            self.state["cc"] = [{"cc": n, "name": lanes[n], "value": old.get(n)} for n in sorted(lanes)]
+            self._cc_handles = handles
 
     def refresh_transport(self, notify=True):
         self._last_transport_read = time.monotonic()
@@ -270,6 +359,63 @@ class Eclectic:
                 "tempo": t.get("tempo")}
         if notify:
             self._changed()
+
+    # plug-in controls ------------------------------------------------------------------------
+    def _plugin_view(self, handle) -> dict | None:
+        name = self._plugins.get(handle)
+        if name is None:
+            return None
+        params = self.learned.params(name) if self.learned else []
+        for p in params:
+            p["value"] = self._values.get((handle, p["id"]))
+        return {"handle": handle, "name": name, "params": params}
+
+    def focus_plugin(self, handle, notify=True) -> bool:
+        with self._lock:
+            view = self._plugin_view(handle)
+            if view is None:
+                return False
+            self.state["plugin"] = view
+        if notify:
+            self._changed()
+        return True
+
+    def focus_by_title(self, title: str):
+        """A plug-in window in front: show that plug-in's controls (its name is in the title)."""
+        t = (title or "").lower()
+        with self._lock:
+            hits = sorted(((len(n), h) for h, n in self._plugins.items() if n and n.lower() in t), reverse=True)
+            cur = self.state["plugin"]
+        if hits and (not cur or cur["handle"] != hits[0][1]):
+            self.focus_plugin(hits[0][1])
+
+    def set_learn(self, on: bool):
+        self._set(learn=bool(on))
+
+    def plugin_name(self, handle):
+        return self._plugins.get(handle)
+
+    def note_value(self, handle, pid, value):
+        """A value the surface itself sent, shown at once."""
+        with self._lock:
+            self._values[(handle, pid)] = value
+            p = self.state["plugin"]
+            if p and p["handle"] == handle:
+                for q in p["params"]:
+                    if q["id"] == pid:
+                        q["value"] = value
+
+    def relearned(self):
+        """After a rename or removal: re-read the shown plug-in's controls."""
+        p = self.state["plugin"]
+        if p:
+            self.focus_plugin(p["handle"])
+
+    def note_cc(self, cc, value):
+        with self._lock:
+            for c in self.state["cc"]:
+                if c["cc"] == cc:
+                    c["value"] = value
 
     # events ------------------------------------------------------------------------------------
     def handle(self, name: str, args: dict):
@@ -290,7 +436,8 @@ class Eclectic:
         elif name == "trackPanChanged" and mine:
             self._set(pan=args.get("pan"))
         elif name == "activeArticulationChanged" and mine:
-            self._set(articulation=args.get("articulation_index"))
+            i = args.get("articulation_index")
+            self._set(articulation=i if isinstance(i, int) and i >= 0 else None)
         elif name == "pluginArticulationsChanged" or name.startswith("effectChain"):
             if mine or args.get("track_handle") is None:
                 self.refresh_track()
@@ -298,12 +445,44 @@ class Eclectic:
             if mine or args.get("track_handle") is None:
                 h = self.track_handle
                 if h is not None:
-                    self._read_inserts(h)
+                    self._read_plugins(h)
                     self._changed()
+        elif name == "selectedNotesChanged":
+            self._set(notes_selected=int(args.get("count") or 0))
+        elif name == "selectedAudioRegionsChanged":
+            self._set(audio_selected=int(args.get("count") or 0))
+        elif name == "focusedEditorChanged":
+            self._set(editor=EDITORS.get(args.get("editor")))
+        elif name == "pluginParameterChanged":
+            self._plugin_param(args)
+        elif name == "automationParameterValueChanged" and mine:
+            cc = self._cc_handles.get(args.get("parameter_handle"))
+            if cc is not None and isinstance(args.get("value"), (int, float)):
+                self.note_cc(cc, args["value"])
+                self._changed()
         elif name.startswith("transport") or name == "tempoChanged":
             # bar changes come often while playing: read at most ~8 times a second
             if name != "transportBarChanged" or time.monotonic() - self._last_transport_read > 0.12:
                 self.refresh_transport()
+
+    def _plugin_param(self, args):
+        ph, pid, v = args.get("plugin_handle"), args.get("parameter_index"), args.get("value")
+        if not isinstance(pid, int) or ph not in self._plugins:
+            return                    # a plug-in on another track
+        if isinstance(v, (int, float)):
+            self._values[(ph, pid)] = v
+        name = self._plugins[ph]
+        learned = False
+        if self.state["learn"] and self.learned:
+            learned = self.learned.add(name, pid)
+        cur = self.state["plugin"]
+        if learned or not cur or cur["handle"] != ph:
+            if learned or (self.learned and self.learned.params(name)):
+                self.focus_plugin(ph)
+            return
+        self.note_value(ph, pid, v)
+        if any(p["id"] == pid for p in cur["params"]):
+            self._changed()
 
     def _set(self, **kw):
         with self._lock:

@@ -1,0 +1,28 @@
+{
+  "name": "Eclectic \u00b7 MIDI editor",
+  "match": {
+    "app": "Eclectic",
+    "editor": "midi"
+  },
+  "columns": 8,
+  "items": [
+    {
+      "block": "eclectic.track"
+    },
+    {
+      "block": "eclectic.transport"
+    },
+    {
+      "section": "Articulations"
+    },
+    {
+      "block": "eclectic.articulations"
+    },
+    {
+      "section": "Controllers"
+    },
+    {
+      "block": "eclectic.cc"
+    }
+  ]
+}

@@ -140,7 +140,7 @@ class Surface(unittest.TestCase):
 
     def test_blocks(self):
         self.assertEqual(self.post("act", {"block": "eclectic.articulations", "op": "set", "name": "Spiccato"})[0], 200)
-        self.assertTrue(wait(lambda: self.ecl.snapshot()["articulation"] == 2))
+        self.assertTrue(wait(lambda: self.ecl.snapshot()["articulation"] == 3))
         self.assertEqual(self.post("act", {"block": "eclectic.articulations", "op": "set", "name": "Rips"})[0], 400)
         solo = self.mock.tracks[3]["solo"]
         self.post("act", {"block": "eclectic.track", "op": "solo"})

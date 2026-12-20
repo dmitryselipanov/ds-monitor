@@ -10,7 +10,9 @@ A page is a JSON file:
     }
 
 "match" can also hold "title": a regular expression searched in the front window's title
-(case-insensitive), e.g. {"app": "Eclectic", "title": "Pro-Q"} for a plug-in window.
+(case-insensitive), e.g. {"app": "Eclectic", "title": "Pro-Q"} for a plug-in window;
+"editor": the Eclectic editor with focus ("timeline", "midi", "score", "modular"); and
+"selection": what is selected in Eclectic ("notes", "audio").
 "manual": true keeps a page out of the automatic choice: it shows only when picked on the iPad.
 
 Items (every control takes "label", optional "color", "span" (columns), "rows" (height) and
@@ -60,7 +62,10 @@ ACTION_FIELDS = {
 }
 VALUE_TYPES = ("eclectic", "applescript")
 
-BLOCKS = ("eclectic.track", "eclectic.articulations", "eclectic.inserts", "eclectic.transport")
+BLOCKS = ("eclectic.track", "eclectic.articulations", "eclectic.inserts", "eclectic.transport",
+          "eclectic.plugin", "eclectic.cc")
+EDITORS = ("timeline", "midi", "score", "modular")
+SELECTIONS = ("notes", "audio")
 BINDS = ("eclectic.mute", "eclectic.solo", "eclectic.volume_db", "eclectic.pan",
          "eclectic.playing", "eclectic.recording", "eclectic.cycle", "eclectic.articulation")
 CONTROLS = ("button", "toggle", "multi", "fader", "knob", "xy", "pad")
@@ -192,6 +197,10 @@ def parse_page(page, pid: str) -> dict:
     match = page.get("match")
     if not isinstance(match, dict) or not isinstance(match.get("app"), str):
         raise PageError(f"{pid}: needs \"match\": {{\"app\": …}}")
+    if "editor" in match and match["editor"] not in EDITORS:
+        raise PageError(f"{pid}: match.editor is one of {', '.join(EDITORS)}")
+    if "selection" in match and match["selection"] not in SELECTIONS:
+        raise PageError(f"{pid}: match.selection is one of {', '.join(SELECTIONS)}")
     if "title" in match:
         try:
             re.compile(match["title"])
@@ -258,9 +267,13 @@ def _app_fits(want: str, app: str, bundle: str) -> bool:
     return w == "*" or w == (app or "").lower() or w == (bundle or "").lower()
 
 
-def pick(pages: dict[str, dict], app: str, bundle: str = "", title: str = "") -> dict | None:
-    """The page that fits best: app + window title, then app, then a "*" page. Ties go to the
-    first by file name."""
+def pick(pages: dict[str, dict], app: str, bundle: str = "", title: str = "",
+         ctx: dict | None = None) -> dict | None:
+    """The page that fits best. A page only fits when everything in its match holds; then the
+    more it asks for, the better: selection (4), window title (3), editor (2), the app itself
+    (2) or "*" (1). Ties go to the first by file name. ctx is Eclectic's context:
+    {"editor": "midi"…, "selection": "notes"…}."""
+    ctx = ctx or {}
     best, best_score = None, 0
     for pid in sorted(pages):
         page = pages[pid]
@@ -269,12 +282,19 @@ def pick(pages: dict[str, dict], app: str, bundle: str = "", title: str = "") ->
         m = page["match"]
         if not _app_fits(m["app"], app, bundle):
             continue
+        score = 1 if m["app"].strip() == "*" else 2
         if "title" in m:
             if not re.search(m["title"], title or "", re.IGNORECASE):
                 continue
-            score = 3
-        else:
-            score = 1 if m["app"].strip() == "*" else 2
+            score += 3
+        if "editor" in m:
+            if ctx.get("editor") != m["editor"]:
+                continue
+            score += 2
+        if "selection" in m:
+            if ctx.get("selection") != m["selection"]:
+                continue
+            score += 4
         if score > best_score:
             best, best_score = page, score
     return best

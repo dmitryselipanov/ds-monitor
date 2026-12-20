@@ -128,7 +128,8 @@ class Hub:
         with self.lock:
             if self.pinned:
                 return self.pages.get(self.pinned)
-            return P.pick(self.pages, self.front["app"], self.front["bundle"], self.front["title"])
+            ctx = self.eclectic.context() if self.eclectic is not None else {}
+            return P.pick(self.pages, self.front["app"], self.front["bundle"], self.front["title"], ctx)
 
     # inputs -----------------------------------------------------------------------------------
     def set_front(self, app, bundle="", title=""):
@@ -285,12 +286,66 @@ class Hub:
             return f"{op} {'off' if cur else 'on'}"
         if block == "eclectic.articulations" and op == "set":
             name = req.get("name")
-            if name not in st["articulations"]:
+            if name not in [a["name"] for a in st["articulations"]]:
                 raise ValueError("no such articulation on this track")
+            if st["notes_selected"]:
+                # notes selected: they get the articulation (one undo step), as in the editor
+                self.runner.submit({"type": "eclectic", "call": "apply_playback_articulation_to_selected_notes",
+                                    "args": {"name": name}}, f"{name} → {st['notes_selected']} notes")
+                return f"{name} on {st['notes_selected']} notes"
             self.runner.submit({"type": "eclectic", "call": "set_playback_articulation",
                                 "args": {"track_handle": h, "name": name}}, name)
             return name
+        if block == "eclectic.cc" and op == "set":
+            cc = req.get("cc")
+            if cc not in [c["cc"] for c in st["cc"]]:
+                raise ValueError("no such CC lane")
+            v = self._unit(req.get("value"))
+            ecl.note_cc(cc, v)
+            # played in as if from a keyboard: the selected track hears it, and records it
+            self._value(f"cc:{cc}", [({"min": 0, "max": 127, "value": {
+                "type": "eclectic", "call": "send_midi", "args": {"bytes": [176, cc, "$value"]}}},
+                round(v * 127))])
+            return f"CC{cc}"
+        if block == "eclectic.plugin":
+            return self._plugin_op(ecl, st, op, req)
         raise ValueError("unknown block op")
+
+    @staticmethod
+    def _unit(v) -> float:
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v):
+            raise ValueError("value must be a number")
+        return min(1.0, max(0.0, float(v)))
+
+    def _plugin_op(self, ecl, st, op, req) -> str:
+        if op == "learn":
+            ecl.set_learn(bool(req.get("on")))
+            return "learn " + ("on" if req.get("on") else "off")
+        if op == "focus":
+            if not ecl.focus_plugin(req.get("handle")):
+                raise ValueError("no such plug-in on this track")
+            return "focus"
+        plug = st["plugin"]
+        if not plug:
+            raise RuntimeError("no plug-in shown")
+        pid = req.get("id")
+        if pid not in [p["id"] for p in plug["params"]]:
+            raise ValueError("no such control")
+        if op == "set":
+            v = self._unit(req.get("value"))
+            ecl.note_value(plug["handle"], pid, v)
+            self._value(f"plugin:{plug['handle']}:{pid}", [({"min": 0, "max": 1, "value": {
+                "type": "eclectic", "call": "set_plugin_parameter",
+                "args": {"plugin_handle": plug["handle"], "param_id": pid, "value": "$value"}}}, v)])
+            return "set"
+        if op in ("rename", "remove") and ecl.learned:
+            if op == "rename":
+                ecl.learned.rename(plug["name"], pid, str(req.get("name", "")))
+            else:
+                ecl.learned.remove(plug["name"], pid)
+            ecl.relearned()
+            return op
+        raise ValueError("unknown plug-in op")
 
 
 def _needs_track(obj) -> bool:
@@ -437,11 +492,12 @@ class Surface:
 
     def __init__(self, dsmonitor=None, log=print, port=PORT, use_focus=True, eclectic_port=17525):
         from .eclectic import Eclectic
+        from .learn import Learned
         self.log = log
         self.port = port
         self.key = load_key()
         self.eclectic = Eclectic(on_change=lambda s: self.hub.set_eclectic(s), log=log,
-                                 port=eclectic_port)
+                                 port=eclectic_port, learned=Learned())
         self.runner = actions.Runner(eclectic=self.eclectic, dsmonitor=dsmonitor, log=log)
         self.hub = Hub(self.runner, self.eclectic, log=log)
         self.server = None
@@ -459,10 +515,15 @@ class Surface:
         self.eclectic.start()
         if self.use_focus:
             from .focus import Watcher
-            self.watcher = Watcher(lambda f: self.hub.set_front(f.app, f.bundle, f.title), log=self.log)
+            self.watcher = Watcher(self._front, log=self.log)
             self.watcher.start()
         threading.Thread(target=self._watch_pages, name="surface-pages", daemon=True).start()
         self.log(f"[surface] iPad page on port {self.port}")
+
+    def _front(self, f):
+        if "eclectic" in f.app.lower() or "eclectic" in f.bundle.lower():
+            self.eclectic.focus_by_title(f.title)     # a plug-in window: show its controls
+        self.hub.set_front(f.app, f.bundle, f.title)
 
     def _watch_pages(self):
         while not self._stop.wait(2.0):

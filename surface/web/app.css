@@ -69,7 +69,28 @@ button { font: inherit; color: inherit; }
 
 /* Eclectic blocks */
 .block { grid-column: 1 / -1; display: flex; gap: var(--gap); flex-wrap: wrap; align-items: stretch; padding: 0; background: none; border: 0; }
-.block.tall { grid-row: span 2; }
+.block.tall { grid-row: span 2; min-height: calc(var(--row) * 2 + var(--gap)); height: auto; }
+.block.tall3 { grid-row: span 3; }
+.block.tall, .block.tall3 { flex-direction: column; flex-wrap: nowrap; }
+.note-hint { font-size: 12px; color: var(--accent); padding: 0 4px; }
+.art-groups { display: flex; gap: var(--gap); width: 100%; align-items: flex-start; flex-wrap: wrap; }
+.art-group { flex: 1 1 150px; display: flex; flex-direction: column; gap: 6px; min-width: 140px; }
+.art-head { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--c); padding: 2px 4px; border-bottom: 2px solid var(--c); }
+.blk-btn.art { min-height: 52px; font-weight: 500; padding: 4px 8px; text-align: center; border-left: 3px solid var(--c); }
+.blk-btn.art.on { background: var(--c); border-color: var(--c); color: #111; }
+.chip.on { background: var(--accent); color: #111; border-color: var(--accent); }
+.chip.inst { border-style: dashed; }
+button.chip { cursor: pointer; }
+.plug-head { display: flex; gap: var(--gap); align-items: stretch; height: 44px; }
+.plug-name { flex: 1; display: flex; align-items: center; font-size: 17px; font-weight: 600; padding: 0 6px; }
+.plug-head .blk-btn { min-width: 96px; }
+.blk-btn.learn.on { background: var(--bad); border-color: var(--bad); color: #fff; }
+.plug-row, .cc-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: var(--gap); width: 100%; }
+.plug-row .ctl { height: var(--row); min-height: var(--row); }
+.plug-row .knob { height: calc(var(--row) * 1.6); }
+.cc-row { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); height: 100%; }
+.cc-row .fader { height: 100%; min-height: calc(var(--row) * 3 + var(--gap) * 2); }
+.cc-num { position: absolute; top: 6px; left: 0; right: 0; font-size: 11px; color: var(--tx2); font-family: var(--mono); pointer-events: none; }
 .trk { flex: 1; min-width: 200px; border-radius: var(--r); background: var(--tile); border: 1px solid var(--line); border-left: 6px solid var(--c, var(--line)); padding: 10px 14px; display: flex; flex-direction: column; justify-content: center; }
 .trk .name { font-size: 20px; font-weight: 600; }
 .trk .meta { font-size: 12px; color: var(--tx2); font-family: var(--mono); }

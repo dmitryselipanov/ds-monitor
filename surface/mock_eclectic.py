@@ -16,16 +16,25 @@ from . import ws
 
 TRACKS = [
     {"handle": 3, "name": "Violins 1", "type": "Instrument", "color": {"r": 26, "g": 120, "b": 239, "a": 255},
-     "arts": ["Long", "Long Con Sord", "Spiccato", "Pizzicato", "Tremolo"], "fx": ["Pro-Q 4", "Gain"]},
+     "arts": ["Legato", "Long", "Long Con Sord", "Spiccato", "Pizzicato", "Tremolo", "Harmonics"],
+     "fx": ["Pro-Q 4", "Gain"], "inst": "SINE Player"},
     {"handle": 4, "name": "Horns a4", "type": "Instrument", "color": {"r": 232, "g": 160, "b": 40, "a": 255},
-     "arts": ["Long", "Staccato", "Rips"], "fx": []},
+     "arts": ["Long", "Staccato", "Rips"], "fx": [], "inst": "SINE Player"},
     {"handle": 5, "name": "Pads", "type": "Instrument", "color": {"r": 140, "g": 90, "b": 220, "a": 255},
-     "arts": [], "fx": ["Valhalla Room", "Pro-C 2", "Pro-L 2"]},
+     "arts": [], "fx": ["Valhalla Room", "Pro-C 2", "Pro-L 2"], "inst": "Pigments"},
 ]
 
 
 COMMANDS = ["Play / Stop", "Toggle Cycle", "Undo", "Redo", "Save", "Go To Start",
             "Open Instrument Editor", "Activate/Deactivate Track"]
+
+
+AXES = {  # notation axes Eclectic gives each patch
+    "Legato": {"legato": "Legato"}, "Long": {"length": "Sustained"},
+    "Long Con Sord": {"length": "Sustained"}, "Spiccato": {"length": "Staccato"},
+    "Staccato": {"length": "Staccato"}, "Pizzicato": {"production": "Pizzicato"},
+    "Tremolo": {"reiteration": "Tremolo"}, "Harmonics": {"pitch": "Harmonic"}, "Rips": {"onset": "Rip"},
+}
 
 
 class Mock:
@@ -40,6 +49,9 @@ class Mock:
         self.clients = []          # (Connection, set of subscriptions)
         self.calls = []            # (name, args) log for tests
         self.seq = 0
+        self.notes_selected = 0
+        self.midi = []             # bytes sent with send_midi
+        self.params = {}           # (plugin handle, id) → value
 
     # events -----------------------------------------------------------------------------------
     def emit(self, name, **args):
@@ -53,6 +65,20 @@ class Mock:
                     conn.send_json(frame)
                 except OSError:
                     pass
+
+    def select_notes(self, n, track=3):
+        self.notes_selected = n
+        self.emit("selectedNotesChanged", track_handle=track if n else 0, count=n)
+
+    def focus_editor(self, editor: int):
+        self.emit("focusedEditorChanged", editor=editor)
+
+    def touch_param(self, plugin_handle, pid, value):
+        """A knob moved in a plug-in's own window."""
+        self.params[(plugin_handle, pid)] = value
+        track = plugin_handle // 1000 if plugin_handle >= 1000 else plugin_handle // 100
+        self.emit("pluginParameterChanged", track_handle=track, plugin_handle=plugin_handle,
+                  parameter_index=pid, value=value)
 
     def select(self, handle):
         self.selected = [handle] if handle else []
@@ -73,8 +99,37 @@ class Mock:
                     "solo": tr["solo"], "format": "Stereo"}
         if name == "get_track_articulations":
             tr = t("track_handle")
-            return {"plugin_handle": tr["handle"] * 100, "active_index": tr["active"],
-                    "patches": [{"name": n} for n in tr["arts"]]}
+            return {"plugin_handle": tr["handle"] * 100 if tr["arts"] else 0,
+                    "active_index": tr["active"] if tr["arts"] else -1,
+                    "patches": [{"name": n, "legato": AXES.get(n, {}).get("legato", "None"),
+                                 "notation_axes": dict({"production": "Arco", "length": "Auto"}, **AXES.get(n, {}))}
+                                for n in tr["arts"]]}
+        if name == "get_track_full":
+            tr = t()
+            return {"handle": tr["handle"], "name": tr["name"], "instrument_handle": tr["handle"] * 100,
+                    "instrument_name": tr["name"] + " - patch"}
+        if name == "get_loaded_instruments":
+            return [{"track_handle": h, "name": x["name"], "instrument": x["inst"], "status": "Loaded"}
+                    for h, x in self.tracks.items()]
+        if name == "get_automation_parameters":
+            t("track_handle")
+            return [{"handle": 57, "name": "Modulation", "kind": "cc", "cc_number": 1},
+                    {"handle": 58, "name": "Vibrato", "kind": "cc", "cc_number": 21},
+                    {"handle": 59, "name": "Cutoff", "kind": "plugin", "cc_number": -1}]
+        if name == "send_midi":
+            b = a.get("bytes")
+            if not (isinstance(b, list) and b and all(isinstance(x, int) and 0 <= x <= 255 for x in b)):
+                raise ValueError("bytes is a list of MIDI bytes")
+            self.midi.append(b)
+            return 1
+        if name == "apply_playback_articulation_to_selected_notes":
+            if not self.notes_selected:
+                return 0
+            return self.notes_selected
+        if name in ("set_selected_note_velocities", "transpose_selected_notes",
+                    "transpose_selected_notes_in_key", "duplicate_selected_notes",
+                    "duplicate_selected_notes_in_key", "select_every_nth_selected_note"):
+            return self.notes_selected
         if name == "get_primary_effect_chain":
             return t("track_handle")["handle"] * 10
         if name == "get_effects":
@@ -110,6 +165,7 @@ class Mock:
             self.emit("activeArticulationChanged", track_handle=tr["handle"], articulation_index=tr["active"])
             return None
         if name == "set_plugin_parameter":
+            self.params[(a["plugin_handle"], a["param_id"])] = a["value"]
             return None
         if name == "get_transport_state":
             return {"bar": self.bar, "beat": 1, "sixteenth": 1, "tick": 0,
@@ -207,7 +263,7 @@ def main():
     mock = Mock()
     srv = make_server(mock, port=port)
     print(f"stand-in Eclectic on http://127.0.0.1:{port}  (type a track handle + Enter to select it:"
-          f" {', '.join(str(h) for h in mock.tracks)})")
+          f" {', '.join(str(h) for h in mock.tracks)}; p play; n4 select notes; e2 MIDI editor; k move a knob)")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         for line in sys.stdin:
@@ -216,6 +272,12 @@ def main():
                 mock.select(int(line))
             elif line == "p":
                 mock.api("run_command", {"name": "Play / Stop"})
+            elif line.startswith("n"):                       # n4: select 4 notes, n0: none
+                mock.select_notes(int(line[1:] or 0))
+            elif line.startswith("e"):                       # e2: MIDI editor has focus
+                mock.focus_editor(int(line[1:] or 0))
+            elif line.startswith("k"):                       # k: move a Pro-Q knob on track 3
+                mock.touch_param(3000, 7, 0.4)
     except KeyboardInterrupt:
         pass
 
