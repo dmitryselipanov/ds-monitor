@@ -1,34 +1,284 @@
 {
   "name": "Finder",
-  "match": {"app": "Finder"},
+  "match": {
+    "app": "Finder"
+  },
   "columns": 6,
   "items": [
-    {"section": "Go"},
-    {"label": "Home", "action": {"type": "keys", "keys": "cmd+shift+h"}},
-    {"label": "Downloads", "action": {"type": "keys", "keys": "cmd+opt+l"}},
-    {"label": "Desktop", "action": {"type": "keys", "keys": "cmd+shift+d"}},
-    {"label": "Go to Folder…", "action": {"type": "keys", "keys": "cmd+shift+g"}},
-    {"label": "Enclosing", "action": {"type": "keys", "keys": "cmd+up"}},
-    {"label": "New Window", "action": {"type": "keys", "keys": "cmd+n"}},
-    {"section": "View"},
-    {"type": "multi", "label": "View as", "span": 4,
-     "options": [
-       {"label": "Icons", "action": {"type": "keys", "keys": "cmd+1"}},
-       {"label": "List", "action": {"type": "keys", "keys": "cmd+2"}},
-       {"label": "Columns", "action": {"type": "keys", "keys": "cmd+3"}},
-       {"label": "Gallery", "action": {"type": "keys", "keys": "cmd+4"}}
-     ]},
-    {"label": "Show Path Bar", "span": 2, "action": {"type": "menu", "path": ["View", "Show Path Bar"]}},
-    {"section": "Files"},
-    {"label": "New Folder", "action": {"type": "keys", "keys": "cmd+shift+n"}},
-    {"label": "Duplicate", "action": {"type": "keys", "keys": "cmd+d"}},
-    {"label": "Get Info", "action": {"type": "keys", "keys": "cmd+i"}},
-    {"label": "Quick Look", "action": {"type": "keys", "keys": "space"}},
-    {"label": "Copy Path", "action": {"type": "keys", "keys": "cmd+opt+c"}},
-    {"label": "Trash", "color": "#e5484d", "action": {"type": "keys", "keys": "cmd+backspace"}},
-    {"type": "pad", "label": "Select", "span": 2, "rows": 2,
-     "up": {"type": "keys", "keys": "up"}, "down": {"type": "keys", "keys": "down"},
-     "left": {"type": "keys", "keys": "left"}, "right": {"type": "keys", "keys": "right"},
-     "tap": {"type": "keys", "keys": "cmd+o"}}
+    {
+      "section": "Go"
+    },
+    {
+      "label": "Home",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+shift+h"
+      }
+    },
+    {
+      "label": "Downloads",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+opt+l"
+      }
+    },
+    {
+      "label": "Desktop",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+shift+d"
+      }
+    },
+    {
+      "label": "Go to Folder…",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+shift+g"
+      }
+    },
+    {
+      "label": "Enclosing",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+up"
+      }
+    },
+    {
+      "label": "New Window",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+n"
+      }
+    },
+    {
+      "section": "View"
+    },
+    {
+      "type": "multi",
+      "label": "View as",
+      "span": 4,
+      "options": [
+        {
+          "label": "Icons",
+          "action": {
+            "type": "keys",
+            "keys": "cmd+1"
+          }
+        },
+        {
+          "label": "List",
+          "action": {
+            "type": "keys",
+            "keys": "cmd+2"
+          }
+        },
+        {
+          "label": "Columns",
+          "action": {
+            "type": "keys",
+            "keys": "cmd+3"
+          }
+        },
+        {
+          "label": "Gallery",
+          "action": {
+            "type": "keys",
+            "keys": "cmd+4"
+          }
+        }
+      ]
+    },
+    {
+      "label": "Show Path Bar",
+      "action": {
+        "type": "menu",
+        "path": [
+          "View",
+          "Show Path Bar"
+        ]
+      }
+    },
+    {
+      "type": "menu",
+      "label": "Sort by",
+      "options": [
+        {
+          "label": "Name",
+          "action": {
+            "type": "menu",
+            "path": [
+              "View",
+              "Sort By",
+              "Name"
+            ],
+            "app": "Finder"
+          }
+        },
+        {
+          "label": "Kind",
+          "action": {
+            "type": "menu",
+            "path": [
+              "View",
+              "Sort By",
+              "Kind"
+            ],
+            "app": "Finder"
+          }
+        },
+        {
+          "label": "Date Last Opened",
+          "action": {
+            "type": "menu",
+            "path": [
+              "View",
+              "Sort By",
+              "Date Last Opened"
+            ],
+            "app": "Finder"
+          }
+        },
+        {
+          "label": "Date Added",
+          "action": {
+            "type": "menu",
+            "path": [
+              "View",
+              "Sort By",
+              "Date Added"
+            ],
+            "app": "Finder"
+          }
+        },
+        {
+          "label": "Date Modified",
+          "action": {
+            "type": "menu",
+            "path": [
+              "View",
+              "Sort By",
+              "Date Modified"
+            ],
+            "app": "Finder"
+          }
+        },
+        {
+          "label": "Size",
+          "action": {
+            "type": "menu",
+            "path": [
+              "View",
+              "Sort By",
+              "Size"
+            ],
+            "app": "Finder"
+          }
+        },
+        {
+          "label": "Tags",
+          "action": {
+            "type": "menu",
+            "path": [
+              "View",
+              "Sort By",
+              "Tags"
+            ],
+            "app": "Finder"
+          }
+        }
+      ]
+    },
+    {
+      "section": "Files"
+    },
+    {
+      "label": "New Folder",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+shift+n"
+      }
+    },
+    {
+      "label": "Duplicate",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+d"
+      }
+    },
+    {
+      "label": "Get Info",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+i"
+      }
+    },
+    {
+      "label": "Quick Look",
+      "action": {
+        "type": "keys",
+        "keys": "space"
+      }
+    },
+    {
+      "label": "Copy Path",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+opt+c"
+      }
+    },
+    {
+      "label": "Trash",
+      "color": "#e5484d",
+      "action": {
+        "type": "keys",
+        "keys": "cmd+backspace"
+      }
+    },
+    {
+      "type": "pad",
+      "label": "Select",
+      "span": 2,
+      "rows": 2,
+      "up": {
+        "type": "keys",
+        "keys": "up"
+      },
+      "down": {
+        "type": "keys",
+        "keys": "down"
+      },
+      "left": {
+        "type": "keys",
+        "keys": "left"
+      },
+      "right": {
+        "type": "keys",
+        "keys": "right"
+      },
+      "tap": {
+        "type": "keys",
+        "keys": "cmd+o"
+      },
+      "double": {
+        "type": "keys",
+        "keys": "cmd+down"
+      },
+      "hold": {
+        "type": "keys",
+        "keys": "space"
+      },
+      "left2": {
+        "type": "keys",
+        "keys": "cmd+["
+      },
+      "right2": {
+        "type": "keys",
+        "keys": "cmd+]"
+      },
+      "up2": {
+        "type": "keys",
+        "keys": "cmd+up"
+      }
+    }
   ]
 }

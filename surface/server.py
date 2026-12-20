@@ -29,7 +29,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import actions, pages as P
+from . import actions, pages as P, snapshots as Snaps
 
 PORT = 47292
 WEB_DIR = Path(__file__).parent / "web"
@@ -84,7 +84,7 @@ class Hub:
     """Everything the page shows, and who is listening."""
 
     def __init__(self, runner: actions.Runner, eclectic=None, page_dirs=(P.BUILTIN_DIR, P.USER_DIR),
-                 log=lambda m: None):
+                 log=lambda m: None, snaps: Snaps.Store | None = None):
         self.runner = runner
         self.eclectic = eclectic
         self.page_dirs = tuple(page_dirs)
@@ -97,6 +97,8 @@ class Hub:
         self.listeners: list[queue.Queue] = []
         self._dir_stamp = None
         self._values = {}              # control id → latest (action, value…) waiting to be sent
+        self._last = {}                # control id → the value it last sent (for snapshots and other iPads)
+        self.snaps = snaps or Snaps.Store(None)
         self._values_ready = threading.Event()
         threading.Thread(target=self._value_worker, name="surface-values", daemon=True).start()
         self.reload_pages()
@@ -155,8 +157,15 @@ class Hub:
                 for it in page["items"]:
                     if "bind" in it:
                         binds[it["id"]] = self.eclectic.bound(it["bind"])
+            values, snaps = {}, {}
+            for it in (page["items"] if page else []):
+                if it.get("id") in self._last:
+                    values[it["id"]] = self._last[it["id"]]
+                if it["kind"] == "snapshots":
+                    snaps[it["id"]] = {"filled": self.snaps.filled(it["id"], it["slots"]),
+                                       "last": self.snaps.last.get(it["id"])}
             return {"page": P.public(page), "front": {"app": self.front["app"], "title": self.front["title"]},
-                    "pinned": self.pinned, "eclectic": ecl, "binds": binds,
+                    "pinned": self.pinned, "eclectic": ecl, "binds": binds, "values": values, "snaps": snaps,
                     "pages": sorted(({"id": p["id"], "name": p["name"]} for p in self.pages.values()),
                                     key=lambda p: p["name"].lower())}
 
@@ -213,23 +222,28 @@ class Hub:
                 on = not bool(self.eclectic.bound(ctl["bind"]))
             if not isinstance(on, bool):
                 raise ValueError("toggle needs on: true/false")
+            self._last[ctl["id"]] = on
             return self._run(ctl["on" if on else "off"], f"{label} {'on' if on else 'off'}")
-        if kind == "multi":
+        if kind in ("multi", "menu"):
             i = req.get("index")
             if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(ctl["options"]):
-                raise ValueError("multi needs an option index")
+                raise ValueError(f"{kind} needs an option index")
             opt = ctl["options"][i]
+            if kind == "multi":
+                self._last[ctl["id"]] = i
             return self._run(opt["action"], f"{label} {opt['label']}")
+        if kind == "snapshots":
+            return self._snapshot_op(ctl, req)
         if kind == "pad":
             d = req.get("dir")
             if d not in P.PAD_DIRS or d not in ctl:
                 raise ValueError("pad needs a direction it has")
             return self._run(ctl[d], f"{label} {d}")
         if kind in ("fader", "knob"):
-            self._value(ctl["id"], [(ctl, req.get("value"))])
+            self._last[ctl["id"]] = self._value(ctl["id"], [(ctl, req.get("value"))])[0]
             return f"{label} = {req.get('value')}"
         if kind == "xy":
-            self._value(ctl["id"], [(ctl["x"], req.get("x")), (ctl["y"], req.get("y"))])
+            self._last[ctl["id"]] = self._value(ctl["id"], [(ctl["x"], req.get("x")), (ctl["y"], req.get("y"))])
             return f"{label} = {req.get('x')}, {req.get('y')}"
         raise ValueError(f"can't act on {kind}")
 
@@ -239,16 +253,103 @@ class Hub:
         self.runner.submit(action, label)
         return label
 
-    def _value(self, cid, axes):
-        jobs = []
+    def _value(self, cid, axes) -> list[float]:
+        """Queue values to send (newest wins per control); returns them clamped to range."""
+        jobs, out = [], []
         for spec, v in axes:
             if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v):
                 raise ValueError("value must be a number")
             v = min(spec["max"], max(spec["min"], float(v)))
-            jobs.append((spec["value"], v))
+            out.append(v)
+            if "cc" in spec:
+                n = round((v - spec["min"]) / (spec["max"] - spec["min"]) * 127)
+                for cc in spec["cc"]:
+                    if self.eclectic is not None:
+                        self.eclectic.note_cc(cc, n / 127)
+                    jobs.append((_cc_action(cc), n))
+            else:
+                jobs.append((spec["value"], v))
         with self.lock:
             self._values[cid] = jobs
         self._values_ready.set()
+        return out
+
+    # snapshots --------------------------------------------------------------------------------
+    def _snapshot_op(self, ctl, req) -> str:
+        i = req.get("slot")
+        if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < ctl["slots"]:
+            raise ValueError("snapshots need a slot")
+        slot, op, cid = Snaps.LETTERS[i], req.get("op"), ctl["id"]
+        page = self.pages.get(cid.partition(":")[0])
+        if op == "save":
+            snap = self._capture(page)
+            if not snap["controls"] and not snap["cc"]:
+                raise ValueError("nothing on this page has a value to keep yet")
+            self.snaps.put(cid, slot, snap)
+            self.broadcast()
+            return f"saved {slot}"
+        if op == "clear":
+            self.snaps.clear(cid, slot)
+            self.broadcast()
+            return f"cleared {slot}"
+        if op == "recall":
+            snap = self.snaps.get(cid, slot)
+            if not snap:
+                raise ValueError(f"{slot} is empty")
+            self._recall(page, snap)
+            self.snaps.last[cid] = slot
+            self.broadcast()
+            return f"recalled {slot}"
+        raise ValueError("snapshot op is save, recall or clear")
+
+    def _current_value(self, it):
+        if "bind" in it and self.eclectic is not None:
+            v = self.eclectic.bound(it["bind"])
+            if v is not None:
+                return v
+        return self._last.get(it["id"])
+
+    def _capture(self, page) -> dict:
+        controls, cc = {}, {}
+        for it in page["items"]:
+            if it["kind"] in ("fader", "knob", "xy", "toggle", "multi"):
+                v = self._current_value(it)
+                if v is not None:
+                    controls[it["id"]] = v
+            if it.get("block") == "eclectic.cc" and self.eclectic is not None:
+                for c in self.eclectic.snapshot().get("cc", []):
+                    if c.get("value") is not None:
+                        cc[str(c["cc"])] = c["value"]
+        return {"controls": controls, "cc": cc}
+
+    def _recall(self, page, snap):
+        items = {it.get("id"): it for it in page["items"]}
+        for cid, v in snap.get("controls", {}).items():
+            it = items.get(cid)
+            if not it:
+                continue
+            kind = it["kind"]
+            try:
+                if kind in ("fader", "knob"):
+                    self._last[cid] = self._value(cid, [(it, v)])[0]
+                elif kind == "xy" and isinstance(v, list) and len(v) == 2:
+                    self._last[cid] = self._value(cid, [(it["x"], v[0]), (it["y"], v[1])])
+                elif kind == "toggle" and isinstance(v, bool):
+                    if "bind" not in it or bool(self._current_value(it)) != v:
+                        self._last[cid] = v
+                        self._run(it["on" if v else "off"], f"{it.get('label')} {'on' if v else 'off'}")
+                elif kind == "multi" and isinstance(v, int) and 0 <= v < len(it["options"]):
+                    if self._current_value(it) != v:
+                        self._last[cid] = v
+                        self._run(it["options"][v]["action"], it["options"][v]["label"])
+            except ValueError as e:
+                self.log(f"[surface] snapshot {cid}: {e}")
+        for cc, v in snap.get("cc", {}).items():
+            try:
+                cc, v = int(cc), self._unit(v)
+            except (TypeError, ValueError):
+                continue
+            self._value(f"cc:{cc}", [({"min": 0, "max": 1, "cc": [cc]}, v)])
 
     def _value_worker(self):
         """Faders send many values; only the newest per control is sent, one at a time."""
@@ -303,9 +404,7 @@ class Hub:
             v = self._unit(req.get("value"))
             ecl.note_cc(cc, v)
             # played in as if from a keyboard: the selected track hears it, and records it
-            self._value(f"cc:{cc}", [({"min": 0, "max": 127, "value": {
-                "type": "eclectic", "call": "send_midi", "args": {"bytes": [176, cc, "$value"]}}},
-                round(v * 127))])
+            self._value(f"cc:{cc}", [({"min": 0, "max": 1, "cc": [cc]}, v)])
             return f"CC{cc}"
         if block == "eclectic.plugin":
             return self._plugin_op(ecl, st, op, req)
@@ -346,6 +445,11 @@ class Hub:
             ecl.relearned()
             return op
         raise ValueError("unknown plug-in op")
+
+
+def _cc_action(cc: int) -> dict:
+    # played in as if from a keyboard: Eclectic's selected track hears it, and records it
+    return {"type": "eclectic", "call": "send_midi", "args": {"bytes": [176, cc, "$value"]}}
 
 
 def _needs_track(obj) -> bool:
@@ -499,7 +603,7 @@ class Surface:
         self.eclectic = Eclectic(on_change=lambda s: self.hub.set_eclectic(s), log=log,
                                  port=eclectic_port, learned=Learned())
         self.runner = actions.Runner(eclectic=self.eclectic, dsmonitor=dsmonitor, log=log)
-        self.hub = Hub(self.runner, self.eclectic, log=log)
+        self.hub = Hub(self.runner, self.eclectic, log=log, snaps=Snaps.Store())
         self.server = None
         self.watcher = None
         self.use_focus = use_focus

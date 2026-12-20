@@ -220,7 +220,7 @@ function makeItem(it, columns, edit) {
     }
     return b;
   }
-  const make = {button: mkButton, toggle: mkToggle, multi: mkMulti, fader: mkFader, knob: mkKnob, xy: mkXY, pad: mkPad}[it.kind];
+  const make = {button: mkButton, toggle: mkToggle, multi: mkMulti, menu: mkMenu, fader: mkFader, knob: mkKnob, xy: mkXY, pad: mkPad, snapshots: mkSnapshots}[it.kind];
   const node = make ? make(it, edit) : el('div', 'ctl', '?');
   place(node, it, columns);
   if (node._vertical === 'auto') node.classList.add((it.rows || 1) > 1 && (it.rows || 1) >= (it.span || 1) ? 'v' : 'h');
@@ -266,7 +266,7 @@ function mkToggle(it, edit) {
   n.append(el('div', 'lb', it.label || ''), el('span', 'led'));
   const show = (on) => n.classList.toggle('on', !!on);
   if (!edit) {
-    views[it.id] = {update: (v) => show(it.bind ? v : local[it.id])};
+    views[it.id] = {update: (v, sv) => show(it.bind ? v : sv !== undefined ? sv : local[it.id])};
     press(n, () => {
       const cur = it.bind && S.binds[it.id] != null ? S.binds[it.id] : local[it.id];
       local[it.id] = !cur;
@@ -289,7 +289,7 @@ function mkMulti(it, edit) {
   });
   const show = (idx) => opts.forEach((o, i) => o.classList.toggle('on', i === idx));
   n.appendChild(row);
-  if (!edit) views[it.id] = {update: (v) => show(it.bind && v != null ? v : local[it.id])};
+  if (!edit) views[it.id] = {update: (v, sv) => show(it.bind && v != null ? v : sv !== undefined ? sv : local[it.id])};
   return n;
 }
 
@@ -425,7 +425,7 @@ function mkFader(it, edit) {
   if (edit) return n;
   const emit = it.onValue || ((v) => sendValue(it.id, {id: it.id, value: v}));
   n._show = (v) => { if (!dragging.has(it.id)) show(v); };
-  if (!it.onValue) views[it.id] = {update: (v) => { if (!dragging.has(it.id)) show(it.bind ? v : local[it.id]); }};
+  if (!it.onValue) views[it.id] = {update: (v, sv) => { if (!dragging.has(it.id)) show(liveValue(it, v, sv)); }};
   dragValue(n, it, sc, {axis: vertical ? 'y' : 'x', show, emit, current: () => cur,
     length: () => Math.max(60, (vertical ? fz.clientHeight : fz.clientWidth) - 22)});
   return n;
@@ -476,10 +476,21 @@ function mkKnob(it, edit) {
   if (edit) return n;
   const emit = it.onValue || ((v) => sendValue(it.id, {id: it.id, value: v}));
   n._show = (v) => { if (!dragging.has(it.id)) show(v); };
-  if (!it.onValue) views[it.id] = {update: (v) => { if (!dragging.has(it.id)) show(it.bind ? v : local[it.id]); }};
+  if (!it.onValue) views[it.id] = {update: (v, sv) => { if (!dragging.has(it.id)) show(liveValue(it, v, sv)); }};
   dragValue(n, it, sc, {axis: 'y', show, emit, length: () => 220,
     current: () => (cur != null ? cur : it.current ? it.current() : null)});
   return n;
+}
+
+// value a control shows: the live Eclectic state when it has one, else what the Mac last sent
+// (a snapshot recall, another iPad), else what this page last sent
+function liveValue(it, v, sv) {
+  if (it.bind) return v;
+  if (it.cc && S.eclectic && S.eclectic.connected) {
+    const c = S.eclectic.cc.find((x) => it.cc.includes(x.cc) && x.value != null);
+    if (c) return it.min + c.value * (it.max - it.min);
+  }
+  return sv !== undefined ? sv : local[it.id];
 }
 
 function mkXY(it, edit) {
@@ -494,69 +505,262 @@ function mkXY(it, edit) {
   hh.style.cssText = 'left:0;right:0;height:1px';
   hv.style.cssText = 'top:0;bottom:0;width:1px';
   n.append(hh, hv, puck, el('div', 'cap-lb caps', it.label || ''));
-  const val = n.appendChild(el('div', 'val'));
   const X = it.x || {min: 0, max: 1}, Y = it.y || {min: 0, max: 1};
+  const axisName = (A, fallback) => (A.cc ? A.cc.map((c) => 'CC' + c).join('+') : fallback);
+  const val = n.appendChild(el('div', 'val'));
+  const names = n.appendChild(el('div', 'axes caps', axisName(X, 'X') + '  ·  ' + axisName(Y, 'Y')));
+  if (it.spring) names.textContent += '  ·  Spring';
+  const home = [X.default != null ? X.default : (X.min + X.max) / 2, Y.default != null ? Y.default : (Y.min + Y.max) / 2];
+  let cur = home.slice();
+  const read = (A, v) => (A.cc ? String(Math.round((v - A.min) / (A.max - A.min) * 127)) : fmt(v, A.min, A.max));
   const show = (x, y) => {
+    cur = [x, y];
     const fx = (x - X.min) / (X.max - X.min) * 100, fy = 100 - (y - Y.min) / (Y.max - Y.min) * 100;
     puck.style.left = fx + '%'; puck.style.top = fy + '%';
     hv.style.left = fx + '%'; hh.style.top = fy + '%';
-    val.textContent = fmt(x, X.min, X.max) + '  ' + fmt(y, Y.min, Y.max);
+    val.textContent = read(X, x) + '  ' + read(Y, y);
   };
-  show(X.default != null ? X.default : (X.min + X.max) / 2, Y.default != null ? Y.default : (Y.min + Y.max) / 2);
+  show(home[0], home[1]);
   if (edit) return n;
+  // axis lock: free → left–right only → up–down only (MetaGrid's axis lock)
+  let lock = '';
+  const lk = el('button', 'xy-lock caps', 'Free');
+  lk.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    lock = {'': 'x', x: 'y', y: ''}[lock];
+    lk.textContent = {'': 'Free', x: 'X only', y: 'Y only'}[lock];
+    lk.classList.toggle('on', !!lock);
+    n.classList.toggle('lock-x', lock === 'x');
+    n.classList.toggle('lock-y', lock === 'y');
+  });
+  n.appendChild(lk);
+  // follows the CC lanes it plays (moved by a fader, the keyboard or automation), else the Mac
+  const laneValue = (A) => {
+    if (!A.cc || !S.eclectic || !S.eclectic.connected) return null;
+    const c = S.eclectic.cc.find((x) => A.cc.includes(x.cc) && x.value != null);
+    return c ? A.min + c.value * (A.max - A.min) : null;
+  };
+  views[it.id] = {update: (v, sv) => {
+    if (dragging.has(it.id)) return;
+    const lx = laneValue(X), ly = laneValue(Y);
+    const x = lx != null ? lx : Array.isArray(sv) ? sv[0] : cur[0], y = ly != null ? ly : Array.isArray(sv) ? sv[1] : cur[1];
+    if (x !== cur[0] || y !== cur[1]) show(x, y);
+  }};
   const at = (e) => {
     const r = n.getBoundingClientRect();
-    return [X.min + clamp((e.clientX - r.left) / r.width, 0, 1) * (X.max - X.min),
-            Y.min + clamp(1 - (e.clientY - r.top) / r.height, 0, 1) * (Y.max - Y.min)];
+    let x = X.min + clamp((e.clientX - r.left) / r.width, 0, 1) * (X.max - X.min);
+    let y = Y.min + clamp(1 - (e.clientY - r.top) / r.height, 0, 1) * (Y.max - Y.min);
+    if (lock === 'x') y = cur[1];
+    if (lock === 'y') x = cur[0];
+    return [x, y];
   };
   let on = false;
-  const go = (e) => { const [x, y] = at(e); show(x, y); sendValue(it.id, {id: it.id, x, y}); };
-  n.addEventListener('pointerdown', (e) => { e.preventDefault(); n.setPointerCapture(e.pointerId); on = true; n.classList.add('dragging'); go(e); });
+  const send = (x, y) => { show(x, y); local[it.id] = [x, y]; sendValue(it.id, {id: it.id, x, y}); };
+  const go = (e) => { const [x, y] = at(e); send(x, y); };
+  n.addEventListener('pointerdown', (e) => { e.preventDefault(); n.setPointerCapture(e.pointerId); on = true; dragging.add(it.id); n.classList.add('dragging'); go(e); });
   n.addEventListener('pointermove', (e) => { if (on) go(e); });
-  const end = () => { on = false; n.classList.remove('dragging'); };
+  const end = () => {
+    if (!on) return;
+    on = false;
+    n.classList.remove('dragging');
+    if (it.spring) {
+      n.classList.add('springing');
+      send(home[0], home[1]);
+      setTimeout(() => n.classList.remove('springing'), 260);
+    }
+    setTimeout(() => dragging.delete(it.id), 400);
+  };
   n.addEventListener('pointerup', end);
   n.addEventListener('pointercancel', end);
   return n;
 }
 
+// ── gesture pad: taps, double-taps, holds and swipes with one, two or three fingers ──────────
+const GESTURE_NAME = {tap: 'Tap', double: 'Double-tap', hold: 'Hold', up: 'Swipe up', down: 'Swipe down', left: 'Swipe left', right: 'Swipe right'};
+function gestureName(d) {
+  const m = d.match(/^([a-z]+)([23])?$/);
+  return (m[2] ? m[2] + ' fingers · ' : '') + (GESTURE_NAME[m[1]] || m[1]);
+}
+
 function mkPad(it, edit) {
   const n = el('div', 'ctl pad');
+  const dirs = it.dirs || [];
+  const has = (d) => dirs.includes(d);
   n.appendChild(el('div', 'lb', it.label || ''));
   const chev = {};
   for (const d of ['up', 'down', 'left', 'right']) {
-    if (!(it.dirs || []).includes(d)) continue;
+    if (!has(d)) continue;
     chev[d] = el('span', 'chev ' + d);
     chev[d].appendChild(icon('chev', 14, 14));
     n.appendChild(chev[d]);
   }
-  if ((it.dirs || []).includes('hold')) n.appendChild(el('span', 'hold caps', 'Hold'));
+  const extra = [has('double') && 'Double', has('hold') && 'Hold',
+    dirs.some((d) => d.endsWith('2')) && '2F', dirs.some((d) => d.endsWith('3')) && '3F'].filter(Boolean);
+  if (extra.length) n.appendChild(el('span', 'pad-extra caps', extra.join(' · ')));
+  const said = n.appendChild(el('span', 'gest caps'));
   if (edit) return n;
-  const hit = (d) => { if (chev[d]) { chev[d].classList.add('hit'); setTimeout(() => chev[d].classList.remove('hit'), 220); } };
-  let x0 = 0, y0 = 0, held = false, timer = null;
+  let saidTimer = null;
+  const fire = (d) => {
+    if (!has(d)) return;
+    const base = d.replace(/[23]$/, '');
+    if (chev[base]) { chev[base].classList.add('hit'); setTimeout(() => chev[base].classList.remove('hit'), 220); }
+    said.textContent = gestureName(d);
+    said.classList.add('show');
+    clearTimeout(saidTimer);
+    saidTimer = setTimeout(() => said.classList.remove('show'), 700);
+    act({id: it.id, dir: d}, n);
+  };
+  const pts = new Map();   // pointer id → {x0, y0, x, y}
+  let fingers = 0, done = [], held = false, holdTimer = null, tapTimer = null;
   n.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    n.setPointerCapture(e.pointerId);
+    try { n.setPointerCapture(e.pointerId); } catch (_) {}
+    if (!pts.size) { fingers = 0; done = []; held = false; }
+    pts.set(e.pointerId, {x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY});
+    fingers = Math.max(fingers, pts.size);
     n.classList.add('down');
-    x0 = e.clientX; y0 = e.clientY; held = false;
-    clearTimeout(timer);
-    if ((it.dirs || []).includes('hold')) timer = setTimeout(() => { held = true; act({id: it.id, dir: 'hold'}, n); }, 500);
+    clearTimeout(holdTimer);
+    if (pts.size === 1 && has('hold')) holdTimer = setTimeout(() => { held = true; fire('hold'); }, 500);
   });
-  n.addEventListener('pointerup', (e) => {
-    clearTimeout(timer);
+  n.addEventListener('pointermove', (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    p.x = e.clientX; p.y = e.clientY;
+    if (Math.hypot(p.x - p.x0, p.y - p.y0) > 12) clearTimeout(holdTimer);
+  });
+  const up = (e, cancel) => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    pts.delete(e.pointerId);
+    done.push([p.x - p.x0, p.y - p.y0]);
+    if (pts.size) return;
+    clearTimeout(holdTimer);
     n.classList.remove('down');
-    if (held) return;
-    const dx = e.clientX - x0, dy = e.clientY - y0;
-    let dir = 'tap';
-    if (Math.max(Math.abs(dx), Math.abs(dy)) > 30) dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
-    if ((it.dirs || []).includes(dir)) { hit(dir); act({id: it.id, dir}, n); }
+    if (held || cancel) return;
+    const dx = done.reduce((s, d) => s + d[0], 0) / done.length, dy = done.reduce((s, d) => s + d[1], 0) / done.length;
+    const suffix = fingers > 1 ? String(Math.min(fingers, 3)) : '';
+    if (Math.max(Math.abs(dx), Math.abs(dy)) > 30) {
+      fire((Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up')) + suffix);
+    } else if (suffix) {
+      fire('tap' + suffix);
+    } else if (has('double')) {
+      // wait a moment for a second tap before taking this as a single tap
+      if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; fire('double'); }
+      else tapTimer = setTimeout(() => { tapTimer = null; fire('tap'); }, 260);
+    } else {
+      fire('tap');
+    }
+  };
+  n.addEventListener('pointerup', (e) => up(e, false));
+  n.addEventListener('pointercancel', (e) => up(e, true));
+  return n;
+}
+
+// ── popover (menus, snapshot slot actions) ──────────────────────────────────────────────────
+function popover(anchor, title, choices) {
+  closePopover();
+  const wrap = el('div', 'pop-wrap');
+  const pop = el('div', 'pop');
+  if (title) pop.appendChild(el('div', 'pop-title caps', title));
+  for (const [label, fn, cls] of choices) {
+    const b = el('button', 'pop-item' + (cls ? ' ' + cls : ''));
+    b.appendChild(el('span', '', label));
+    b.addEventListener('click', (e) => { e.stopPropagation(); closePopover(); fn(); });
+    pop.appendChild(b);
+  }
+  wrap.appendChild(pop);
+  wrap.addEventListener('pointerdown', (e) => { if (e.target === wrap) { e.preventDefault(); closePopover(); } });
+  document.body.appendChild(wrap);
+  const r = anchor.getBoundingClientRect(), pr = pop.getBoundingClientRect();
+  const below = r.bottom + 6 + pr.height < innerHeight - 8;
+  pop.style.top = (below ? r.bottom + 6 : Math.max(8, r.top - 6 - pr.height)) + 'px';
+  pop.style.left = clamp(r.left + r.width / 2 - pr.width / 2, 8, innerWidth - pr.width - 8) + 'px';
+  pop.classList.add(below ? 'from-top' : 'from-bottom');
+}
+function closePopover() {
+  document.querySelectorAll('.pop-wrap').forEach((w) => w.remove());
+}
+
+// a hold (½ s) beside a tap; returns nothing, calls tap() or hold()
+function tapOrHold(node, tap, hold) {
+  let timer = null, held = false;
+  node.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    node.classList.add('down');
+    held = false;
+    timer = setTimeout(() => { held = true; node.classList.remove('down'); hold(); }, 500);
   });
-  n.addEventListener('pointercancel', () => { clearTimeout(timer); n.classList.remove('down'); });
+  node.addEventListener('pointerup', () => {
+    node.classList.remove('down');
+    clearTimeout(timer);
+    if (!held) tap();
+  });
+  const cancel = () => { clearTimeout(timer); node.classList.remove('down'); };
+  node.addEventListener('pointercancel', cancel);
+  node.addEventListener('pointerleave', cancel);
+}
+
+// ── menu button: up to ten choices behind one tile ──────────────────────────────────────────
+function mkMenu(it, edit) {
+  const n = el('div', 'ctl menu');
+  n.appendChild(el('div', 'lb', it.label || ''));
+  const sub = n.appendChild(el('div', 'menu-sub caps', it.mode === 'hold' ? (it.options[0] || '') : plural((it.options || []).length, 'choice')));
+  const cv = el('span', 'menu-caret');
+  cv.appendChild(icon('chev', 12, 14));
+  n.appendChild(cv);
+  if (edit) return n;
+  const open = () => {
+    setTimeout(() => n.classList.remove('down'), 140);
+    popover(n, it.label, (it.options || []).map((label, i) => [label, () => choose(i), i === local[it.id] ? 'on' : '']));
+  };
+  const choose = (i) => {
+    local[it.id] = i;
+    if (it.mode !== 'hold') sub.textContent = it.options[i];
+    act({id: it.id, index: i}, n);
+  };
+  if (it.mode === 'hold') tapOrHold(n, () => choose(0), open);
+  else press(n, open);
+  return n;
+}
+
+// ── snapshots: A–H slots of the page's values ───────────────────────────────────────────────
+function mkSnapshots(it, edit) {
+  const n = el('div', 'ctl snaps');
+  const head = el('div', 'snap-head');
+  head.append(el('span', 'cap-lb caps', it.label || 'Snapshots'), el('span', 'snap-hint caps', 'Hold a slot to save or clear'));
+  n.appendChild(head);
+  const row = n.appendChild(el('div', 'snap-row'));
+  const slots = [];
+  for (let i = 0; i < (it.slots || 4); i++) {
+    const letter = 'ABCDEFGH'[i];
+    const b = el('button', 'snap');
+    b.append(el('span', 'l', letter), el('span', 'st caps', 'Empty'));
+    row.appendChild(b);
+    slots.push(b);
+    if (edit) continue;
+    const op = (o) => post('act', {id: it.id, slot: i, op: o}).then(() => toast(o === 'save' ? `Kept in ${letter}` : o === 'clear' ? `${letter} cleared` : `${letter} recalled`))
+      .catch((e) => toast(e.message, true));
+    tapOrHold(b, () => op(b.classList.contains('filled') ? 'recall' : 'save'),
+      () => popover(b, 'Slot ' + letter, [[b.classList.contains('filled') ? 'Save over ' + letter : 'Save to ' + letter, () => op('save')]]
+        .concat(b.classList.contains('filled') ? [['Clear ' + letter, () => op('clear'), 'danger']] : [])));
+  }
+  if (!edit) {
+    views[it.id] = {update: () => {
+      const st = (S.snaps || {})[it.id] || {filled: [], last: null};
+      slots.forEach((b, i) => {
+        const f = !!st.filled[i], last = st.last === 'ABCDEFGH'[i];
+        b.classList.toggle('filled', f);
+        b.classList.toggle('last', last);
+        b.querySelector('.st').textContent = last ? 'Active' : f ? 'Kept' : 'Empty';
+      });
+    }};
+  }
   return n;
 }
 
 // ── live values and Eclectic blocks ────────────────────────────────────────────────────────
 function update() {
-  for (const id in views) views[id].update(S.binds ? S.binds[id] : undefined);
+  for (const id in views) views[id].update(S.binds ? S.binds[id] : undefined, S.values ? S.values[id] : undefined);
   document.querySelectorAll('#grid > .block').forEach((b) => fillBlock(b, b.dataset.block, S.eclectic));
 }
 
@@ -890,6 +1094,8 @@ function openPage() {
   sheetButtons(sh, [
     ['Button', () => addItem({label: 'New', action: {type: 'keys', keys: ''}})],
     ['Toggle', () => addItem({type: 'toggle', label: 'Toggle', on: {type: 'keys', keys: ''}, off: {type: 'keys', keys: ''}})],
+    ['Menu', () => addItem({type: 'menu', label: 'Menu', options: [{label: '1', action: {type: 'keys', keys: ''}}, {label: '2', action: {type: 'keys', keys: ''}}]})],
+    ['Snapshots', () => addItem({type: 'snapshots', label: 'Snapshots', slots: 4, span: 2})],
     ['Multi', () => addItem({type: 'multi', label: 'Choose', options: [{label: '1', action: {type: 'keys', keys: ''}}, {label: '2', action: {type: 'keys', keys: ''}}], span: 2})],
     ['Fader', () => addItem({type: 'fader', label: 'Fader', min: 0, max: 1, rows: 3, value: {type: 'applescript', script: '-- $value'}})],
     ['Knob', () => addItem({type: 'knob', label: 'Knob', min: 0, max: 1, value: {type: 'applescript', script: '-- $value'}})],
@@ -959,7 +1165,7 @@ function actionEditor(sh, title, action, opts = {}) {
     if (t === 'applescript' && opts.value) body.appendChild(el('div', 'hint', '$value is replaced by the number.'));
     if (t === 'eclectic_command') commandFinder(body, ins.name);
     read = () => {
-      const out = {type: t};
+      const out = Object.assign({}, action && action.type === t ? action : {}, {type: t});   // keeps fields the sheet doesn't show (e.g. a menu's app)
       for (const f of meta.actions[t]) {
         const raw = ins[f].value;
         if (f === 'path') out.path = raw.split(/\s*[›>]\s*/).filter(Boolean);
@@ -974,6 +1180,15 @@ function actionEditor(sh, title, action, opts = {}) {
   typeSel.addEventListener('change', draw);
   draw();
   return () => read();
+}
+
+// MIDI controllers an axis plays into Eclectic: "1, 11" → [1, 11]; empty → none
+function ccField(sh, cur) {
+  const inp = field(sh, 'Or send MIDI CC (Eclectic)', (cur || []).join(', '), {placeholder: 'e.g. 1, 11', hint: 'Plays into the selected Eclectic track and records with it; several numbers move together. Range 0–127 unless Min/Max say otherwise.'});
+  return () => {
+    const nums = inp.value.split(/[\s,]+/).filter(Boolean).map((x) => parseInt(x, 10)).filter((x) => x >= 0 && x <= 127);
+    return nums.length ? nums.slice(0, 16) : null;
+  };
 }
 
 // search Eclectic's command palette and fill in the exact name
@@ -1028,6 +1243,7 @@ function openItem(i) {
       const blank = {type: 'keys', keys: ''}, val = {type: 'applescript', script: '-- $value'};
       const fresh = {button: {action: it.action || blank}, toggle: {on: blank, off: blank},
         multi: {options: [{label: '1', action: blank}, {label: '2', action: blank}]},
+        menu: {options: [{label: '1', action: blank}, {label: '2', action: blank}]}, snapshots: {slots: 4},
         fader: {min: 0, max: 1, value: val}, knob: {min: 0, max: 1, value: val},
         xy: {x: {min: 0, max: 1, value: val}, y: {min: 0, max: 1, value: val}}, pad: {tap: blank}}[t];
       const next = Object.assign({}, base, fresh);
@@ -1064,14 +1280,22 @@ function openItem(i) {
     } else if (kind === 'toggle') {
       const on = actionEditor(sh, 'When switched on', it.on), off = actionEditor(sh, 'When switched off', it.off);
       readers.push(() => ({on: on(), off: off()}));
-    } else if (kind === 'multi') {
+    } else if (kind === 'snapshots') {
+      const slots = field(sh, 'Slots', it.slots || 4, {type: 'number', hint: 'A to H (2–8). A slot keeps every fader, knob, XY, toggle and multi on this page, and the Eclectic CC lanes when the page shows them.'});
+      readers.push(() => ({slots: clamp(parseInt(slots.value, 10) || 4, 2, 8)}));
+    } else if (kind === 'multi' || kind === 'menu') {
+      if (kind === 'menu') {
+        const mode = field(sh, 'Opens', it.mode === 'hold' ? 'on hold' : 'on tap', {choices: ['on tap', 'on hold'],
+          hint: 'On hold: a tap runs the first option, holding opens the menu.'});
+        readers.push(() => (mode.value === 'on hold' ? {mode: 'hold'} : {}));
+      }
       const opts = (it.options || []).map((o, j) => {
         const lb = field(sh, 'Option ' + (j + 1) + ' label', o.label);
         const ac = actionEditor(sh, 'Option ' + (j + 1) + ' action', o.action);
         return () => ({label: lb.value, action: ac()});
       });
       sheetButtons(sh, [
-        ['+ Option', () => tryCommit(() => { const o = editing.src.items[i].options; o.push({label: String(o.length + 1), action: {type: 'keys', keys: ''}}); openItem(i); })],
+        ['+ Option', () => tryCommit(() => { const o = editing.src.items[i].options; if (kind === 'menu' && o.length >= 10) return; o.push({label: String(o.length + 1), action: {type: 'keys', keys: ''}}); openItem(i); })],
         ['− Last option', () => tryCommit(() => { const o = editing.src.items[i].options; if (o.length > 1) o.pop(); openItem(i); })],
       ]);
       readers.push(() => ({options: opts.map((f) => f())}));
@@ -1079,9 +1303,12 @@ function openItem(i) {
       const row2 = el('div', 'row');
       sh.appendChild(row2);
       const lo = field(row2, 'Min', it.min, {type: 'number'}), hi = field(row2, 'Max', it.max, {type: 'number'}), df = field(row2, 'Double-tap to', it.default != null ? it.default : '', {type: 'number'});
-      const v = actionEditor(sh, 'Sends', it.value, {value: true});
+      const cc = ccField(sh, it.cc);
+      const v = actionEditor(sh, 'Sends (when no CC above)', it.value, {value: true, optional: true});
       readers.push(() => {
-        const o = {min: parseFloat(lo.value), max: parseFloat(hi.value), value: v()};
+        const o = {min: parseFloat(lo.value), max: parseFloat(hi.value)};
+        const c = cc();
+        if (c) o.cc = c; else o.value = v();
         if (df.value !== '') o.default = parseFloat(df.value);
         return o;
       });
@@ -1092,12 +1319,23 @@ function openItem(i) {
         const row2 = el('div', 'row');
         sh.appendChild(row2);
         const lo = field(row2, 'Min', A.min, {type: 'number'}), hi = field(row2, 'Max', A.max, {type: 'number'});
-        const v = actionEditor(sh, 'Sends', A.value, {value: true});
-        return [ax, () => ({min: parseFloat(lo.value), max: parseFloat(hi.value), value: v()})];
+        const cc = ccField(sh, A.cc);
+        const v = actionEditor(sh, 'Sends (when no CC above)', A.value, {value: true, optional: true});
+        return [ax, () => {
+          const o = {min: parseFloat(lo.value), max: parseFloat(hi.value)};
+          const c = cc();
+          if (c) o.cc = c; else o.value = v();
+          return o;
+        }];
       });
-      readers.push(() => Object.fromEntries(axes.map(([ax, f]) => [ax, f()])));
+      const spring = field(sh, 'When let go', it.spring ? 'spring back to the middle' : 'stay', {choices: ['stay', 'spring back to the middle']});
+      readers.push(() => Object.assign(Object.fromEntries(axes.map(([ax, f]) => [ax, f()])), spring.value === 'stay' ? {} : {spring: true}));
     } else if (kind === 'pad') {
-      const dirs = meta.pad_dirs.map((d) => [d, actionEditor(sh, d === 'hold' ? 'Hold (½ s)' : d === 'tap' ? 'Tap' : 'Swipe ' + d, it[d], {optional: true})]);
+      const dirs = meta.pad_dirs.map((d) => {
+        if (d === 'tap2') sh.appendChild(el('h4', '', 'Two fingers'));
+        if (d === 'tap3') sh.appendChild(el('h4', '', 'Three fingers'));
+        return [d, actionEditor(sh, gestureName(d).replace(/^\d fingers · /, ''), it[d], {optional: true})];
+      });
       readers.push(() => {
         const o = {};
         for (const [d, f] of dirs) { const a = f(); if (a) o[d] = a; }

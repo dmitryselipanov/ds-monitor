@@ -483,6 +483,23 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
 - **Look:** DS Scoring's design (same colours, fonts, radii). Pages fill the screen: the row
   height adapts to the iPad and orientation. Faders and knobs move relative to the finger (no
   jump), double-tap resets, the volume fader has a mixer taper with dB marks.
+- **Batch 2 controls (2026-12-20):**
+  - **Menu:** up to 10 choices behind one tile. Opens on tap, or on hold (a tap then runs the
+    first choice). Finder's page has Sort by.
+  - **Snapshots:** slots A–H. Tap an empty slot to keep the page's faders, knobs, XY pads,
+    toggles, multis and Eclectic CC lanes; tap a kept slot to bring them back; hold for save
+    over / clear. Kept between runs in `~/Library/Application Support/ds-monitor/surface/snapshots.json`.
+  - **Gesture pad:** tap, double-tap, hold and swipes with one finger; taps and swipes with two
+    and three fingers. Finder's pad: two-finger left/right = back/forward, two-finger up =
+    enclosing folder, double-tap opens, hold = Quick Look. iPadOS may take some three-finger
+    swipes for itself (undo/redo) — check on the iPad.
+  - **CC targets:** a fader, knob or XY axis can send MIDI CCs straight into Eclectic's selected
+    track (`"cc": 1` or `"cc": [1, 11]`, up to 16 moving together) instead of a value action;
+    they record like keyboard input and follow the lanes when moved elsewhere. XY pads also
+    have an axis lock (Free / X only / Y only) and `"spring": true` to return when let go.
+  - **Eclectic · Expression** page (pick it from the page list): an XY pad for dynamics
+    (CC1+CC11) and vibrato (CC21), the CC faders, and four snapshots. CC numbers differ between
+    libraries: change them in Edit.
 - **Without the Mac app:** `python3 -m surface.server --mock --no-focus` runs the page with a
   stand-in Eclectic (`surface/mock_eclectic.py`) on any computer.
 - **Not yet checked with the real Eclectic:** whether Eclectic's own app name is "Eclectic" (the
@@ -493,7 +510,7 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
   which MIDI channel `send_midi` CCs need.
 - Tests: `test_surface_pages.py`, `test_surface_actions.py`, `test_surface_server.py` (stand-in
   Eclectic end to end), `test_surface_import.py`, `test_surface_context.py` (articulation groups,
-  context pages, learn, CC).
+  context pages, learn, CC), `test_surface_batch2.py` (menu, snapshots, CC targets, gestures).
 
 ## Setup
 

@@ -296,3 +296,47 @@ body.editing .block > * { pointer-events: none; }
 .picker .pg .caps { color: var(--tx4); }
 .picker .pg.on { border-color: var(--b3); background: var(--s4); box-shadow: inset 3px 0 0 var(--acc); }
 .muted { color: var(--tx3); font-size: 13px; padding: 8px 2px; }
+
+/* ── batch 2: XY extras, gestures, menu, snapshots ───────────────────────────────────────── */
+.xy .axes { position: absolute; bottom: 10px; left: 12px; color: var(--tx4); pointer-events: none; }
+.xy-lock { position: absolute; top: 7px; right: 8px; height: 26px; padding: 0 9px; border-radius: var(--r1); border: 1px solid var(--b2);
+  background: rgba(13,13,16,.7); color: var(--tx3); transition: var(--tr1); }
+.xy-lock.on { color: var(--tx); border-color: var(--b3); background: var(--s4); }
+.xy.springing .puck { transition: left var(--d3) var(--ease-out), top var(--d3) var(--ease-out), transform var(--d1) var(--ease-out); }
+.xy.springing .hair { transition: left var(--d3) var(--ease-out), top var(--d3) var(--ease-out); }
+
+.pad-extra { position: absolute; bottom: 9px; left: 12px; color: var(--tx4); pointer-events: none; }
+.gest { position: absolute; left: 50%; top: calc(50% + 18px); transform: translate(-50%, 4px); color: var(--tx2); opacity: 0; pointer-events: none;
+  white-space: nowrap; transition: opacity var(--d2) var(--ease-out), transform var(--d2) var(--ease-out); }
+.gest.show { opacity: 1; transform: translate(-50%, 0); }
+
+.menu .menu-sub { color: var(--tx3); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+.menu-caret { position: absolute; right: 10px; bottom: 9px; color: var(--tx4); transform: rotate(180deg); pointer-events: none; }
+
+.pop-wrap { position: fixed; inset: 0; z-index: 30; }
+.pop { position: fixed; min-width: 200px; max-width: min(360px, 90vw); max-height: 70vh; overflow-y: auto; padding: 6px; border-radius: var(--r3);
+  background: var(--s3); border: 1px solid var(--b2); box-shadow: var(--sh2); }
+.pop.from-top { animation: popin var(--d2) var(--ease-out); transform-origin: top center; }
+.pop.from-bottom { animation: popin var(--d2) var(--ease-out); transform-origin: bottom center; }
+@keyframes popin { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+.pop-title { padding: 8px 10px 6px; color: var(--tx3); }
+.pop-item { display: flex; align-items: center; width: 100%; min-height: 48px; padding: 0 14px; border-radius: var(--r2); text-align: left;
+  font-size: 15px; font-weight: 500; color: var(--tx2); transition: var(--tr1); }
+.pop-item:active { background: var(--s5); color: var(--tx); }
+.pop-item.on { color: var(--tx); background: var(--s4); box-shadow: inset 3px 0 0 var(--acc); }
+.pop-item.danger { color: var(--err); }
+
+.snaps { align-items: stretch; justify-content: flex-start; gap: 8px; padding: 10px; }
+.snap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 2px; }
+.snap-hint { color: var(--tx4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.snap-row { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.snap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: var(--r2);
+  border: 1px dashed var(--b2); background: transparent; transition: var(--tr1); min-height: 0; }
+.snap .l { font: 600 20px/1 var(--mono); color: var(--tx4); }
+.snap .st { color: var(--tx4); }
+.snap.down { transform: scale(.96); background: var(--s3); }
+.snap.filled { border-style: solid; border-color: var(--b2); background: var(--s3); }
+.snap.filled .l { color: var(--tx2); }
+.snap.filled .st { color: var(--tx3); }
+.snap.last { background: var(--s5); border-color: var(--b3); box-shadow: inset 0 -2px 0 var(--acc); }
+.snap.last .l { color: var(--tx); }

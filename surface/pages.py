@@ -28,6 +28,16 @@ Items (every control takes "label", optional "color", "span" (columns), "rows" (
     {"type": "knob", …same as fader…}
     {"type": "xy", "label": "Pan/Vol", "x": {"min", "max", "value": V}, "y": {…}}
     {"type": "pad", "label": "Nav", "tap": A, "up": A, "down": A, "left": A, "right": A}
+        also "double", "hold", and two/three fingers: "tap2", "left2" … "tap3", "right3"
+    {"type": "menu", "label": "Sort", "options": [{"label": "Name", "action": A}, …]}
+        up to 10 options; "mode": "tap" opens the menu, "hold" runs the first option on a tap
+        and opens the menu on a hold
+    {"type": "snapshots", "label": "Snapshots", "slots": 4}
+        A–D: tap an empty slot to keep the page's values (faders, knobs, XY, toggles, multis,
+        Eclectic CC lanes), tap a kept one to bring them back, hold for save/clear
+Faders, knobs and XY axes can send MIDI controllers into Eclectic's selected track instead of
+a value action: "cc": 1, or "cc": [1, 11] for several at once (range 0–127 unless min/max say
+otherwise). An XY with "spring": true returns to its default when let go.
 
 A is an action (see ACTION_FIELDS). V is a value action: an "eclectic" or "applescript" action
 in which "$value" stands for the control's number (and "$track" for the selected Eclectic track
@@ -69,8 +79,14 @@ EDITORS = ("timeline", "midi", "score", "modular")
 SELECTIONS = ("notes", "audio")
 BINDS = ("eclectic.mute", "eclectic.solo", "eclectic.volume_db", "eclectic.pan",
          "eclectic.playing", "eclectic.recording", "eclectic.cycle", "eclectic.articulation")
-CONTROLS = ("button", "toggle", "multi", "fader", "knob", "xy", "pad")
-PAD_DIRS = ("tap", "up", "down", "left", "right", "hold")
+CONTROLS = ("button", "toggle", "multi", "menu", "fader", "knob", "xy", "pad", "snapshots")
+# gesture pad: one finger taps, double-taps, holds and swipes; two and three fingers tap and swipe
+PAD_DIRS = ("tap", "double", "hold", "up", "down", "left", "right",
+            "tap2", "up2", "down2", "left2", "right2",
+            "tap3", "up3", "down3", "left3", "right3")
+MENU_MODES = ("tap", "hold")
+MAX_MENU = 10
+MAX_CC = 16
 
 
 class PageError(ValueError):
@@ -119,14 +135,29 @@ def _num(n) -> bool:
     return isinstance(n, (int, float)) and not isinstance(n, bool)
 
 
+def _ccs(cc, where) -> list:
+    ccs = cc if isinstance(cc, list) else [cc]
+    if (not ccs or len(ccs) > MAX_CC
+            or not all(isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 127 for n in ccs)):
+        raise PageError(f"{where}: cc is a controller number 0–127, or a list of up to {MAX_CC}")
+    return ccs
+
+
 def _axis(spec, where):
+    """A value range and what it sends: a value action ("value") or MIDI controllers played
+    into Eclectic's selected track ("cc": 1 or [1, 11]); with cc the range defaults to 0–127."""
     if not isinstance(spec, dict):
-        raise PageError(f"{where}: needs min, max and value")
-    lo, hi = spec.get("min", 0), spec.get("max", 1)
+        raise PageError(f"{where}: needs min, max and value (or cc)")
+    has_cc = "cc" in spec
+    lo, hi = spec.get("min", 0), spec.get("max", 127 if has_cc else 1)
     if not (_num(lo) and _num(hi)) or lo >= hi:
         raise PageError(f"{where}: min must be a number below max")
-    check_value_action(spec.get("value"), f"{where} value")
-    out = {"min": lo, "max": hi, "value": spec["value"]}
+    out = {"min": lo, "max": hi}
+    if has_cc:
+        out["cc"] = _ccs(spec["cc"], where)
+    else:
+        check_value_action(spec.get("value"), f"{where} value")
+        out["value"] = spec["value"]
     if _num(spec.get("default")):
         out["default"] = min(hi, max(lo, spec["default"]))
     return out
@@ -165,10 +196,17 @@ def _control(item, cid, where) -> dict:
         for side in ("on", "off"):
             check_action(item.get(side), f"{where} {side}")
             entry[side] = item[side]
-    elif kind == "multi":
+    elif kind in ("multi", "menu"):
         opts = item.get("options")
         if not isinstance(opts, list) or not opts:
-            raise PageError(f"{where}: multi needs options")
+            raise PageError(f"{where}: {kind} needs options")
+        if kind == "menu":
+            if len(opts) > MAX_MENU:
+                raise PageError(f"{where}: a menu holds up to {MAX_MENU} options")
+            mode = item.get("mode", "tap")
+            if mode not in MENU_MODES:
+                raise PageError(f"{where}: menu mode is tap (opens the menu) or hold (tap runs the first option)")
+            entry["mode"] = mode
         entry["options"] = []
         for j, o in enumerate(opts):
             if not isinstance(o, dict):
@@ -180,6 +218,13 @@ def _control(item, cid, where) -> dict:
     elif kind == "xy":
         entry["x"] = _axis(item.get("x"), f"{where} x")
         entry["y"] = _axis(item.get("y"), f"{where} y")
+        if item.get("spring"):
+            entry["spring"] = True
+    elif kind == "snapshots":
+        slots = item.get("slots", 4)
+        if not isinstance(slots, int) or isinstance(slots, bool) or not 2 <= slots <= 8:
+            raise PageError(f"{where}: slots is a whole number 2–8")
+        entry["slots"] = slots
     elif kind == "pad":
         got = False
         for d in PAD_DIRS:

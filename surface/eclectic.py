@@ -416,6 +416,21 @@ class Eclectic:
             for c in self.state["cc"]:
                 if c["cc"] == cc:
                     c["value"] = value
+        self._soon()
+
+    def _soon(self, delay=0.08):
+        """Tell listeners within delay seconds, once: CC moves come many per second."""
+        with self._lock:
+            if getattr(self, "_soon_timer", None) is not None:
+                return
+            self._soon_timer = threading.Timer(delay, self._soon_fire)
+            self._soon_timer.daemon = True
+            self._soon_timer.start()
+
+    def _soon_fire(self):
+        with self._lock:
+            self._soon_timer = None
+        self._changed()
 
     # events ------------------------------------------------------------------------------------
     def handle(self, name: str, args: dict):
