@@ -7,24 +7,33 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="DS Surface">
-<meta name="theme-color" content="#0e0f12">
+<meta name="theme-color" content="#111115">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon.svg">
+<link rel="preload" href="fonts/familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/plex-mono-500.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="app.css">
 <title>DS Surface</title>
 </head>
 <body>
 <header id="bar">
-  <span id="dot" class="dot" title="Connection"></span>
-  <button id="pageBtn" class="bar-btn"><span id="pageName">—</span><span id="pinMark" class="pin" hidden>pinned</span></button>
-  <span id="front" class="front"></span>
+  <div class="brand">DS<span>//</span>Surface</div>
+  <span class="vr"></span>
+  <button id="pageBtn" class="page-btn"><span id="pageName" class="nm">—</span><span id="pinMark" class="pin caps" hidden>Pinned</span>
+    <svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <div id="ctx" class="ctx caps"></div>
   <span class="grow"></span>
+  <div id="status" class="status caps"><span class="dot"></span><span id="statusText">Connecting</span></div>
   <button id="editBtn" class="bar-btn">Edit</button>
 </header>
 <main id="grid" class="grid"></main>
 <div id="empty" class="empty" hidden></div>
 <div id="toast" class="toast" hidden></div>
 <div id="sheet" class="sheet" hidden></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <radialGradient id="kgrad" cx="50%" cy="30%" r="75%"><stop offset="0" stop-color="#3a3a41"/><stop offset="1" stop-color="#1f1f24"/></radialGradient>
+</defs></svg>
 <script src="app.js"></script>
 </body>
 </html>

@@ -3,8 +3,8 @@
   "short_name": "Surface",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0e0f12",
-  "theme_color": "#0e0f12",
+  "background_color": "#111115",
+  "theme_color": "#111115",
   "start_url": "./",
-  "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml"}]
+  "icons": [{"src": "icon-180.png", "sizes": "180x180", "type": "image/png"}, {"src": "icon.svg", "sizes": "any", "type": "image/svg+xml"}]
 }

@@ -480,6 +480,9 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
   `python3 -m surface.import_metagrid ~/path/Backup.mbackup --profile Finder --profile "Keyboard Maestro"`.
   Keys, text, pauses, Keyboard Maestro, Shortcuts, menu commands, window tiling and AppleScript
   convert, laid out as in MetaGrid; MIDI-only controls are left out and counted in the report.
+- **Look:** DS Scoring's design (same colours, fonts, radii). Pages fill the screen: the row
+  height adapts to the iPad and orientation. Faders and knobs move relative to the finger (no
+  jump), double-tap resets, the volume fader has a mixer taper with dB marks.
 - **Without the Mac app:** `python3 -m surface.server --mock --no-focus` runs the page with a
   stand-in Eclectic (`surface/mock_eclectic.py`) on any computer.
 - **Not yet checked with the real Eclectic:** whether Eclectic's own app name is "Eclectic" (the

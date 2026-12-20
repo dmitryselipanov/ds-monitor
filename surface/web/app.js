@@ -67,18 +67,19 @@ function sendValue(id, body) {   // id: which control's queue; body: what /act g
 
 let es = null, lastMsg = 0;
 function connect() {
-  if (!KEY) { showEmpty('Open the link from DS Monitor (Settings › iPad Surface › Copy iPad Link) once on this iPad.'); return; }
+  if (!KEY) { showEmpty('Open the link from DS Monitor once on this iPad.', 'DS Monitor › Settings › Copy iPad Link'); return; }
   if (es) es.close();
   es = new EventSource('events?k=' + encodeURIComponent(KEY));
   es.addEventListener('state', (ev) => {
     lastMsg = Date.now();
     S = JSON.parse(ev.data);
-    $('dot').className = 'dot ' + (S.eclectic && !S.eclectic.connected && needsEclectic() ? 'half' : 'ok');
+    if (needsEclectic() && !(S.eclectic && S.eclectic.connected)) setStatus('half', 'No Eclectic');
+    else setStatus('ok', needsEclectic() ? 'Eclectic' : 'Live');
     render();
   });
   es.onmessage = () => { lastMsg = Date.now(); };
   es.onopen = () => { lastMsg = Date.now(); };
-  es.onerror = () => { $('dot').className = 'dot'; };
+  es.onerror = () => setStatus('', 'Offline');
 }
 // the keepalive comes every 15 s: after 40 s of nothing the connection is dead even if Safari
 // hasn't noticed (sleep, Wi-Fi change)
@@ -101,32 +102,55 @@ function toast(msg, err) {
   toastTimer = setTimeout(() => { t.hidden = true; }, err ? 3500 : 1500);
 }
 
-function showEmpty(text) {
+function showEmpty(title, sub) {
   $('grid').innerHTML = '';
   builtFor = '';
   const e = $('empty');
-  e.textContent = text;
+  e.innerHTML = '';
+  e.appendChild(el('div', 'big', title));
+  if (sub) e.appendChild(el('div', 'caps', sub));
   e.hidden = false;
 }
 
 // ── rendering ──────────────────────────────────────────────────────────────────────────────
+const EDITOR_NAME = {midi: 'MIDI editor', timeline: 'Timeline', score: 'Score', modular: 'Modular'};
+
+function setStatus(cls, text) {
+  $('status').className = 'status caps ' + cls;
+  $('statusText').textContent = text;
+}
+
+function drawContext() {
+  const c = $('ctx');
+  c.innerHTML = '';
+  if (!S) return;
+  const add = (cls, text) => { const s = c.appendChild(el('span', cls, text)); return s; };
+  if (S.front.app) add('app', S.front.app);
+  const E = S.eclectic;
+  const inEclectic = E && E.connected && /eclectic/i.test(S.front.app || '');
+  if (inEclectic && E.editor && EDITOR_NAME[E.editor]) { add('sep', '·'); add('', EDITOR_NAME[E.editor]); }
+  const selText = inEclectic && (E.notes_selected ? plural(E.notes_selected, 'note') : E.audio_selected ? plural(E.audio_selected, 'region') : '');
+  if (selText) add('sel', selText);
+  if (S.front.title && !inEclectic) { add('sep', '·'); add('ttl', S.front.title); }
+}
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
 function render() {
   if (!S) return;
-  const E = S.eclectic;
-  const ctx = E && E.connected && /eclectic/i.test(S.front.app || '')
-    ? [E.editor && {midi: 'MIDI editor', timeline: 'Timeline', score: 'Score', modular: 'Modular'}[E.editor],
-       E.notes_selected ? E.notes_selected + ' notes' : E.audio_selected ? E.audio_selected + ' regions' : ''].filter(Boolean).join(' · ')
-    : '';
-  $('front').textContent = S.front.app + (S.front.title ? ' — ' + S.front.title : '') + (ctx ? '  ·  ' + ctx : '');
+  drawContext();
   $('pinMark').hidden = !S.pinned;
   if (editing) { $('pageName').textContent = 'Editing ' + (editing.src.name || editing.id); return; }
   $('pageName').textContent = S.page ? S.page.name : 'No page';
-  if (!S.page) { showEmpty('No page for ' + (S.front.app || 'this app') + '. Tap Edit to make one.'); return; }
+  if (!S.page) { showEmpty('No page for ' + (S.front.app || 'this app'), 'Tap Edit to make one.'); return; }
   $('empty').hidden = true;
   const key = JSON.stringify(S.page);
   if (key !== builtFor) { build(S.page.items, S.page.columns, false); builtFor = key; }
   update();
 }
+
+// default heights of Eclectic blocks, in rows, when a page doesn't say
+const BLOCK_ROWS = {'eclectic.track': 1, 'eclectic.transport': 1, 'eclectic.articulations': 4,
+  'eclectic.inserts': 1, 'eclectic.plugin': 2, 'eclectic.cc': 3};
 
 function build(items, columns, edit) {
   const grid = $('grid');
@@ -146,7 +170,23 @@ function build(items, columns, edit) {
     add.addEventListener('pointerdown', (e) => { e.preventDefault(); addItem({label: 'New', action: {type: 'keys', keys: ''}}); });
     grid.appendChild(add);
   }
+  requestAnimationFrame(fit);
 }
+
+// Row height that makes the page fill the screen: the page's height is linear in the row unit
+// (sections and gaps are fixed), so two measurements give the unit that fits.
+function fit() {
+  const grid = $('grid');
+  if (!grid.children.length) return;
+  const avail = window.innerHeight - grid.getBoundingClientRect().top - window.scrollY;
+  const at = (u) => { grid.style.setProperty('--u', u + 'px'); return grid.scrollHeight; };
+  const h1 = at(60), h2 = at(90);
+  const a = (h2 - h1) / 30;
+  const u = a > 0 ? clamp(60 + (avail - h1) / a, 56, 120) : 76;
+  grid.style.setProperty('--u', Math.floor(u) + 'px');
+}
+let fitTimer = null;
+window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fit, 60); });
 
 function place(node, it, columns) {
   const span = Math.min(it.span || 1, columns), rows = it.rows || 1;
@@ -158,31 +198,48 @@ function place(node, it, columns) {
     if (span > 1) node.style.gridColumn = `span ${span}`;
     if (rows > 1) node.style.gridRow = `span ${rows}`;
   }
+  node.style.setProperty('--rows', rows);
   if (it.color) { node.style.setProperty('--c', it.color); node.classList.add('tint'); }
 }
 
 function makeItem(it, columns, edit) {
   if (it.kind === 'section') {
-    const sec = el('div', 'section', it.label);
+    const sec = el('div', 'section caps', it.label);
     if (it.at) { sec.style.gridColumn = `${it.at[0]} / span ${it.span || columns}`; sec.style.gridRow = String(it.at[1]); }
     return sec;
   }
   if (it.kind === 'block') {
-    const tall = {'eclectic.articulations': ' tall', 'eclectic.plugin': ' tall', 'eclectic.cc': ' tall3'}[it.block] || '';
-    const b = el('div', 'block' + tall);
+    const b = el('div', 'block');
     b.dataset.block = it.block;
-    if (edit) b.appendChild(el('div', 'muted', 'Eclectic: ' + it.block.split('.')[1]));
+    place(b, Object.assign({}, it, {rows: it.rows || BLOCK_ROWS[it.block] || 1, span: it.span || (it.at ? columns : 0)}), columns);
+    if (!it.span && !it.at) b.style.gridColumn = '1 / -1';
+    if (edit) {
+      const tag = el('div', 'block-tag caps');
+      tag.append(icon('bolt', 14), el('span', '', 'Eclectic · ' + it.block.split('.')[1]));
+      b.appendChild(tag);
+    }
     return b;
   }
   const make = {button: mkButton, toggle: mkToggle, multi: mkMulti, fader: mkFader, knob: mkKnob, xy: mkXY, pad: mkPad}[it.kind];
   const node = make ? make(it, edit) : el('div', 'ctl', '?');
   place(node, it, columns);
+  if (node._vertical === 'auto') node.classList.add((it.rows || 1) > 1 && (it.rows || 1) >= (it.span || 1) ? 'v' : 'h');
   return node;
 }
 
-function labelled(node, it) {
-  node.appendChild(el('div', 'lb', it.label || ''));
-  return node;
+// small line icons (no glyph icons)
+const ICONS = {
+  play: '<path d="M5 3.5v9l8-4.5z" fill="currentColor"/>',
+  stop: '<rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor"/>',
+  chev: '<path d="M3 9l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  bolt: '<path d="M8.5 1.5L3.5 9h4l-1 5.5 5-7.5h-4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+};
+function icon(name, size, view = 16) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('width', size); s.setAttribute('height', size);
+  s.setAttribute('viewBox', `0 0 ${view} ${view}`);
+  s.innerHTML = ICONS[name];
+  return s;
 }
 
 function press(node, fire) {
@@ -198,13 +255,15 @@ function press(node, fire) {
 }
 
 function mkButton(it, edit) {
-  const n = labelled(el('div', 'ctl'), it);
+  const n = el('div', 'ctl button');
+  n.appendChild(el('div', 'lb', it.label || ''));
   if (!edit) press(n, () => act({id: it.id}, n));
   return n;
 }
 
 function mkToggle(it, edit) {
-  const n = labelled(el('div', 'ctl toggle'), it);
+  const n = el('div', 'ctl toggle');
+  n.append(el('div', 'lb', it.label || ''), el('span', 'led'));
   const show = (on) => n.classList.toggle('on', !!on);
   if (!edit) {
     views[it.id] = {update: (v) => show(it.bind ? v : local[it.id])};
@@ -220,16 +279,11 @@ function mkToggle(it, edit) {
 
 function mkMulti(it, edit) {
   const n = el('div', 'ctl multi');
-  if (it.label) n.appendChild(el('div', 'lb', it.label));
+  if (it.label) n.appendChild(el('div', 'cap-lb caps', it.label));
   const row = el('div', 'opts');
   const opts = (it.options || []).map((label, i) => {
     const o = el('div', 'opt', label);
-    if (!edit) o.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      local[it.id] = i;
-      show(i);
-      act({id: it.id, index: i});
-    });
+    if (!edit) press(o, () => { local[it.id] = i; show(i); act({id: it.id, index: i}); });
     row.appendChild(o);
     return o;
   });
@@ -239,129 +293,214 @@ function mkMulti(it, edit) {
   return n;
 }
 
+// ── values: scales and how they read ──────────────────────────────────────────────────────
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const MINUS = '\u2212';
+
 function fmt(v, lo, hi) {
   if (v == null || !isFinite(v)) return '–';
   const span = hi - lo;
-  return span >= 20 ? v.toFixed(1) : span >= 2 ? v.toFixed(2) : v.toFixed(3);
+  const s = span >= 20 ? v.toFixed(1) : span >= 2 ? v.toFixed(2) : v.toFixed(3);
+  return s.replace('-', MINUS);
 }
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-function mkFader(it, edit) {
-  const vertical = (it.rows || 1) > 1 && (it.rows || 1) >= (it.span || 1);
-  const n = el('div', 'ctl fader ' + (vertical ? 'v' : 'h'));
-  const track = el('div', 'track'), fill = el('div', 'fill');
-  track.appendChild(fill);
-  n.appendChild(track);
-  labelled(n, it);
-  const sub = n.appendChild(el('div', 'sub', '–'));
+// how a fader or knob maps its value to travel (0..1) and back, and how the value reads
+function scaleOf(it) {
   const lo = it.min, hi = it.max;
-  const show = (v) => {
-    if (v == null) { fill.style[vertical ? 'height' : 'width'] = '0'; sub.textContent = '–'; return; }
-    const f = (clamp(v, lo, hi) - lo) / (hi - lo) * 100;
-    fill.style[vertical ? 'height' : 'width'] = f + '%';
-    sub.textContent = fmt(v, lo, hi);
-  };
-  show(it.default != null ? it.default : null);
-  if (edit) return n;
-  const emit = it.onValue || ((v) => sendValue(it.id, {id: it.id, value: v}));
-  n._show = (v) => { if (!dragging.has(it.id)) show(v); };
-  if (!it.onValue) views[it.id] = {update: (v) => { if (!dragging.has(it.id)) show(it.bind ? v : local[it.id]); }};
-  const at = (e) => {
-    const r = n.getBoundingClientRect();
-    const f = vertical ? 1 - (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
-    return lo + clamp(f, 0, 1) * (hi - lo);
-  };
-  let lastTap = 0;
+  if (it.bind === 'eclectic.volume_db') {
+    // a mixer taper: amplitude to the ¼ power, so 0 dB sits about four-fifths up and the
+    // bottom 20 dB don't eat half the travel
+    const r = (db) => Math.pow(Math.pow(10, (db - hi) / 20), 0.25), r0 = r(lo);
+    return {kind: 'db', bipolar: false,
+      toP: (v) => clamp((r(clamp(v, lo, hi)) - r0) / (1 - r0), 0, 1),
+      fromP: (p) => (p <= 0 ? lo : hi + 80 * Math.log10(r0 + p * (1 - r0))),
+      read: (v) => (v == null ? ['–', ''] : [v <= lo + 0.05 ? MINUS + '∞' : (Math.abs(v) < 0.05 ? '0.0' : v.toFixed(1).replace('-', MINUS)), 'dB']),
+      marks: [6, 0, -6, -12, -24, -40].filter((d) => d <= hi && d > lo).concat([lo])};
+  }
+  const lin = {toP: (v) => (clamp(v, lo, hi) - lo) / (hi - lo), fromP: (p) => lo + p * (hi - lo)};
+  if (it.bind === 'eclectic.pan') {
+    return Object.assign(lin, {kind: 'pan', bipolar: true,
+      read: (v) => { if (v == null) return ['–', '']; const x = Math.round(v * 100); return [x === 0 ? 'C' : (x < 0 ? 'L ' : 'R ') + Math.abs(x), '']; }});
+  }
+  const whole = it.int || (Number.isInteger(lo) && Number.isInteger(hi) && hi - lo >= 20);
+  return Object.assign(lin, {kind: 'lin', bipolar: lo < 0 && hi > 0,
+    read: (v) => [v == null ? '–' : whole ? String(Math.round(v)).replace('-', MINUS) : fmt(v, lo, hi), '']});
+}
+
+function setVal(node, [text, unit]) {
+  node.textContent = text;
+  if (unit) node.appendChild(el('small', '', unit));
+}
+
+// shared drag logic for faders and knobs: relative moves (the value never jumps to the finger),
+// double-tap returns to the default, and a light magnet holds the default when passing it
+function dragValue(n, it, sc, {axis, length, show, emit, current}) {
+  let p0 = 0, c0 = 0, lastTap = 0, on = false;
+  const def = it.default != null ? sc.toP(it.default) : null;
   n.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     n.setPointerCapture(e.pointerId);
+    on = true;
     dragging.add(it.id);
-    const now = Date.now();
-    const v = (now - lastTap < 300 && it.default != null) ? it.default : at(e);
-    lastTap = now;
-    local[it.id] = v; show(v); emit(v);
-  });
-  n.addEventListener('pointermove', (e) => {
-    if (!dragging.has(it.id)) return;
-    const v = at(e);
-    local[it.id] = v; show(v); emit(v);
-  });
-  const end = () => setTimeout(() => dragging.delete(it.id), 400);
-  n.addEventListener('pointerup', end);
-  n.addEventListener('pointercancel', end);
-  return n;
-}
-
-function mkKnob(it, edit) {
-  const n = el('div', 'ctl knob');
-  const NS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 40 40');
-  const ring = document.createElementNS(NS, 'path');
-  const arc = document.createElementNS(NS, 'path');
-  const arcPath = (f) => {
-    const a0 = Math.PI * 0.75, a1 = a0 + Math.PI * 1.5 * f;
-    const p = (a) => [20 + 16 * Math.cos(a), 20 + 16 * Math.sin(a)];
-    const [x0, y0] = p(a0), [x1, y1] = p(a1);
-    return `M${x0},${y0} A16,16 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1},${y1}`;
-  };
-  ring.setAttribute('d', arcPath(1)); ring.setAttribute('stroke', '#2e323a');
-  arc.setAttribute('stroke', 'var(--c, #e8a028)');
-  for (const p of [ring, arc]) { p.setAttribute('fill', 'none'); p.setAttribute('stroke-width', '4'); p.setAttribute('stroke-linecap', 'round'); svg.appendChild(p); }
-  n.appendChild(svg);
-  labelled(n, it);
-  const sub = n.appendChild(el('div', 'sub', '–'));
-  const lo = it.min, hi = it.max;
-  const show = (v) => {
-    if (v == null) { arc.setAttribute('d', ''); sub.textContent = '–'; return; }
-    const f = (clamp(v, lo, hi) - lo) / (hi - lo);
-    arc.setAttribute('d', f > 0.001 ? arcPath(f) : '');
-    sub.textContent = fmt(v, lo, hi);
-  };
-  show(it.default != null ? it.default : null);
-  if (edit) return n;
-  const emit = it.onValue || ((v) => sendValue(it.id, {id: it.id, value: v}));
-  n._show = (v) => { if (!dragging.has(it.id)) show(v); };
-  if (!it.onValue) views[it.id] = {update: (v) => { if (!dragging.has(it.id)) show(it.bind ? v : local[it.id]); }};
-  let y0 = 0, v0 = 0, lastTap = 0;
-  n.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    n.setPointerCapture(e.pointerId);
-    dragging.add(it.id);
+    n.classList.add('dragging');
     const now = Date.now();
     if (now - lastTap < 300 && it.default != null) {
       local[it.id] = it.default; show(it.default); emit(it.default);
     }
     lastTap = now;
-    y0 = e.clientY;
-    const b = it.bind ? S.binds[it.id] : (it.current ? it.current() : null);
-    v0 = local[it.id] != null && !it.current ? local[it.id] : (b != null ? b : (it.default != null ? it.default : lo));
+    c0 = axis === 'x' ? e.clientX : e.clientY;
+    const v = current();
+    p0 = sc.toP(v != null ? v : (it.default != null ? it.default : it.min));
   });
   n.addEventListener('pointermove', (e) => {
-    if (!dragging.has(it.id)) return;
-    const v = clamp(v0 + (y0 - e.clientY) / 220 * (hi - lo), lo, hi);
+    if (!on) return;
+    const d = axis === 'x' ? e.clientX - c0 : c0 - e.clientY;
+    let p = clamp(p0 + d / length(), 0, 1);
+    if (def != null && Math.abs(p - def) < 0.012) p = def;
+    let v = p === def ? it.default : sc.fromP(p);
+    if (it.int) v = Math.round(v);
     if (v === local[it.id]) return;
     local[it.id] = v; show(v); emit(v);
   });
-  const end = () => setTimeout(() => dragging.delete(it.id), 400);
+  const end = () => {
+    on = false;
+    n.classList.remove('dragging');
+    setTimeout(() => dragging.delete(it.id), 400);
+  };
   n.addEventListener('pointerup', end);
   n.addEventListener('pointercancel', end);
+}
+
+function mkFader(it, edit) {
+  const vertical = it.vertical != null ? it.vertical : (it.rows || 1) > 1 && (it.rows || 1) >= (it.span || 1);
+  const sc = scaleOf(it);
+  const n = el('div', 'ctl fader ' + (vertical ? 'v' : 'h'));
+  const fz = el('div', 'fz'), groove = el('div', 'groove'), fill = el('div', 'fill'), thumb = el('div', 'thumb');
+  groove.appendChild(fill);
+  const val = el('div', 'val');
+  const lab = it.badge ? el('div', 'badge caps', it.badge) : el('div', 'cap-lb caps', it.label || '');
+  if (vertical) {
+    const marks = sc.kind === 'db' ? sc.marks : sc.bipolar ? [it.min, 0, it.max] : [0, .25, .5, .75, 1].map(sc.fromP);
+    const ticks = el('div', 'ticks');
+    for (const m of marks) {
+      const top = (1 - sc.toP(m)) * 100 + '%';
+      const zero = (sc.kind === 'db' || sc.bipolar) && m === 0;
+      for (const side of ['', ' r']) {
+        const t = el('div', 'tick' + side + (zero ? ' zero' : ''));
+        t.style.top = top;
+        ticks.appendChild(t);
+      }
+      if (sc.kind === 'db') {
+        const lbl = el('div', 'tick-n' + (zero ? ' zero' : ''), m === it.min ? MINUS + '∞' : (m > 0 ? '+' : '') + String(m).replace('-', MINUS));
+        lbl.style.top = top;
+        ticks.appendChild(lbl);
+      }
+    }
+    fz.append(groove, ticks, thumb);
+    n.append(lab, fz, val);
+    if (it.foot) n.appendChild(el('div', 'cap-lb caps', it.foot));
+  } else {
+    fz.append(groove, thumb);
+    const head = el('div', 'fhead');
+    head.append(lab, val);
+    n.append(head, fz);
+  }
+  let cur = null;
+  const show = (v) => {
+    cur = v;
+    setVal(val, sc.read(v));
+    if (v == null) { fill.style.cssText = 'display:none'; thumb.style.display = 'none'; return; }
+    thumb.style.display = '';
+    const p = sc.toP(v);
+    const from = sc.bipolar ? 0.5 : 0, a = Math.min(from, p), b = Math.max(from, p);
+    if (vertical) {
+      fill.style.cssText = `bottom:${a * 100}%;height:${(b - a) * 100}%`;
+      thumb.style.top = `calc(11px + (100% - 22px) * ${1 - p})`;
+    } else {
+      fill.style.cssText = `left:${a * 100}%;width:${(b - a) * 100}%`;
+      thumb.style.left = `calc(11px + (100% - 22px) * ${p})`;
+    }
+  };
+  show(it.default != null ? it.default : null);
+  if (edit) return n;
+  const emit = it.onValue || ((v) => sendValue(it.id, {id: it.id, value: v}));
+  n._show = (v) => { if (!dragging.has(it.id)) show(v); };
+  if (!it.onValue) views[it.id] = {update: (v) => { if (!dragging.has(it.id)) show(it.bind ? v : local[it.id]); }};
+  dragValue(n, it, sc, {axis: vertical ? 'y' : 'x', show, emit, current: () => cur,
+    length: () => Math.max(60, (vertical ? fz.clientHeight : fz.clientWidth) - 22)});
+  return n;
+}
+
+const KNOB_A0 = Math.PI * 0.75, KNOB_SWEEP = Math.PI * 1.5;
+function arcPath(f0, f1, r) {
+  if (f1 - f0 < 0.002) return '';
+  const p = (f) => { const a = KNOB_A0 + KNOB_SWEEP * f; return [24 + r * Math.cos(a), 24 + r * Math.sin(a)]; };
+  const [x0, y0] = p(f0), [x1, y1] = p(f1);
+  return `M${x0.toFixed(2)},${y0.toFixed(2)} A${r},${r} 0 ${(f1 - f0) * KNOB_SWEEP > Math.PI ? 1 : 0} 1 ${x1.toFixed(2)},${y1.toFixed(2)}`;
+}
+
+function mkKnob(it, edit) {
+  const sc = scaleOf(it);
+  const n = el('div', 'ctl knob');
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 48 48');
+  const mk = (tag, cls, attrs) => {
+    const e = document.createElementNS(NS, tag);
+    e.setAttribute('class', cls);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    svg.appendChild(e);
+    return e;
+  };
+  const line = {fill: 'none', 'stroke-width': 3.2, 'stroke-linecap': 'round'};
+  mk('path', 'k-track', Object.assign({d: arcPath(0, 1, 21)}, line));
+  const arc = mk('path', 'k-arc', line);
+  mk('circle', 'k-body', {cx: 24, cy: 24, r: 15.5, 'stroke-width': 1});
+  const ptr = mk('line', 'k-ptr', {'stroke-width': 2, 'stroke-linecap': 'round'});
+  const kz = el('div', 'kz');
+  kz.appendChild(svg);
+  const val = el('div', 'val');
+  n.append(el('div', 'cap-lb caps', it.label || ''), kz, val);
+  let cur = null;
+  const show = (v) => {
+    cur = v;
+    setVal(val, sc.read(v));
+    const p = v == null ? 0 : sc.toP(v);
+    const from = sc.bipolar ? 0.5 : 0;
+    arc.setAttribute('d', v == null ? '' : arcPath(Math.min(from, p), Math.max(from, p), 21));
+    const a = KNOB_A0 + KNOB_SWEEP * p;
+    ptr.setAttribute('x1', 24 + 6 * Math.cos(a)); ptr.setAttribute('y1', 24 + 6 * Math.sin(a));
+    ptr.setAttribute('x2', 24 + 13 * Math.cos(a)); ptr.setAttribute('y2', 24 + 13 * Math.sin(a));
+  };
+  show(it.default != null ? it.default : null);
+  if (edit) return n;
+  const emit = it.onValue || ((v) => sendValue(it.id, {id: it.id, value: v}));
+  n._show = (v) => { if (!dragging.has(it.id)) show(v); };
+  if (!it.onValue) views[it.id] = {update: (v) => { if (!dragging.has(it.id)) show(it.bind ? v : local[it.id]); }};
+  dragValue(n, it, sc, {axis: 'y', show, emit, length: () => 220,
+    current: () => (cur != null ? cur : it.current ? it.current() : null)});
   return n;
 }
 
 function mkXY(it, edit) {
   const n = el('div', 'ctl xy');
-  const ch = el('div', 'cross'), cv = el('div', 'cross'), puck = el('div', 'puck');
-  ch.style.cssText = 'left:0;right:0;top:50%;height:1px';
-  cv.style.cssText = 'top:0;bottom:0;left:50%;width:1px';
-  n.append(ch, cv, puck);
-  labelled(n, it);
-  const sub = n.appendChild(el('div', 'sub', ''));
+  for (const f of [.25, .5, .75]) {
+    const h = el('div', 'grid-l' + (f === .5 ? ' mid' : '')), v = el('div', 'grid-l' + (f === .5 ? ' mid' : ''));
+    h.style.cssText = `left:0;right:0;top:${f * 100}%;height:1px`;
+    v.style.cssText = `top:0;bottom:0;left:${f * 100}%;width:1px`;
+    n.append(h, v);
+  }
+  const hh = el('div', 'hair'), hv = el('div', 'hair'), puck = el('div', 'puck');
+  hh.style.cssText = 'left:0;right:0;height:1px';
+  hv.style.cssText = 'top:0;bottom:0;width:1px';
+  n.append(hh, hv, puck, el('div', 'cap-lb caps', it.label || ''));
+  const val = n.appendChild(el('div', 'val'));
   const X = it.x || {min: 0, max: 1}, Y = it.y || {min: 0, max: 1};
   const show = (x, y) => {
-    puck.style.left = ((x - X.min) / (X.max - X.min) * 100) + '%';
-    puck.style.top = (100 - (y - Y.min) / (Y.max - Y.min) * 100) + '%';
-    sub.textContent = fmt(x, X.min, X.max) + ' · ' + fmt(y, Y.min, Y.max);
+    const fx = (x - X.min) / (X.max - X.min) * 100, fy = 100 - (y - Y.min) / (Y.max - Y.min) * 100;
+    puck.style.left = fx + '%'; puck.style.top = fy + '%';
+    hv.style.left = fx + '%'; hh.style.top = fy + '%';
+    val.textContent = fmt(x, X.min, X.max) + '  ' + fmt(y, Y.min, Y.max);
   };
   show(X.default != null ? X.default : (X.min + X.max) / 2, Y.default != null ? Y.default : (Y.min + Y.max) / 2);
   if (edit) return n;
@@ -372,19 +511,27 @@ function mkXY(it, edit) {
   };
   let on = false;
   const go = (e) => { const [x, y] = at(e); show(x, y); sendValue(it.id, {id: it.id, x, y}); };
-  n.addEventListener('pointerdown', (e) => { e.preventDefault(); n.setPointerCapture(e.pointerId); on = true; go(e); });
+  n.addEventListener('pointerdown', (e) => { e.preventDefault(); n.setPointerCapture(e.pointerId); on = true; n.classList.add('dragging'); go(e); });
   n.addEventListener('pointermove', (e) => { if (on) go(e); });
-  n.addEventListener('pointerup', () => { on = false; });
-  n.addEventListener('pointercancel', () => { on = false; });
+  const end = () => { on = false; n.classList.remove('dragging'); };
+  n.addEventListener('pointerup', end);
+  n.addEventListener('pointercancel', end);
   return n;
 }
 
 function mkPad(it, edit) {
-  const n = labelled(el('div', 'ctl pad'), it);
-  const arrows = el('div', 'arrows');
-  for (const d of ['up', 'down', 'left', 'right']) if ((it.dirs || []).includes(d)) arrows.appendChild(el('span', d, d));
-  n.appendChild(arrows);
+  const n = el('div', 'ctl pad');
+  n.appendChild(el('div', 'lb', it.label || ''));
+  const chev = {};
+  for (const d of ['up', 'down', 'left', 'right']) {
+    if (!(it.dirs || []).includes(d)) continue;
+    chev[d] = el('span', 'chev ' + d);
+    chev[d].appendChild(icon('chev', 14, 14));
+    n.appendChild(chev[d]);
+  }
+  if ((it.dirs || []).includes('hold')) n.appendChild(el('span', 'hold caps', 'Hold'));
   if (edit) return n;
+  const hit = (d) => { if (chev[d]) { chev[d].classList.add('hit'); setTimeout(() => chev[d].classList.remove('hit'), 220); } };
   let x0 = 0, y0 = 0, held = false, timer = null;
   n.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -401,7 +548,7 @@ function mkPad(it, edit) {
     const dx = e.clientX - x0, dy = e.clientY - y0;
     let dir = 'tap';
     if (Math.max(Math.abs(dx), Math.abs(dy)) > 30) dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
-    if ((it.dirs || []).includes(dir)) act({id: it.id, dir}, n);
+    if ((it.dirs || []).includes(dir)) { hit(dir); act({id: it.id, dir}, n); }
   });
   n.addEventListener('pointercancel', () => { clearTimeout(timer); n.classList.remove('down'); });
   return n;
@@ -410,13 +557,21 @@ function mkPad(it, edit) {
 // ── live values and Eclectic blocks ────────────────────────────────────────────────────────
 function update() {
   for (const id in views) views[id].update(S.binds ? S.binds[id] : undefined);
-  document.querySelectorAll('.block').forEach((b) => fillBlock(b, b.dataset.block, S.eclectic));
+  document.querySelectorAll('#grid > .block').forEach((b) => fillBlock(b, b.dataset.block, S.eclectic));
 }
 
-function blkBtn(text, cls, on, fire) {
-  const b = el('div', 'blk-btn ' + cls + (on ? ' on' : ''), text);
-  b.addEventListener('pointerdown', (e) => { e.preventDefault(); fire(); });
+function tapEl(tag, cls, fire) {
+  const b = el(tag, cls);
+  press(b, fire);
   return b;
+}
+function sq(text, cls, on, fire) {
+  const b = tapEl('button', 'sq ' + cls + (on ? ' on' : ''), fire);
+  if (typeof text === 'string') b.textContent = text; else b.appendChild(text);
+  return b;
+}
+function emptyNote(b, text) {
+  b.appendChild(el('div', 'block-empty caps', text));
 }
 
 function fillBlock(b, block, E) {
@@ -434,81 +589,99 @@ function blockKey(block, E) {
   const t = E.track ? E.track.handle : 0;
   switch (block) {
     case 'eclectic.transport': return JSON.stringify(E.transport);
-    case 'eclectic.track': return JSON.stringify([E.track, E.mute, E.solo, E.volume_db]);
+    case 'eclectic.track': return JSON.stringify([E.track, E.mute, E.solo, E.volume_db, E.instrument && E.instrument.name]);
     case 'eclectic.articulations': return JSON.stringify([t, E.articulations, E.articulation, E.notes_selected]);
     case 'eclectic.inserts': return JSON.stringify([t, E.instrument, E.inserts, E.plugin && E.plugin.handle]);
-    case 'eclectic.plugin': return JSON.stringify([t, E.plugin && [E.plugin.handle, E.plugin.params.map((p) => [p.id, p.name])], E.learn, renaming]);
+    case 'eclectic.plugin': return JSON.stringify([t, E.plugin && [E.plugin.handle, E.plugin.name, E.plugin.params.map((p) => [p.id, p.name])], E.learn, renaming]);
     case 'eclectic.cc': return JSON.stringify([t, E.cc.map((c) => [c.cc, c.name])]);
   }
   return block;
 }
 
 const GROUP_ORDER = ['Legato', 'Long', 'Short', 'Trem & Trill', 'FX'];
-const GROUP_COLOR = {'Legato': '#4da3e5', 'Long': '#3fbf7f', 'Short': '#e8a028', 'Trem & Trill': '#b07cf0', 'FX': '#e5484d'};
+const GROUP_COLOR = {'Legato': '#5ac8fa', 'Long': '#30d158', 'Short': '#ff9f0a', 'Trem & Trill': '#bf5af2', 'FX': '#ff375f'};
 let renaming = false;
 
+function dbText(db) {
+  if (db == null) return '';
+  return (Math.abs(db) < 0.05 ? '0.0' : db.toFixed(1).replace('-', MINUS)) + ' dB';
+}
+
 function buildBlock(b, block, E) {
-  if (!E || !E.connected) { b.appendChild(el('div', 'muted', 'Eclectic isn’t running')); return; }
+  if (!E || !E.connected) { emptyNote(b, 'Eclectic isn’t running'); return; }
   const t = E.track;
   if (block === 'eclectic.transport') {
     const tr = E.transport;
-    b.appendChild(el('div', 'pos', tr.position || '–'));
-    b.appendChild(blkBtn(tr.playing ? 'Stop' : 'Play', 'play', tr.playing, () => act({block, op: 'play'})));
-    const st = el('div', 'chips');
-    if (tr.recording) st.appendChild(el('div', 'chip', 'Recording'));
-    if (tr.cycle) st.appendChild(el('div', 'chip', 'Cycle'));
-    if (tr.tempo) st.appendChild(el('div', 'chip', Math.round(tr.tempo * 100) / 100 + ' bpm'));
-    b.appendChild(st);
+    const box = el('div', 'tp');
+    const lcd = el('div', 'lcd');
+    lcd.appendChild(el('div', 'pos' + (tr.recording ? ' recording' : tr.playing ? ' rolling' : ''), tr.position || '–'));
+    const info = el('div', 'info caps');
+    if (tr.tempo) info.appendChild(el('span', '', Math.round(tr.tempo * 100) / 100 + ' BPM'));
+    info.appendChild(el('span', tr.cycle ? 'on' : '', 'Cycle'));
+    if (tr.recording) info.appendChild(el('span', 'on', 'Rec'));
+    lcd.appendChild(info);
+    box.append(lcd, sq(icon(tr.playing ? 'stop' : 'play', 18), 'play', tr.playing, () => act({block, op: 'play'})));
+    b.appendChild(box);
     return;
   }
-  if (!t) { b.appendChild(el('div', 'muted', 'No track selected')); return; }
+  if (!t) { emptyNote(b, 'No track selected'); return; }
   if (block === 'eclectic.track') {
     const card = el('div', 'trk');
     if (t.color) card.style.setProperty('--c', t.color);
-    card.appendChild(el('div', 'name', t.name));
-    const extra = t.count > 1 ? ` · ${t.count} selected` : '';
-    card.appendChild(el('div', 'meta', (E.volume_db != null ? E.volume_db.toFixed(1) + ' dB' : '') + extra));
+    const who = el('div', 'who');
+    who.appendChild(el('div', 'name', t.name));
+    const meta = [E.instrument && E.instrument.name, dbText(E.volume_db), t.count > 1 ? t.count + ' selected' : ''].filter(Boolean);
+    who.appendChild(el('div', 'meta caps', meta.join('  ·  ')));
+    card.append(who,
+      sq('M', 'mute', E.mute, () => act({block, op: 'mute'})),
+      sq('S', 'solo', E.solo, () => act({block, op: 'solo'})));
     b.appendChild(card);
-    b.appendChild(blkBtn('M', 'mute', E.mute, () => act({block, op: 'mute'})));
-    b.appendChild(blkBtn('S', 'solo', E.solo, () => act({block, op: 'solo'})));
   } else if (block === 'eclectic.articulations') {
-    if (!E.articulations.length) { b.appendChild(el('div', 'muted', 'No articulations on ' + t.name)); return; }
-    if (E.notes_selected) b.appendChild(el('div', 'note-hint', `Applies to ${E.notes_selected} selected note${E.notes_selected > 1 ? 's' : ''}`));
-    const wrap = el('div', 'art-groups');
+    if (!E.articulations.length) { emptyNote(b, 'No articulations on ' + t.name); return; }
+    const wrap = el('div', 'arts-wrap');
+    if (E.notes_selected) wrap.appendChild(el('div', 'sel-note caps', `Sets ${plural(E.notes_selected, 'selected note')}`));
+    const cols = el('div', 'art-groups');
     for (const g of GROUP_ORDER) {
       const items = E.articulations.map((a, i) => [a, i]).filter(([a]) => a.group === g);
       if (!items.length) continue;
       const col = el('div', 'art-group');
       col.style.setProperty('--c', GROUP_COLOR[g]);
-      col.appendChild(el('div', 'art-head', g));
-      for (const [a, i] of items) col.appendChild(blkBtn(a.name, 'art', i === E.articulation, () => act({block, op: 'set', name: a.name})));
-      wrap.appendChild(col);
+      const head = el('div', 'art-head caps');
+      head.append(el('i'), el('span', '', g), el('span', 'n', String(items.length)));
+      col.appendChild(head);
+      for (const [a, i] of items) {
+        const btn = tapEl('button', 'art' + (i === E.articulation ? ' on' : ''), () => act({block, op: 'set', name: a.name}));
+        btn.appendChild(el('span', '', a.name));
+        col.appendChild(btn);
+      }
+      cols.appendChild(col);
     }
+    wrap.appendChild(cols);
     b.appendChild(wrap);
   } else if (block === 'eclectic.inserts') {
-    const c = el('div', 'chips');
-    const chip = (p, cls) => {
-      const x = el('button', 'chip ' + cls + (E.plugin && E.plugin.handle === p.handle ? ' on' : ''), p.name);
-      x.addEventListener('pointerdown', (e) => { e.preventDefault(); act({block: 'eclectic.plugin', op: 'focus', handle: p.handle}); });
+    const rack = el('div', 'rack');
+    const slot = (p, k, cls) => {
+      const x = tapEl('button', 'slot ' + cls + (E.plugin && E.plugin.handle === p.handle ? ' on' : ''),
+        () => act({block: 'eclectic.plugin', op: 'focus', handle: p.handle}));
+      x.append(el('span', 'k caps', k), el('span', 'nm', p.name));
       return x;
     };
-    if (E.instrument) c.appendChild(chip(E.instrument, 'inst'));
-    E.inserts.forEach((x) => c.appendChild(chip(x, '')));
-    if (!E.instrument && !E.inserts.length) c.appendChild(el('div', 'muted', 'No plug-ins'));
-    b.appendChild(c);
+    if (E.instrument) rack.appendChild(slot(E.instrument, 'Instrument', 'inst'));
+    E.inserts.forEach((x, i) => rack.appendChild(slot(x, 'Insert ' + (i + 1), '')));
+    if (!E.instrument && !E.inserts.length) { emptyNote(b, 'No plug-ins on ' + t.name); return; }
+    b.appendChild(rack);
   } else if (block === 'eclectic.plugin') {
     return buildPlugin(b, E);
   } else if (block === 'eclectic.cc') {
-    const row = el('div', 'cc-row');
+    const strip = el('div', 'strip cc-strip');
     const shows = E.cc.map((c) => {
       const id = 'cc:' + c.cc;
-      const f = mkFader({id, kind: 'fader', label: c.name, rows: 3, min: 0, max: 127,
+      const f = mkFader({id, kind: 'fader', badge: 'CC' + c.cc, foot: c.name, vertical: true, int: true, min: 0, max: 127,
         onValue: (v) => sendValue(id, {block, op: 'set', cc: c.cc, value: v / 127})}, false);
-      f.appendChild(el('div', 'cc-num', 'CC' + c.cc));
-      row.appendChild(f);
+      strip.appendChild(f);
       return [c.cc, f];
     });
-    b.appendChild(row);
+    b.appendChild(strip);
     return (E2) => {
       for (const [cc, f] of shows) {
         const c = E2.cc.find((x) => x.cc === cc);
@@ -519,45 +692,49 @@ function buildBlock(b, block, E) {
 }
 
 function buildPlugin(b, E) {
+  const box = el('div', 'plug');
   const head = el('div', 'plug-head');
   const p = E.plugin;
   head.appendChild(el('div', 'plug-name', p ? p.name : 'Plug-in controls'));
-  head.appendChild(blkBtn(E.learn ? 'Learning…' : 'Learn', 'learn', E.learn, () => act({block: 'eclectic.plugin', op: 'learn', on: !E.learn})));
-  if (p && p.params.length) head.appendChild(blkBtn(renaming ? 'Done' : 'Names', '', renaming, () => { renaming = !renaming; update(); }));
-  b.appendChild(head);
-  if (!p) {
-    b.appendChild(el('div', 'muted', E.learn
-      ? 'Move a control in a plug-in window of the selected track: it appears here.'
-      : 'Open a plug-in window or tap a plug-in above. Learn, then move its controls, to put them here.'));
+  if (p) head.appendChild(el('span', 'caps', E.learn ? 'Learning' : plural(p.params.length, 'control')));
+  head.appendChild(el('span', 'grow'));
+  const learn = tapEl('button', 'pill-btn learn' + (E.learn ? ' on' : ''), () => act({block: 'eclectic.plugin', op: 'learn', on: !E.learn}));
+  learn.append(el('span', 'rdot'), el('span', '', E.learn ? 'Stop learning' : 'Learn'));
+  if (p && p.params.length) {
+    head.appendChild(tapEl('button', 'pill-btn' + (renaming ? ' on' : ''), () => { renaming = !renaming; update(); }));
+    head.lastChild.textContent = renaming ? 'Done' : 'Rename';
+  }
+  head.appendChild(learn);
+  box.appendChild(head);
+  b.appendChild(box);
+  if (!p || !p.params.length) {
+    emptyNote(box, !p
+      ? (E.learn ? 'Move a control in a plug-in window of this track' : 'Open a plug-in window, or tap a plug-in, then Learn')
+      : (E.learn ? `Move controls in ${p.name}: each one lands here` : `Nothing learned for ${p.name} yet`));
     return;
   }
-  if (!p.params.length) {
-    b.appendChild(el('div', 'muted', E.learn ? `Move controls in ${p.name}: each one appears here.` : `Nothing learned for ${p.name} yet: tap Learn, then move its controls.`));
-    return;
-  }
-  const row = el('div', 'plug-row');
+  const strip = el('div', 'strip');
   const shows = [];
   for (const q of p.params) {
     if (renaming) {
-      const x = el('div', 'ctl');
-      x.appendChild(el('div', 'lb', q.name));
-      x.appendChild(el('div', 'sub', 'tap to rename'));
+      const x = el('div', 'ctl rename');
+      x.append(el('div', 'lb', q.name), el('div', 'caps', 'Tap to rename'));
       x.addEventListener('click', () => {
         const name = prompt(`Name for ${q.name} (empty: remove it)`, q.name);
         if (name === null) return;
         act(name.trim() ? {block: 'eclectic.plugin', op: 'rename', id: q.id, name: name.trim()} : {block: 'eclectic.plugin', op: 'remove', id: q.id});
       });
-      row.appendChild(x);
+      strip.appendChild(x);
       continue;
     }
     const id = `plugin:${p.handle}:${q.id}`;
     const k = mkKnob({id, kind: 'knob', label: q.name, min: 0, max: 1,
       current: () => { const cur = S.eclectic.plugin && S.eclectic.plugin.params.find((x) => x.id === q.id); return cur ? cur.value : null; },
       onValue: (v) => sendValue(id, {block: 'eclectic.plugin', op: 'set', id: q.id, value: v})}, false);
-    row.appendChild(k);
+    strip.appendChild(k);
     shows.push([q.id, k]);
   }
-  b.appendChild(row);
+  box.appendChild(strip);
   return (E2) => {
     if (!E2.plugin) return;
     for (const [pid, k] of shows) {
@@ -572,13 +749,16 @@ $('pageBtn').addEventListener('click', () => {
   if (!S || editing) return;
   const sh = openSheet('Pages');
   sh.classList.add('picker');
-  const add = (label, id, on) => {
-    const b = el('button', 'pg' + (on ? ' on' : ''), label);
+  const add = (label, id, on, note) => {
+    const b = el('button', 'pg' + (on ? ' on' : ''));
+    b.appendChild(el('span', '', label));
+    if (note) b.appendChild(el('span', 'caps', note));
     b.addEventListener('click', () => { post('pin', {page: id}).catch((e) => toast(e.message, true)); closeSheet(); });
     sh.appendChild(b);
   };
-  add('Follow the front window', null, !S.pinned);
-  S.pages.forEach((p) => add(p.name, p.id, S.pinned === p.id));
+  add('Follow the front window', null, !S.pinned, S.pinned ? '' : 'On');
+  sh.appendChild(el('h4', '', 'Pin a page'));
+  S.pages.forEach((p) => add(p.name, p.id, S.pinned === p.id, S.page && S.page.id === p.id ? 'Showing' : ''));
   sheetButtons(sh, [['Close', closeSheet]]);
 });
 
@@ -604,7 +784,8 @@ function sheetButtons(sh, list) {
   sh.appendChild(row);
   return row;
 }
-function field(sh, label, value, opts = {}) {
+function field(parent, label, value, opts = {}) {
+  const sh = parent.appendChild(el('div', 'fld'));
   sh.appendChild(el('label', '', label));
   let inp;
   if (opts.choices) {
@@ -663,7 +844,7 @@ function stopEditing() {
 function normalized(src) {
   return (src.items || []).map((it, i) => {
     if ('section' in it) return {kind: 'section', label: it.section, at: it.at, span: it.span};
-    if ('block' in it) return {kind: 'block', block: it.block, span: it.span};
+    if ('block' in it) return {kind: 'block', block: it.block, span: it.span, rows: it.rows, at: it.at};
     const n = Object.assign({}, it, {kind: it.type || 'button', id: 'edit:' + i});
     if (it.options) n.options = it.options.map((o) => o.label);
     n.dirs = (meta ? meta.pad_dirs : []).filter((d) => d in it);
@@ -824,10 +1005,21 @@ function openItem(i) {
   const kind = 'section' in it ? 'section' : 'block' in it ? 'block' : (it.type || 'button');
   if (kind === 'section') {
     const lab = field(sh, 'Heading', it.section);
-    readers.push(() => ({section: lab.value}));
+    readers.push(() => Object.assign({section: lab.value}, it.at ? {at: it.at} : {}, it.at && it.span ? {span: it.span} : {}));
   } else if (kind === 'block') {
     const blk = field(sh, 'Eclectic block', it.block, {choices: meta.blocks, hint: 'Live content for the selected Eclectic track.'});
-    readers.push(() => ({block: blk.value}));
+    const row = el('div', 'row');
+    sh.appendChild(row);
+    const span = field(row, 'Width', it.span || '', {type: 'number', placeholder: 'full'});
+    const rows = field(row, 'Height', it.rows || '', {type: 'number', placeholder: 'auto'});
+    readers.push(() => {
+      const o = {block: blk.value};
+      const s = parseInt(span.value, 10), r = parseInt(rows.value, 10);
+      if (s > 0) o.span = s;
+      if (r > 0) o.rows = r;
+      if (it.at) o.at = it.at;
+      return o;
+    });
   } else {
     const typeSel = field(sh, 'Control', kind, {choices: meta.controls});
     typeSel.addEventListener('change', () => {
@@ -863,6 +1055,7 @@ function openItem(i) {
       if (r > 1) o.rows = r;
       if (col.value.trim()) o.color = col.value.trim();
       if (bind && bind.value) o.bind = bind.value;
+      if (it.at) o.at = it.at;
       return o;
     });
     if (kind === 'button') {
@@ -924,8 +1117,8 @@ function openItem(i) {
   };
   sheetButtons(sh, [
     ['Done', () => tryCommit(openPage), 'primary'],
-    ['◀ Earlier', () => tryCommit(() => { if (i > 0) { const a = editing.src.items; [a[i - 1], a[i]] = [a[i], a[i - 1]]; openItem(i - 1); } })],
-    ['Later ▶', () => tryCommit(() => { const a = editing.src.items; if (i < a.length - 1) { [a[i + 1], a[i]] = [a[i], a[i + 1]]; openItem(i + 1); } })],
+    ['Earlier', () => tryCommit(() => { if (i > 0) { const a = editing.src.items; [a[i - 1], a[i]] = [a[i], a[i - 1]]; openItem(i - 1); } })],
+    ['Later', () => tryCommit(() => { const a = editing.src.items; if (i < a.length - 1) { [a[i + 1], a[i]] = [a[i], a[i + 1]]; openItem(i + 1); } })],
     ['Duplicate', () => tryCommit(() => { editing.src.items.splice(i + 1, 0, clone(editing.src.items[i])); openItem(i + 1); })],
     ['Delete', () => { editing.src.items.splice(i, 1); openPage(); }, 'danger'],
   ]);

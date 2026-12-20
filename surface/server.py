@@ -37,7 +37,7 @@ BASE_DIR = P.USER_DIR.parent
 KEY_FILE = BASE_DIR / "key"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml",
-         ".png": "image/png", ".webmanifest": "application/manifest+json"}
+         ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json"}
 # Only "Play / Stop" is named in Eclectic's documentation; other commands go on buttons, found with
 # the editor's command search (search_commands), so no palette name is guessed here.
 TRANSPORT_OPS = {"play": "Play / Stop"}

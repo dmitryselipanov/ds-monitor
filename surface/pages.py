@@ -19,7 +19,8 @@ Items (every control takes "label", optional "color", "span" (columns), "rows" (
 "at": [column, row] to place it; items without "at" fill the gaps in order):
 
     {"section": "Navigate"}                                         a heading across the grid
-    {"block": "eclectic.track"}                                     live Eclectic content
+    {"block": "eclectic.track"}                                     live Eclectic content (takes
+                                                                    "span", "rows", "at" too)
     {"label": "Projects", "action": A}                              button (type "button")
     {"type": "toggle", "label": "Mute", "on": A, "off": A, "bind": "eclectic.mute"}
     {"type": "multi", "label": "View", "options": [{"label": "1", "action": A}, …], "bind": …}
@@ -225,8 +226,13 @@ def parse_page(page, pid: str) -> dict:
             if item["block"] not in BLOCKS:
                 raise PageError(f"{where}: unknown block {item['block']!r} (one of {', '.join(BLOCKS)})")
             blk = {"kind": "block", "block": item["block"]}
-            if isinstance(item.get("span"), int):
-                blk["span"] = item["span"]
+            if "at" in item:
+                blk["at"] = _at(item["at"], where)
+            for opt in ("span", "rows"):
+                if opt in item:
+                    if not isinstance(item[opt], int) or isinstance(item[opt], bool) or not 1 <= item[opt] <= 12:
+                        raise PageError(f"{where}: {opt} is a whole number 1–12")
+                    blk[opt] = item[opt]
             out.append(blk)
         else:
             out.append(_control(item, f"{pid}:{i}", where))
