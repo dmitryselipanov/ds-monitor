@@ -576,6 +576,42 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
   `test_surface_batch3.py` (template groups, scenes, group mixer, presets, inserts),
   `test_surface_scoring.py` (Send to DS Scoring), `test_surface_link.py` (cue markers, director notes, notes panel).
 
+## Eclectic test bench (2026-12-21, untested on the Mac)
+
+Answers the Eclectic evaluation's open questions by measuring, not by listening. Separate from
+the DS Monitor app: nothing runs unless you start it, from the ds-monitor folder, with Eclectic open.
+
+```
+python3 -m eclectic_test stems              # in a NEW, EMPTY project
+python3 -m eclectic_test cpr "/path/to/a/project.cpr"
+```
+
+**stems** builds a small project shaped like the Cubase template, from test signals it writes
+itself: track → section DRY (folder) → SUM; HALL/ROOM sends → section RVB → SUM; SUM → family
+ALL → `00_2MIX` (sections 07a strings, 02b brass, 03a drums driven +12 dB). Then it exports in
+four set-ups and null-tests the files:
+
+| Set-up | Question |
+|---|---|
+| clean | Do section DRY + RVB stems add up to the mix? Unity gain, fader, sample-accurate start |
+| Glue Compressor on 03a DRY | Is a kick stem shaped by the drum bus compressor? Does a folder stem include the folder's inserts? |
+| Limiter on `00_2MIX` | Do section stems still add up? Is the mix shifted (latency compensation)? |
+| Limiter on the master | True stems off vs on |
+
+Also: print sends, whether the export follows solo (the shared-reverb loop), determinism,
+reverb tails, 24-bit/48 kHz exact length, BWF time stamp, and whether the API reads back
+sends, outputs and audio regions. `--realtime` adds one realtime export.
+
+**cpr** copies a Cubase project, opens the copy in Eclectic and compares every track's output
+group with what `cpr_routing` reads from the file: are tracks (most template tracks are
+disabled) and their routing carried over?
+
+Each run writes `~/Documents/Eclectic Test Bench/<date time>/report.md` (+ `report.json`, the
+sources and every exported file). The test tracks / the opened copy stay in Eclectic: close
+without saving. Uses only Eclectic's built-in Reverb, Glue Compressor and Limiter, so a
+missing plug-in can't skew it. Tests: `test_eclectic_bench.py` (runs the bench against a
+stand-in that renders, `eclectic_test/fake.py`; it says nothing about Eclectic itself).
+
 ## Setup
 
 ```bash
