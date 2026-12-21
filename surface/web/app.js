@@ -150,7 +150,7 @@ function render() {
 
 // default heights of Eclectic blocks, in rows, when a page doesn't say
 const BLOCK_ROWS = {'eclectic.track': 1, 'eclectic.transport': 1, 'eclectic.articulations': 4,
-  'eclectic.inserts': 1, 'eclectic.plugin': 2, 'eclectic.cc': 3, 'eclectic.groups': 5, 'eclectic.presets': 3};
+  'eclectic.inserts': 1, 'eclectic.plugin': 2, 'eclectic.cc': 3, 'eclectic.groups': 5, 'eclectic.presets': 3, 'eclectic.scoring': 1};
 
 function build(items, columns, edit) {
   const grid = $('grid');
@@ -800,6 +800,7 @@ function blockKey(block, E) {
     case 'eclectic.plugin': return JSON.stringify([t, E.plugin && [E.plugin.handle, E.plugin.name, E.plugin.params.map((p) => [p.id, p.name])], E.learn, renaming]);
     case 'eclectic.cc': return JSON.stringify([t, E.cc.map((c) => [c.cc, c.name])]);
     case 'eclectic.groups': return JSON.stringify([LIB && LIB.rev, t, G.group, G.mode, G.show, G.group === 'recent' && E.recent]);
+    case 'eclectic.scoring': return JSON.stringify([S.scoring, (S.front || {}).title]);
     case 'eclectic.presets': return JSON.stringify([LIB && LIB.rev, t, E.instrument && E.instrument.name, G.tab]);
   }
   return block;
@@ -832,6 +833,7 @@ function buildBlock(b, block, E) {
     return;
   }
   if (block === 'eclectic.groups') return buildGroups(b, E);
+  if (block === 'eclectic.scoring') return buildScoring(b, E);
   if (!t) { emptyNote(b, 'No track selected'); return; }
   if (block === 'eclectic.track') {
     const card = el('div', 'trk');
@@ -1068,6 +1070,28 @@ function buildGroups(b, E) {
       so.classList.toggle('on', !!v.solo);
     }
   };
+}
+
+// the open project → DS Scoring's importer, as a Cubase XML export would (no file, no export)
+function buildScoring(b) {
+  const sc = S.scoring || {}, last = sc.last;
+  const box = el('div', 'scoring');
+  const who = el('div', 'who');
+  who.appendChild(el('div', 'k caps', 'DS Scoring'));
+  let line, cls = '';
+  if (sc.busy) line = 'Reading the project…';
+  else if (!last) line = 'Cues, instruments and playing time, straight from this project';
+  else if (last.error) { line = last.error; cls = 'err'; }
+  else {
+    line = `Sent ${last.at} · ${plural(last.cues, 'cue')} · ${plural(last.tracks, 'track')}` +
+      (last.matched ? ' · open the Import badge in DS Scoring' : ' · DS Scoring asks which project');
+    cls = 'ok';
+  }
+  who.appendChild(el('div', 'line ' + cls, line));
+  const go = tapEl('button', 'send' + (sc.busy ? ' busy' : ''), () => { if (!sc.busy) act({block: 'eclectic.scoring', op: 'send'}, go); });
+  go.append(icon('bolt', 15), el('span', '', sc.busy ? 'Sending' : 'Send to DS Scoring'));
+  box.append(who, go);
+  b.appendChild(box);
 }
 
 function buildPresets(b, E) {

@@ -517,6 +517,17 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
   - No AI suggestions: recent tracks and most-used effects cover it without sending anything out.
   - To check with the real Eclectic: whether search picks the exact name first, and whether
     clearing the search keeps the selection.
+- **Send to DS Scoring (2026-12-21):** a button on the Template page sends the open Eclectic
+  project to DS Scoring with no XML export. DS Monitor builds the same slim file it makes from a
+  Cubase export and pushes it to `pending_imports` (`surface/scoring_export.py`):
+  - cues come from the range markers, from the marker track named Cue/Cues when there are several
+  - the tempo map is read every quarter note (`musical_time_to_seconds`)
+  - every track's notes (muted ones skipped) and audio regions give the instruments and playing time
+  - each track also carries its top folder (`f`), for DS Scoring to use later
+  DS Scoring's importer reads it unchanged: the Import badge appears as after a Cubase export. The
+  project is matched from the .kproj's folder, like Cubase exports. Also as trigger action
+  `eclectic_to_scoring`. Not checked with the real Eclectic yet: that the sample rate of audio
+  regions is the device's, and that marker tracks report a type with "Marker" in it.
 - **Without the Mac app:** `python3 -m surface.server --mock --no-focus` runs the page with a
   stand-in Eclectic (`surface/mock_eclectic.py`) on any computer.
 - **Not yet checked with the real Eclectic:** whether Eclectic's own app name is "Eclectic" (the
@@ -528,7 +539,8 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
 - Tests: `test_surface_pages.py`, `test_surface_actions.py`, `test_surface_server.py` (stand-in
   Eclectic end to end), `test_surface_import.py`, `test_surface_context.py` (articulation groups,
   context pages, learn, CC), `test_surface_batch2.py` (menu, snapshots, CC targets, gestures),
-  `test_surface_batch3.py` (template groups, scenes, group mixer, presets, inserts).
+  `test_surface_batch3.py` (template groups, scenes, group mixer, presets, inserts),
+  `test_surface_scoring.py` (Send to DS Scoring).
 
 ## Setup
 

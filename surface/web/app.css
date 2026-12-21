@@ -395,3 +395,18 @@ body.editing .block > * { pointer-events: none; }
 .prs .find { flex: none; width: 180px; height: 36px; padding: 0 12px; border-radius: var(--r2); border: 1px solid var(--b2); background: var(--well);
   color: var(--tx); font: 400 14px var(--font); -webkit-user-select: text; user-select: text; outline: none; }
 .prs .find:focus { border-color: var(--b3); }
+
+/* ── Send to DS Scoring ──────────────────────────────────────────────────────────────────── */
+.scoring { flex: 1; min-height: 0; display: flex; align-items: center; gap: 14px; padding: 0 10px 0 18px; border-radius: var(--r3);
+  background: var(--s2); border: 1px solid var(--b); }
+.scoring .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.scoring .k { color: var(--tx3); }
+.scoring .line { font-size: 14px; color: var(--tx2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scoring .line.ok { color: var(--tx); }
+.scoring .line.err { color: var(--err); }
+.scoring .send { flex: none; height: 44px; max-height: calc(100% - 16px); display: flex; align-items: center; gap: 9px; padding: 0 16px;
+  border-radius: var(--r2); border: 1px solid var(--b3); background: var(--s4); color: var(--tx); font-weight: 600; font-size: 14px; transition: var(--tr1); }
+.scoring .send.down { transform: scale(.97); background: var(--s5); }
+.scoring .send.busy { color: var(--tx3); border-color: var(--b2); }
+.scoring .send.busy svg { animation: breathe 1s ease-in-out infinite alternate; }
+@keyframes breathe { from { opacity: .35; } to { opacity: 1; } }

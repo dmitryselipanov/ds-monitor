@@ -85,8 +85,10 @@ class Hub:
     """Everything the page shows, and who is listening."""
 
     def __init__(self, runner: actions.Runner, eclectic=None, page_dirs=(P.BUILTIN_DIR, P.USER_DIR),
-                 log=lambda m: None, snaps: Snaps.Store | None = None):
+                 log=lambda m: None, snaps: Snaps.Store | None = None, push_import=None):
         self.runner = runner
+        self.push_import = push_import  # (slim XML text, info) → project id: DS Monitor's pending_imports push
+        self.scoring = {"busy": False, "last": None}
         self.eclectic = eclectic
         self.page_dirs = tuple(page_dirs)
         self.log = log
@@ -167,6 +169,7 @@ class Hub:
                                        "last": self.snaps.last.get(it["id"])}
             return {"page": P.public(page), "front": {"app": self.front["app"], "title": self.front["title"]},
                     "pinned": self.pinned, "eclectic": ecl, "binds": binds, "values": values, "snaps": snaps,
+                    "scoring": dict(self.scoring),
                     "pages": sorted(({"id": p["id"], "name": p["name"]} for p in self.pages.values()),
                                     key=lambda p: p["name"].lower())}
 
@@ -375,6 +378,8 @@ class Hub:
         st = ecl.snapshot()
         if block == "eclectic.groups":
             return self._groups_op(ecl, op, req)
+        if block == "eclectic.scoring":
+            return self._scoring_op(ecl, op)
         if block == "eclectic.transport":
             if op not in TRANSPORT_OPS:
                 raise ValueError("unknown transport op")
@@ -414,6 +419,40 @@ class Hub:
         if block == "eclectic.presets":
             return self._presets_op(ecl, h, op, req)
         raise ValueError("unknown block op")
+
+    # DS Scoring ------------------------------------------------------------------------------
+    def send_to_scoring(self) -> str:
+        """Build the slim import from the open Eclectic project and push it, off this thread."""
+        if self.eclectic is None:
+            raise RuntimeError("Eclectic isn't set up")
+        return self._scoring_op(self.eclectic, "send")
+
+    def _scoring_op(self, ecl, op) -> str:
+        if op != "send":
+            raise ValueError("unknown DS Scoring op")
+        if self.push_import is None:
+            raise RuntimeError("sending to DS Scoring needs DS Monitor")
+        with self.lock:
+            if self.scoring["busy"]:
+                raise RuntimeError("already sending")
+            self.scoring["busy"] = True
+        self.broadcast()
+        threading.Thread(target=self._send, args=(ecl,), name="surface-scoring", daemon=True).start()
+        return "sending"
+
+    def _send(self, ecl):
+        from . import scoring_export
+        try:
+            info = scoring_export.send(ecl.host, ecl.port, self.push_import, self.log)
+            last = {k: info.get(k) for k in ("project", "cues", "tracks", "notes", "audio_regions")}
+            last["matched"] = bool(info.get("project_id"))
+        except Exception as e:
+            self.log(f"[surface] DS Scoring: {e}")
+            last = {"error": str(e)}
+        last["at"] = time.strftime("%H:%M")
+        with self.lock:
+            self.scoring = {"busy": False, "last": last}
+        self.broadcast()
 
     # template pages ---------------------------------------------------------------------------
     def _lib(self, ecl):
@@ -681,7 +720,8 @@ def make_server(hub: Hub, key: str, host="0.0.0.0", port=PORT, web_dir=WEB_DIR) 
 class Surface:
     """Everything together, as DS Monitor runs it: server, focus watcher, Eclectic feed."""
 
-    def __init__(self, dsmonitor=None, log=print, port=PORT, use_focus=True, eclectic_port=17525):
+    def __init__(self, dsmonitor=None, log=print, port=PORT, use_focus=True, eclectic_port=17525,
+                 push_import=None):
         from .eclectic import Eclectic
         from .learn import Learned
         from .library import Library, Usage
@@ -692,7 +732,7 @@ class Surface:
                                  port=eclectic_port, learned=Learned())
         self.eclectic.library = Library(self.eclectic, Usage(), log)
         self.runner = actions.Runner(eclectic=self.eclectic, dsmonitor=dsmonitor, log=log)
-        self.hub = Hub(self.runner, self.eclectic, log=log, snaps=Snaps.Store())
+        self.hub = Hub(self.runner, self.eclectic, log=log, snaps=Snaps.Store(), push_import=push_import)
         self.server = None
         self.watcher = None
         self.use_focus = use_focus

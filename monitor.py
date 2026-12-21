@@ -769,6 +769,94 @@ def handle_xml(xml_path: Path):
             _xml_active.discard(xml_path)
 
 
+def push_import(raw_xml: str, xml_path: Path, title: str | None = None):
+    """Push a slim XML to pending_imports for DS Scoring (gzip+base64). The project is matched from
+    the path under the watch folder (a Cubase export or an Eclectic .kproj). Returns the project id
+    (None when it couldn't be matched: DS Scoring then asks). Raises when the push fails."""
+    import urllib.request
+    # Find matching project (may 403 with anon key — that's OK, app handles null project_id)
+    project_id = None
+    try:
+        req = urllib.request.Request(
+            f"{SB_URL}/rest/v1/projects?select=id,title,cubase_folder_name",
+            headers={"apikey": SB_KEY, "Authorization": f"Bearer {SB_KEY}"}
+        )
+        with urllib.request.urlopen(req) as r:
+            projects = json.loads(r.read())
+        parts = xml_path.parts
+        # Determine which watch dir contains this XML
+        _active_wd = WATCH_DIR
+        for _wd in ALL_WATCH_DIRS:
+            try:
+                xml_path.relative_to(_wd)
+                _active_wd = _wd
+                break
+            except ValueError:
+                pass
+        watch_parts = _active_wd.parts
+        if len(parts) > len(watch_parts):
+            project_folder = parts[len(watch_parts)].lower()
+            log(f"[xml] project_folder='{project_folder}' projects_loaded={len(projects)}")
+            def _matches(candidate):
+                c = (candidate or '').lower().strip()
+                return bool(c and (c == project_folder or project_folder.startswith(c) or c.startswith(project_folder)))
+            for p in projects:
+                cubase_folder = p.get('cubase_folder_name') or ''
+                title = p.get('title') or ''
+                if _matches(cubase_folder):
+                    project_id = p['id']
+                    log(f"[xml] matched project '{title}' via cubase_folder_name → '{cubase_folder}'")
+                    break
+                if _matches(title):
+                    project_id = p['id']
+                    log(f"[xml] matched project '{title}' via title")
+                    break
+            if not project_id:
+                for p in projects:
+                    cubase_folder = (p.get('cubase_folder_name') or '').lower().strip()
+                    title = (p.get('title') or '').lower().strip()
+                    for candidate in filter(None, [cubase_folder, title]):
+                        if any(candidate in part.lower() for part in parts):
+                            project_id = p['id']
+                            log(f"[xml] fallback matched project '{p.get('title')}' via path parts → '{candidate}'")
+                            break
+                    if project_id:
+                        break
+            if not project_id:
+                log(f"[xml] no match found — titles checked: {[p.get('title') for p in projects]}")
+    except Exception as proj_err:
+        log(f"[xml] project_id unresolved ({proj_err}), pushing null")
+
+    # Compress XML to reduce payload size and avoid Supabase statement timeout
+    import gzip, base64
+    compressed = base64.b64encode(gzip.compress(raw_xml.encode('utf-8'))).decode('ascii')
+    log(f"[xml] raw={len(raw_xml)} bytes, compressed={len(compressed)} bytes")
+
+    row = {
+        "project_id": project_id,
+        "raw_xml_path": str(xml_path),
+        "raw_xml": compressed,
+        "title": title or xml_path.stem,
+        "status": "pending"
+    }
+    data = json.dumps(row).encode()
+    req = urllib.request.Request(
+        f"{SB_URL}/rest/v1/pending_imports",
+        data=data,
+        method="POST",
+        headers={
+            "apikey": SB_KEY,
+            "Authorization": f"Bearer {SB_KEY}",
+            "Content-Type": "application/json",
+            "Prefer": "return=minimal",
+            "X-Statement-Timeout": "30000"
+        }
+    )
+    with urllib.request.urlopen(req) as r:
+        log(f"[xml] PUSHED OK project_id={project_id}")
+    return project_id
+
+
 def _handle_xml(xml_path: Path):
     """Slim a full Cubase export in place, then push it to pending_imports for DS Scoring."""
     log(f"[xml detected] {xml_path.name} (full: {xml_path})")
@@ -799,87 +887,7 @@ def _handle_xml(xml_path: Path):
         return
 
     try:
-        import urllib.request
-        # Find matching project (may 403 with anon key — that's OK, app handles null project_id)
-        project_id = None
-        try:
-            req = urllib.request.Request(
-                f"{SB_URL}/rest/v1/projects?select=id,title,cubase_folder_name",
-                headers={"apikey": SB_KEY, "Authorization": f"Bearer {SB_KEY}"}
-            )
-            with urllib.request.urlopen(req) as r:
-                projects = json.loads(r.read())
-            parts = xml_path.parts
-            # Determine which watch dir contains this XML
-            _active_wd = WATCH_DIR
-            for _wd in ALL_WATCH_DIRS:
-                try:
-                    xml_path.relative_to(_wd)
-                    _active_wd = _wd
-                    break
-                except ValueError:
-                    pass
-            watch_parts = _active_wd.parts
-            if len(parts) > len(watch_parts):
-                project_folder = parts[len(watch_parts)].lower()
-                log(f"[xml] project_folder='{project_folder}' projects_loaded={len(projects)}")
-                def _matches(candidate):
-                    c = (candidate or '').lower().strip()
-                    return bool(c and (c == project_folder or project_folder.startswith(c) or c.startswith(project_folder)))
-                for p in projects:
-                    cubase_folder = p.get('cubase_folder_name') or ''
-                    title = p.get('title') or ''
-                    if _matches(cubase_folder):
-                        project_id = p['id']
-                        log(f"[xml] matched project '{title}' via cubase_folder_name → '{cubase_folder}'")
-                        break
-                    if _matches(title):
-                        project_id = p['id']
-                        log(f"[xml] matched project '{title}' via title")
-                        break
-                if not project_id:
-                    for p in projects:
-                        cubase_folder = (p.get('cubase_folder_name') or '').lower().strip()
-                        title = (p.get('title') or '').lower().strip()
-                        for candidate in filter(None, [cubase_folder, title]):
-                            if any(candidate in part.lower() for part in parts):
-                                project_id = p['id']
-                                log(f"[xml] fallback matched project '{p.get('title')}' via path parts → '{candidate}'")
-                                break
-                        if project_id:
-                            break
-                if not project_id:
-                    log(f"[xml] no match found — titles checked: {[p.get('title') for p in projects]}")
-        except Exception as proj_err:
-            log(f"[xml] project_id unresolved ({proj_err}), pushing null")
-
-        # Compress XML to reduce payload size and avoid Supabase statement timeout
-        import gzip, base64
-        compressed = base64.b64encode(gzip.compress(raw_xml.encode('utf-8'))).decode('ascii')
-        log(f"[xml] raw={len(raw_xml)} bytes, compressed={len(compressed)} bytes")
-
-        row = {
-            "project_id": project_id,
-            "raw_xml_path": str(xml_path),
-            "raw_xml": compressed,
-            "title": xml_path.stem,
-            "status": "pending"
-        }
-        data = json.dumps(row).encode()
-        req = urllib.request.Request(
-            f"{SB_URL}/rest/v1/pending_imports",
-            data=data,
-            method="POST",
-            headers={
-                "apikey": SB_KEY,
-                "Authorization": f"Bearer {SB_KEY}",
-                "Content-Type": "application/json",
-                "Prefer": "return=minimal",
-                "X-Statement-Timeout": "30000"
-            }
-        )
-        with urllib.request.urlopen(req) as r:
-            log(f"[xml] PUSHED OK project_id={project_id}")
+        push_import(raw_xml, xml_path)
     except urllib.error.HTTPError as e:
         body = e.read().decode()[:300]
         log(f"[xml error] PUSH FAILED: {e.code} {body}")
@@ -1919,6 +1927,11 @@ class DSMonitorApp(rumps.App):
                     self.sort_folders(None)
             elif action == "data":
                 self.tracks_with_data(None)
+            elif action == "eclectic_to_scoring":
+                if not self._surface:
+                    notify("DS Monitor", "Eclectic", "Turn on the iPad surface to send from Eclectic")
+                else:
+                    self._surface.hub.send_to_scoring()
             elif action == "routing":
                 self.check_routing(None)
             elif action == "fix":
@@ -1965,7 +1978,10 @@ class DSMonitorApp(rumps.App):
         try:
             from PyObjCTools.AppHelper import callAfter
             from surface.server import Surface
-            s = Surface(dsmonitor=lambda a: callAfter(self.run_action, a), log=log)
+            # "Send to DS Scoring" on the iPad: the open Eclectic project, as the slim import a
+            # Cubase export would make, matched to a project by the .kproj's folder
+            push = lambda text, info: push_import(text, Path(info.get("file") or info["project"]), info["project"])
+            s = Surface(dsmonitor=lambda a: callAfter(self.run_action, a), log=log, push_import=push)
             s.start()
             self._surface = s
             return True

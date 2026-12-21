@@ -42,7 +42,7 @@ class TestPage(unittest.TestCase):
     def test_template_page_loads(self):
         page = P.load_all()["eclectic-template"]
         self.assertEqual([i.get("block") for i in page["items"] if i.get("block")],
-                         ["eclectic.track", "eclectic.transport", "eclectic.groups", "eclectic.presets"])
+                         ["eclectic.track", "eclectic.transport", "eclectic.groups", "eclectic.presets", "eclectic.scoring"])
 
 
 class Live(unittest.TestCase):

@@ -40,15 +40,36 @@ TRACKS += [_folder(100, "Strings", (26, 120, 239)), _inst(6, "Violins 2", (26, 1
            _inst(7, "Violas", (26, 120, 239)), _inst(8, "Celli", (26, 120, 239)), _inst(9, "Basses", (26, 120, 239)),
            _folder(101, "Brass", (232, 160, 40)), _inst(10, "Trumpets", (232, 160, 40)),
            _folder(103, "Low Brass", (232, 160, 40)), _inst(11, "Trombones", (232, 160, 40)),
-           _folder(102, "Synths", (140, 90, 220)), _inst(12, "Bass Synth", (140, 90, 220), "Pigments")]
+           _folder(102, "Synths", (140, 90, 220)), _inst(12, "Bass Synth", (140, 90, 220), "Pigments"),
+           dict(_inst(13, "Choir Audio", (90, 200, 160)), type="Audio", inst=None),
+           dict(_inst(200, "Cue", (200, 200, 200)), type="Marker", inst=None)]
 ORDER = [(100, 0, 0), (3, 1, 100), (6, 1, 100), (7, 1, 100), (8, 1, 100), (9, 1, 100),
          (101, 0, 0), (4, 1, 101), (10, 1, 101), (103, 1, 101), (11, 2, 103),
-         (102, 0, 0), (5, 1, 102), (12, 1, 102)]
+         (102, 0, 0), (5, 1, 102), (12, 1, 102), (13, 1, 102), (200, 0, 0)]
 TAGS = {3: ["strings", "high"], 6: ["strings", "high"], 7: ["strings"], 8: ["strings", "low"],
         9: ["strings", "low"], 4: ["brass"], 10: ["brass"], 11: ["brass", "low"], 5: ["synth"], 12: ["synth"]}
 PRESETS = [("Strings", 0, True), ("Warm Strings", 1, False), ("Bright Strings", 1, False),
            ("Synth", 0, True), ("Soft Pad", 1, False)]
 EFFECTS = ["Gain", "Compressor", "Reverb", "Pro-Q 4", "Pro-C 2", "Valhalla Room", "Pro-L 2", "Saturator"]
+
+
+# a project with two cues on a "Cue" marker track; 120 BPM for 8 bars (16 s), then 90 BPM
+MARKERS = [{"handle": 1, "track_handle": 200, "title": "1m01 Opening", "start_time": 0.0, "end_time": 8.0},
+           {"handle": 2, "track_handle": 200, "title": "1m02 The Glass", "start_time": 8.0, "end_time": 12.0},
+           {"handle": 3, "track_handle": 200, "title": "hit", "start_time": 10.0, "end_time": 0.0}]
+NOTES = {3: [(0.0, 2.0, 67, 0), (2.0, 4.0, 69, 0), (9.0, 10.0, 72, 0), (10.0, 11.0, 74, 2)],
+         8: [(8.0, 12.0, 48, 0)],
+         5: [(0.0, 8.0, 60, 0)]}
+REGIONS = {13: [(16.0, 8.0, 0), (30.0, 2.0, 32)]}     # seconds: start, length, flags
+SAMPLE_RATE = 48000
+
+
+def secs_at(whole):
+    return whole * 2.0 if whole <= 8 else 16.0 + (whole - 8) * 4 * 60 / 90
+
+
+def whole_at(secs):
+    return secs / 2.0 if secs <= 16 else 8 + (secs - 16) * 90 / 240
 
 
 def _norm(s):
@@ -158,6 +179,28 @@ class Mock:
         if name == "get_loaded_instruments":
             return [{"track_handle": h, "name": x["name"], "instrument": x["inst"], "status": "Loaded"}
                     for h, x in self.tracks.items() if x["inst"]]
+        if name == "get_workspaces":
+            return [{"handle": 1, "name": "1m01 Opening", "file_name": "/Users/me/Documents/PROJECTS/33 Days/1m01 Opening.kproj",
+                     "is_active": True}]
+        if name == "get_markers":
+            return [dict(m, flags=0, group_handle=0) for m in MARKERS
+                    if a.get("track_handle") in (None, m["track_handle"])]
+        if name == "get_notes":
+            hs = [a["track_handle"]] if "track_handle" in a else list(NOTES)
+            return [{"handle": h * 100 + i, "track_handle": h, "start_time": s0, "end_time": e0, "pitch": p0,
+                     "velocity": 0.8, "flags": f0} for h in hs for i, (s0, e0, p0, f0) in enumerate(NOTES.get(h, []))]
+        if name == "get_audio_regions":
+            tr = t("track_handle")
+            if tr["type"] != "Audio":
+                return []
+            return [{"handle": 900 + i, "track_handle": tr["handle"], "position": int(s0 * SAMPLE_RATE),
+                     "duration": int(l0 * SAMPLE_RATE), "flags": f0} for i, (s0, l0, f0) in enumerate(REGIONS.get(tr["handle"], []))]
+        if name == "list_audio_devices":
+            return {"current_sample_rate": SAMPLE_RATE, "current_block_size": 256}
+        if name == "musical_time_to_seconds":
+            return secs_at(float(a["bars"]))
+        if name == "seconds_to_musical_time":
+            return whole_at(float(a["seconds"]))
         if name == "get_tracks":
             return [{k: self.tracks[h][k] for k in ("handle", "name", "type", "color")} for h, _, _ in ORDER]
         if name == "get_track_tree":

@@ -8,6 +8,7 @@ A tiny web server on this Mac only (127.0.0.1:47291) that takes POST /<action>:
     data     Tracks with Data…
     routing  Check Routing
     palette  show or hide the palette
+    eclectic_to_scoring  send the open Eclectic project to DS Scoring (needs the iPad surface on)
 
 From a MetaGrid button: an AppleScript action with
     do shell script "curl -s -X POST http://127.0.0.1:47291/sort"
@@ -20,7 +21,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 47291
-ACTIONS = ("sort", "rescan", "data", "routing", "fix", "palette")
+ACTIONS = ("sort", "rescan", "data", "routing", "fix", "palette", "eclectic_to_scoring")
 
 
 def serve(run, log=lambda msg: None, port: int = PORT):

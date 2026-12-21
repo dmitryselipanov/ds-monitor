@@ -74,7 +74,7 @@ ACTION_FIELDS = {
 VALUE_TYPES = ("eclectic", "applescript")
 
 BLOCKS = ("eclectic.track", "eclectic.articulations", "eclectic.inserts", "eclectic.transport",
-          "eclectic.plugin", "eclectic.cc", "eclectic.groups", "eclectic.presets")
+          "eclectic.plugin", "eclectic.cc", "eclectic.groups", "eclectic.presets", "eclectic.scoring")
 EDITORS = ("timeline", "midi", "score", "modular")
 SELECTIONS = ("notes", "audio")
 BINDS = ("eclectic.mute", "eclectic.solo", "eclectic.volume_db", "eclectic.pan",

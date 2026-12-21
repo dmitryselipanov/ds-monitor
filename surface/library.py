@@ -105,7 +105,7 @@ class Library:
         tracks = []
         for t in tree:
             h = t.get("handle")
-            if not isinstance(h, int):
+            if not isinstance(h, int) or "Marker" in str(t.get("type", "")):
                 continue
             tracks.append({"handle": h, "name": str(t.get("name", "")), "type": str(t.get("type", "")),
                            "color": hex_color(info.get(h, {}).get("color")),
