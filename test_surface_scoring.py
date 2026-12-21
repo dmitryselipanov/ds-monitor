@@ -94,13 +94,9 @@ class TestBuild(unittest.TestCase):
                          "Harmonic · Con sordino")
 
     def test_needs_cue_markers(self):
-        saved = list(mock_eclectic.MARKERS)
-        mock_eclectic.MARKERS[:] = [m for m in saved if not m["end_time"]]
-        try:
-            with self.assertRaises(X.ExportError):
-                X.build(lambda n, a=None: self.mock.api(n, a or {}))
-        finally:
-            mock_eclectic.MARKERS[:] = saved
+        self.mock.markers = [m for m in self.mock.markers if not m["end_time"]]
+        with self.assertRaises(X.ExportError):
+            X.build(lambda n, a=None: self.mock.api(n, a or {}))
 
 
 class Live(unittest.TestCase):

@@ -44,12 +44,14 @@ async function get(path) {
   return out;
 }
 
-function act(body, tile) {
-  post('act', body).then(() => {
+function act(body, tile) {   // → a promise of true (done) or false (refused: the toast says why)
+  return post('act', body).then(() => {
     if (tile) { tile.classList.add('flash'); setTimeout(() => tile.classList.remove('flash'), 160); }
+    return true;
   }).catch((e) => {
     toast(e.message, true);
     if (tile) { tile.classList.add('err'); setTimeout(() => tile.classList.remove('err'), 600); }
+    return false;
   });
 }
 
@@ -233,6 +235,9 @@ const ICONS = {
   stop: '<rect x="4" y="4" width="8" height="8" rx="1" fill="currentColor"/>',
   chev: '<path d="M3 9l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
   bolt: '<path d="M8.5 1.5L3.5 9h4l-1 5.5 5-7.5h-4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+  check: '<path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  flag: '<path d="M4 14.5V2M4 2.5h7.5l-1.6 2.75 1.6 2.75H4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>',
+  redo: '<path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v2.5h-2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
 };
 function icon(name, size, view = 16) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -800,7 +805,8 @@ function blockKey(block, E) {
     case 'eclectic.plugin': return JSON.stringify([t, E.plugin && [E.plugin.handle, E.plugin.name, E.plugin.params.map((p) => [p.id, p.name])], E.learn, renaming]);
     case 'eclectic.cc': return JSON.stringify([t, E.cc.map((c) => [c.cc, c.name])]);
     case 'eclectic.groups': return JSON.stringify([LIB && LIB.rev, t, G.group, G.mode, G.show, G.group === 'recent' && E.recent]);
-    case 'eclectic.scoring': return JSON.stringify([S.scoring, E.saves]);
+    case 'eclectic.scoring': return JSON.stringify([S.scoring, E.saves, S.link && [S.link.last, S.link.busy, S.link.settings]]);
+    case 'eclectic.notes': return JSON.stringify([S.link && S.link.ready, S.link && S.link.cue]);
     case 'eclectic.presets': return JSON.stringify([LIB && LIB.rev, t, E.instrument && E.instrument.name, G.tab]);
   }
   return block;
@@ -834,6 +840,7 @@ function buildBlock(b, block, E) {
   }
   if (block === 'eclectic.groups') return buildGroups(b, E);
   if (block === 'eclectic.scoring') return buildScoring(b, E);
+  if (block === 'eclectic.notes') return buildNotes(b);
   if (!t) { emptyNote(b, 'No track selected'); return; }
   if (block === 'eclectic.track') {
     const card = el('div', 'trk');
@@ -1073,8 +1080,25 @@ function buildGroups(b, E) {
 }
 
 // the open project → DS Scoring's importer, as a Cubase XML export would (no file, no export)
+const HOW = {markers: 'from your cue markers', assumed: 'assumed from the cue list', set: 'set here'};
+
+function markersLine(L) {
+  const m = L.last;
+  if (L.busy) return ['Placing cue markers…', ''];
+  if (!m) return null;
+  if (m.error) return [m.error, 'err'];
+  const bits = [];
+  if (m.placed) bits.push(`${plural(m.placed, 'cue')} placed`);
+  if (m.moved) bits.push(`${m.moved} moved`);
+  if (!m.placed && !m.moved) bits.push('Cue markers up to date');
+  if (m.notes_placed) bits.push(plural(m.notes_placed, 'director note'));
+  if (m.notes_removed) bits.push(`${m.notes_removed} resolved note${m.notes_removed === 1 ? '' : 's'} taken off`);
+  if (m.no_tc) bits.push(`${m.no_tc} without In TC`);
+  return [`${m.at} · ${bits.join(' · ')}`, 'ok'];
+}
+
 function buildScoring(b, E) {
-  const sc = S.scoring || {}, last = sc.last;
+  const sc = S.scoring || {}, last = sc.last, L = S.link;
   // saved in Eclectic since the last send: worth sending again
   const stale = sc.sent_saves != null && E.saves > sc.sent_saves;
   const box = el('div', 'scoring');
@@ -1090,11 +1114,121 @@ function buildScoring(b, E) {
       (last.matched ? ' · open the Import badge in DS Scoring' : ' · DS Scoring asks which project');
     cls = 'ok';
   }
+  // the newer of the two results shows; the marker one wins while it's running
+  const ml = L && L.ready ? markersLine(L) : null;
+  if (ml && (L.busy || !last || (L.last && L.last.at >= (last.at || '')))) [line, cls] = ml;
   who.appendChild(el('div', 'line ' + cls, line));
+  if (L && L.ready) {
+    const st = L.settings || {};
+    const where = tapEl('button', 'where', () => scoringSettings(L));
+    where.title = 'Where the project starts, and which episode it is';
+    where.appendChild(el('span', 'mono', st.start_tc ? 'Starts ' + st.start_tc : 'Start timecode: on first run'));
+    if (st.start_tc) where.appendChild(el('span', 'how', HOW[st.start_how] || ''));
+    if (st.episode != null) where.appendChild(el('span', 'mono', 'EP' + String(st.episode).padStart(2, '0')));
+    who.appendChild(where);
+    if (L.last && L.last.episodes) {
+      const eps = el('div', 'eps');
+      for (const n of L.last.episodes) {
+        const x = tapEl('button', 'chip', () => act({block: 'eclectic.scoring', op: 'settings', episode: n})
+          .then((ok) => ok && act({block: 'eclectic.scoring', op: 'markers'})));
+        x.textContent = 'EP' + String(n).padStart(2, '0');
+        eps.appendChild(x);
+      }
+      who.appendChild(eps);
+    }
+  }
+  box.appendChild(who);
+  if (L && L.ready) {
+    const mk = tapEl('button', 'send' + (L.busy ? ' busy' : ''), () => { if (!L.busy) act({block: 'eclectic.scoring', op: 'markers'}, mk); });
+    mk.title = 'Cue markers from DS Scoring In/Out timecodes, and open director notes as markers';
+    mk.append(icon('flag', 15), el('span', '', L.busy ? 'Placing' : 'Cue markers'));
+    box.appendChild(mk);
+  }
   const go = tapEl('button', 'send' + (sc.busy ? ' busy' : '') + (stale ? ' due' : ''), () => { if (!sc.busy) act({block: 'eclectic.scoring', op: 'send'}, go); });
   go.append(icon('bolt', 15), el('span', '', sc.busy ? 'Sending' : 'Send to DS Scoring'));
-  box.append(who, go);
+  box.appendChild(go);
   b.appendChild(box);
+}
+
+function scoringSettings(L) {
+  const st = L.settings || {};
+  const sh = openSheet('Cue markers');
+  const tc = field(sh, 'Project starts at', st.start_tc || '', {placeholder: '01:00:00:00',
+    hint: 'The picture timecode at the start of this Eclectic project. Empty: worked out from cue markers already here, else the hour of the first cue.'});
+  tc.inputMode = 'numeric';
+  tc.addEventListener('input', () => {
+    const d = tc.value.replace(/\D/g, '').slice(0, 8);
+    tc.value = d.length > 2 ? d.match(/.{1,2}/g).join(':') : d;
+  });
+  const ep = field(sh, 'Episode', st.episode == null ? '' : String(st.episode), {type: 'number',
+    hint: 'Only for series. Empty: from an EPxx folder in the project path.'});
+  sheetButtons(sh, [
+    ['Cancel', closeSheet],
+    ['Save', async () => {
+      if (await act({block: 'eclectic.scoring', op: 'settings', start_tc: tc.value.trim(), episode: ep.value.trim()})) closeSheet();
+    }, 'primary'],
+  ]);
+}
+
+const KIND = {director: ['Director', 'dir'], orch: ['Orchestration', 'orch'], mix: ['Mix', 'mix'], rec: ['Recording', 'rec'], note: ['Note', '']};
+
+function agoText(iso) {
+  if (!iso) return '';
+  const d = (Date.now() - Date.parse(iso)) / 1000;
+  if (!(d >= 0)) return '';
+  if (d < 3600) return Math.max(1, Math.floor(d / 60)) + 'm';
+  if (d < 86400) return Math.floor(d / 3600) + 'h';
+  if (d < 86400 * 30) return Math.floor(d / 86400) + 'd';
+  return new Date(iso).toLocaleDateString([], {day: 'numeric', month: 'short'});
+}
+
+function tsText(s) {
+  const m = Math.floor(s / 60), x = Math.floor(s % 60);
+  return `${m}:${String(x).padStart(2, '0')}`;
+}
+
+function buildNotes(b) {
+  const L = S.link;
+  if (!L || !L.ready) { emptyNote(b, 'Notes from DS Scoring need DS Monitor’s DS_MONITOR_SECRET'); return; }
+  const c = L.cue || {};
+  const box = el('div', 'nts');
+  const head = el('div', 'nts-head');
+  head.appendChild(el('span', 'k caps', 'Notes'));
+  head.appendChild(el('span', 'cue mono', c.cue ? (c.title || c.cue) : '—'));
+  if (c.at) head.appendChild(el('span', 'at caps', 'Read ' + c.at));
+  if (c.cue) {
+    const r = tapEl('button', 'pill-btn', () => act({block: 'eclectic.scoring', op: 'notes'}));
+    r.title = 'Read the notes again';
+    r.appendChild(icon('redo', 14));
+    head.appendChild(r);
+  }
+  box.appendChild(head);
+  const list = el('div', 'nts-list');
+  box.appendChild(list);
+  b.appendChild(box);
+  if (!c.cue) { emptyNote(list, 'Move the playhead into a cue to see its notes'); return; }
+  if (c.loading) { emptyNote(list, 'Reading notes…'); return; }
+  if (c.error) { list.appendChild(el('div', 'nts-err', c.error)); return; }
+  const notes = (c.notes || []).slice().sort((a, b2) => (a.done - b2.done) || String(b2.at).localeCompare(String(a.at)));
+  if (!notes.length) { emptyNote(list, 'No notes on this cue'); return; }
+  const open = notes.filter((n) => !n.done).length;
+  head.insertBefore(el('span', 'count caps', `${open} open`), head.children[2] || null);
+  for (const n of notes) {
+    const [label, cls] = KIND[n.kind] || [n.kind, ''];
+    const row = el('div', 'nt ' + cls + (n.done ? ' done' : ''));
+    const meta = el('div', 'meta');
+    if (n.task) {
+      const bx = meta.appendChild(el('span', 'box' + (n.done ? ' on' : '')));
+      if (n.done) bx.appendChild(icon('check', 10));
+    }
+    meta.appendChild(el('span', 'kind caps', label));
+    if (n.by) meta.appendChild(el('span', 'by', n.by));
+    if (n.secs != null) meta.appendChild(el('span', 'ts mono', tsText(n.secs)));
+    meta.appendChild(el('span', 'ago mono', agoText(n.at)));
+    row.appendChild(meta);
+    row.appendChild(el('div', 'txt', n.text + (n.image ? ' · picture in DS Scoring' : '')));
+    list.appendChild(row);
+  }
 }
 
 function buildPresets(b, E) {

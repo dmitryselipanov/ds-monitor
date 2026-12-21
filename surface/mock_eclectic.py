@@ -108,6 +108,10 @@ class Mock:
         self.midi = []             # bytes sent with send_midi
         self.params = {}           # (plugin handle, id) → value
         self.filter = ""           # the track list's search box
+        self.markers = [dict(m) for m in MARKERS]
+        self.order = list(ORDER)
+        self.whole = 0.0           # playhead, whole notes
+        self.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m01 Opening.kproj"
 
     # events -----------------------------------------------------------------------------------
     def emit(self, name, **args):
@@ -121,6 +125,11 @@ class Mock:
                     conn.send_json(frame)
                 except OSError:
                     pass
+
+    def seek(self, whole):
+        self.whole = float(whole)
+        self.bar = int(whole) + 1
+        self.emit("transportSeeked")
 
     def select_notes(self, n, track=3):
         self.notes_selected = n
@@ -144,7 +153,7 @@ class Mock:
         """The track list's search: every term must match; #tag terms match tags."""
         terms = str(query or "").split()
         out = []
-        for h, depth, parent in ORDER:
+        for h, depth, parent in self.order:
             tr = self.tracks[h]
             ok = True
             for term in terms:
@@ -184,11 +193,49 @@ class Mock:
             return [{"track_handle": h, "name": x["name"], "instrument": x["inst"], "status": "Loaded"}
                     for h, x in self.tracks.items() if x["inst"]]
         if name == "get_workspaces":
-            return [{"handle": 1, "name": "1m01 Opening", "file_name": "/Users/me/Documents/PROJECTS/33 Days/1m01 Opening.kproj",
-                     "is_active": True}]
+            return [{"handle": 1, "name": self.project_file.rsplit("/", 1)[-1].rsplit(".", 1)[0],
+                     "file_name": self.project_file, "is_active": True}]
         if name == "get_markers":
-            return [dict(m, flags=0, group_handle=0) for m in MARKERS
+            return [dict(m, flags=0, group_handle=0) for m in self.markers
                     if a.get("track_handle") in (None, m["track_handle"])]
+        if name == "create_marker_track":
+            h = max(self.tracks) + 1
+            self.tracks[h] = dict(_inst(h, a["name"], (200, 200, 200)), type="Marker", inst=None,
+                                  mute=False, solo=False, volume=1.0, pan=0.0, active=0)
+            self.order.append((h, 0, 0))
+            self.emit("trackCreated", track_handle=h)
+            return h
+        if name == "batch_create_markers":
+            rows = []
+            for m in a["markers"]:
+                tr = m.get("track_handle", a.get("track_handle"))
+                if self.tracks.get(tr, {}).get("type") != "Marker":
+                    rows.append({"handle": 0, "title": m.get("title", ""), "error": "not a marker track"})
+                    continue
+                h = max([x["handle"] for x in self.markers] + [0]) + 1
+                self.markers.append({"handle": h, "track_handle": tr, "title": m["title"],
+                                     "start_time": float(m["start"]), "end_time": float(m.get("end") or 0)})
+                rows.append({"handle": h, "title": m["title"], "error": ""})
+            self.emit("markerCreated")
+            return rows
+        if name in ("set_marker_start", "set_marker_end", "set_marker_title", "delete_marker"):
+            m = next(x for x in self.markers if x["handle"] == a["handle"])
+            if name == "delete_marker":
+                self.markers.remove(m)
+                self.emit("markerDeleted", handle=m["handle"])
+                return None
+            if name == "set_marker_start":
+                if m["end_time"] and a["start"] > m["end_time"]:
+                    raise ValueError("start passes the end")
+                m["start_time"] = float(a["start"])
+            elif name == "set_marker_end":
+                if a["end"] and a["end"] < m["start_time"]:
+                    raise ValueError("end before the start")
+                m["end_time"] = float(a["end"])
+            else:
+                m["title"] = a["title"]
+            self.emit("markerChanged", handle=m["handle"])
+            return None
         if name == "get_notes":
             hs = [a["track_handle"]] if "track_handle" in a else list(NOTES)
             return [{"handle": h * 100 + i, "track_handle": h, "start_time": s0, "end_time": e0, "pitch": p0,
@@ -207,10 +254,10 @@ class Mock:
         if name == "seconds_to_musical_time":
             return whole_at(float(a["seconds"]))
         if name == "get_tracks":
-            return [{k: self.tracks[h][k] for k in ("handle", "name", "type", "color")} for h, _, _ in ORDER]
+            return [{k: self.tracks[h][k] for k in ("handle", "name", "type", "color")} for h, _, _ in self.order]
         if name == "get_track_tree":
             return [{"handle": h, "name": self.tracks[h]["name"], "type": self.tracks[h]["type"],
-                     "depth": d, "parent_handle": p} for h, d, p in ORDER]
+                     "depth": d, "parent_handle": p} for h, d, p in self.order]
         if name == "get_track_tags":
             return list(TAGS.get(t()["handle"], []))
         if name == "search_tracks":
@@ -299,7 +346,8 @@ class Mock:
         if name == "get_transport_state":
             return {"bar": self.bar, "beat": 1, "sixteenth": 1, "tick": 0,
                     "position_text": f"{self.bar}.1.1.00", "tempo": 120, "is_playing": self.playing,
-                    "is_recording": False, "cycle_enabled": self.cycle}
+                    "is_recording": False, "cycle_enabled": self.cycle, "musical_time": self.whole,
+                    "seconds": secs_at(self.whole)}
         if name == "search_commands":
             words = str(a.get("query", "")).lower().split()
             return sorted(c for c in COMMANDS if all(w in c.lower() for w in words))

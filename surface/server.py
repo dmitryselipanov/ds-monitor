@@ -85,8 +85,10 @@ class Hub:
     """Everything the page shows, and who is listening."""
 
     def __init__(self, runner: actions.Runner, eclectic=None, page_dirs=(P.BUILTIN_DIR, P.USER_DIR),
-                 log=lambda m: None, snaps: Snaps.Store | None = None, push_import=None):
+                 log=lambda m: None, snaps: Snaps.Store | None = None, push_import=None, link=None):
         self.runner = runner
+        self.link = link                # scoring_link.ScoringLink: cue markers and notes from DS Scoring
+        self._follow = threading.Event()
         self.push_import = push_import  # (slim XML text, info) → project id: DS Monitor's pending_imports push
         self.scoring = {"busy": False, "last": None, "sent_saves": None}
         self.eclectic = eclectic
@@ -104,6 +106,9 @@ class Hub:
         self.snaps = snaps or Snaps.Store(None)
         self._values_ready = threading.Event()
         threading.Thread(target=self._value_worker, name="surface-values", daemon=True).start()
+        if link is not None and eclectic is not None:
+            link.on_change = self.broadcast
+            threading.Thread(target=self._follow_worker, name="surface-cue-notes", daemon=True).start()
         self.reload_pages()
 
     # pages ------------------------------------------------------------------------------------
@@ -148,7 +153,23 @@ class Hub:
     def set_eclectic(self, state):
         with self.lock:
             self.ecl_state = state
+        self._follow.set()
         self.broadcast()
+
+    def _follow_worker(self):
+        """The notes on the cue under the playhead: looked up off Eclectic's event thread, and read
+        again every so often while a cue is showing."""
+        from .scoring_link import NOTES_TTL
+        while True:
+            self._follow.wait(NOTES_TTL)
+            self._follow.clear()
+            with self.lock:
+                state = self.ecl_state
+            try:
+                self.link.follow(self.eclectic.call, state)
+            except Exception as e:
+                self.log(f"[surface] cue notes: {e}")
+            time.sleep(0.15)          # playing: at most a few look-ups a second
 
     # what the page gets -----------------------------------------------------------------------
     def snapshot(self) -> dict:
@@ -170,6 +191,7 @@ class Hub:
             return {"page": P.public(page), "front": {"app": self.front["app"], "title": self.front["title"]},
                     "pinned": self.pinned, "eclectic": ecl, "binds": binds, "values": values, "snaps": snaps,
                     "scoring": dict(self.scoring),
+                    "link": self.link.snapshot() if self.link is not None else None,
                     "pages": sorted(({"id": p["id"], "name": p["name"]} for p in self.pages.values()),
                                     key=lambda p: p["name"].lower())}
 
@@ -379,7 +401,7 @@ class Hub:
         if block == "eclectic.groups":
             return self._groups_op(ecl, op, req)
         if block == "eclectic.scoring":
-            return self._scoring_op(ecl, op)
+            return self._scoring_op(ecl, op, req)
         if block == "eclectic.transport":
             if op not in TRANSPORT_OPS:
                 raise ValueError("unknown transport op")
@@ -425,9 +447,11 @@ class Hub:
         """Build the slim import from the open Eclectic project and push it, off this thread."""
         if self.eclectic is None:
             raise RuntimeError("Eclectic isn't set up")
-        return self._scoring_op(self.eclectic, "send")
+        return self._scoring_op(self.eclectic, "send", {})
 
-    def _scoring_op(self, ecl, op) -> str:
+    def _scoring_op(self, ecl, op, req) -> str:
+        if op in ("markers", "settings", "notes"):
+            return self._link_op(ecl, op, req)
         if op != "send":
             raise ValueError("unknown DS Scoring op")
         if self.push_import is None:
@@ -455,6 +479,62 @@ class Hub:
             self.scoring = {"busy": False, "last": last,
                             "sent_saves": saves if "error" not in last else self.scoring.get("sent_saves")}
         self.broadcast()
+
+    def _link_op(self, ecl, op, req) -> str:
+        link = self.link
+        if link is None or not link.ready:
+            raise RuntimeError("needs DS Monitor (and DS_MONITOR_SECRET) to reach DS Scoring")
+        if op == "notes":
+            with self.lock:
+                state = self.ecl_state
+            threading.Thread(target=lambda: link.follow(ecl.call, state, force=True),
+                             name="surface-cue-notes-now", daemon=True).start()
+            return "reading notes"
+        if op == "settings":
+            from .scoring_link import rates, tc_frames
+            w = link.active(ecl.call)
+            file = w.get("file_name") or ""
+            if not file:
+                raise RuntimeError("save the Eclectic project first")
+            kw = {}
+            if "start_tc" in req:
+                tc = str(req.get("start_tc") or "").strip()
+                if tc and tc_frames(tc, 30) is None:
+                    raise ValueError("timecode like 01:00:00:00")
+                if tc.count(":") == 2:
+                    tc += ":00"
+                kw.update(start_tc=tc, start_how="set" if tc else None)
+            if "episode" in req:
+                ep = req.get("episode")
+                if ep not in (None, "") and not str(ep).isdigit():
+                    raise ValueError("episode number")
+                kw["episode"] = int(ep) if ep not in (None, "") else None
+            link.set_setting(file, **kw)
+            self.broadcast()
+            return "saved"
+        # markers: lay down cue markers and director notes, off this thread
+        with self.lock:
+            if link.busy:
+                raise RuntimeError("already placing markers")
+            link.busy = True
+        self.broadcast()
+
+        def run():
+            from .scoring_link import NeedEpisode
+            try:
+                last = link.bring_in(ecl.call)
+            except NeedEpisode as e:
+                last = {"error": str(e), "episodes": e.episodes}
+            except Exception as e:
+                self.log(f"[surface] cue markers: {e}")
+                last = {"error": str(e)}
+            last.setdefault("at", time.strftime("%H:%M"))
+            with self.lock:
+                link.last, link.busy = last, False
+            self._follow.set()
+            self.broadcast()
+        threading.Thread(target=run, name="surface-cue-markers", daemon=True).start()
+        return "placing markers"
 
     # template pages ---------------------------------------------------------------------------
     def _lib(self, ecl):
@@ -723,7 +803,7 @@ class Surface:
     """Everything together, as DS Monitor runs it: server, focus watcher, Eclectic feed."""
 
     def __init__(self, dsmonitor=None, log=print, port=PORT, use_focus=True, eclectic_port=17525,
-                 push_import=None):
+                 push_import=None, worker=None, resolve_project=None):
         from .eclectic import Eclectic
         from .learn import Learned
         from .library import Library, Usage
@@ -734,7 +814,10 @@ class Surface:
                                  port=eclectic_port, learned=Learned())
         self.eclectic.library = Library(self.eclectic, Usage(), log)
         self.runner = actions.Runner(eclectic=self.eclectic, dsmonitor=dsmonitor, log=log)
-        self.hub = Hub(self.runner, self.eclectic, log=log, snaps=Snaps.Store(), push_import=push_import)
+        from .scoring_link import ScoringLink
+        link = ScoringLink(worker, resolve_project, log) if worker and resolve_project else None
+        self.hub = Hub(self.runner, self.eclectic, log=log, snaps=Snaps.Store(), push_import=push_import,
+                       link=link)
         self.server = None
         self.watcher = None
         self.use_focus = use_focus

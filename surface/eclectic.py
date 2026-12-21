@@ -31,6 +31,7 @@ EVENTS = [
     "transportStarted", "transportStopped", "transportRecordStarted", "transportRecordStopped",
     "transportCycleChanged", "transportBarChanged", "transportSeeked", "tempoChanged",
     "projectOpened", "projectClosed", "projectSaved",
+    "markerCreated", "markerDeleted", "markerChanged",       # the cue under the playhead (scoring_link)
     "selectedNotesChanged", "selectedAudioRegionsChanged", "focusedEditorChanged",
     "pluginParameterChanged", "automationParameterValueChanged",
     # the template's tree and tags (library.py)
@@ -124,8 +125,10 @@ def empty_state() -> dict:
             "instrument": None, "cc": [], "plugin": None, "learn": False,
             "editor": None, "notes_selected": 0, "audio_selected": 0,
             "saves": 0,                # saves since the project was opened (Send to DS Scoring)
+            "markers_rev": 0,          # bumps when markers change: the cue ranges are read again
+            "project_rev": 0,          # bumps when a project opens or closes
             "transport": {"playing": False, "recording": False, "cycle": False,
-                          "position": "", "tempo": None}}
+                          "position": "", "tempo": None, "whole": None}}
 
 
 class Eclectic:
@@ -367,7 +370,7 @@ class Eclectic:
             self.state["transport"] = {
                 "playing": bool(t.get("is_playing")), "recording": bool(t.get("is_recording")),
                 "cycle": bool(t.get("cycle_enabled")), "position": t.get("position_text", ""),
-                "tempo": t.get("tempo")}
+                "tempo": t.get("tempo"), "whole": t.get("musical_time")}
         if notify:
             self._changed()
 
@@ -453,8 +456,15 @@ class Eclectic:
                 saves = self.state.get("saves", 0) + 1
             self._set(saves=saves)
             return
+        if name.startswith("marker"):
+            with self._lock:
+                rev = self.state.get("markers_rev", 0) + 1
+            self._set(markers_rev=rev)
+            return
         if name in ("projectOpened", "projectClosed"):
-            self._set(saves=0)
+            with self._lock:
+                rev = self.state.get("project_rev", 0) + 1
+            self._set(saves=0, project_rev=rev)
         if name in ("selectedTracksChanged", "projectOpened", "projectClosed", "trackDeleted"):
             self.refresh_track()
             if name != "selectedTracksChanged":

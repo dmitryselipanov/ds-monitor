@@ -1,0 +1,43 @@
+{
+  "name": "Eclectic \u00b7 Cue",
+  "match": {
+    "app": "Eclectic"
+  },
+  "manual": true,
+  "columns": 8,
+  "items": [
+    {
+      "block": "eclectic.track",
+      "span": 5,
+      "at": [
+        1,
+        1
+      ]
+    },
+    {
+      "block": "eclectic.transport",
+      "span": 3,
+      "at": [
+        6,
+        1
+      ]
+    },
+    {
+      "block": "eclectic.scoring",
+      "span": 8,
+      "at": [
+        1,
+        2
+      ]
+    },
+    {
+      "block": "eclectic.notes",
+      "span": 8,
+      "rows": 7,
+      "at": [
+        1,
+        3
+      ]
+    }
+  ]
+}

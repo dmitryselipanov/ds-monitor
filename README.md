@@ -528,6 +528,21 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
   project is matched from the .kproj's folder, like Cubase exports. Also as trigger action
   `eclectic_to_scoring`. Not checked with the real Eclectic yet: that the sample rate of audio
   regions is the device's, and that marker tracks report a type with "Marker" in it.
+- **From DS Scoring into Eclectic (2026-12-21):** page **Eclectic · Cue** (`surface/scoring_link.py`),
+  through the Worker's `/monitor-cue-sheet` and `/monitor-cue-notes` (DS_MONITOR_SECRET):
+  - **Cue markers** button: one range marker per cue on the Cue/Cues marker track (made if
+    missing), "{cue} {title}", from the current version's In to Out (or In + duration). A marker
+    already there for the cue is moved/renamed; nothing else is touched or deleted. Omitted cues
+    and cues without an In TC are skipped. A `.kproj` named after a cue takes only that cue
+  - Eclectic has no timecode offset, so where the project starts is: what was set on the iPad
+    (tap "Starts …"), else worked out from cue markers already there, else the hour of the first
+    cue; then remembered per project. 23.976 runs 0.1% slow (frames ÷ 23.976). Series: the
+    episode comes from an EPxx folder, or is picked on the iPad
+  - Open director notes (Delivery view) go on a "Director" marker track at their time in the
+    cue. Resolved later → the marker is taken away, unless it was renamed
+  - **Notes** panel: the notes and tasks on the cue under the playhead (director, orchestration,
+    mix, notes), read again every 30 s or on refresh. Read-only
+  - Settings: `~/Library/Application Support/ds-monitor/surface/scoring-link.json`
 - **Without the Mac app:** `python3 -m surface.server --mock --no-focus` runs the page with a
   stand-in Eclectic (`surface/mock_eclectic.py`) on any computer.
 - **Not yet checked with the real Eclectic:** whether Eclectic's own app name is "Eclectic" (the
@@ -540,7 +555,7 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
   Eclectic end to end), `test_surface_import.py`, `test_surface_context.py` (articulation groups,
   context pages, learn, CC), `test_surface_batch2.py` (menu, snapshots, CC targets, gestures),
   `test_surface_batch3.py` (template groups, scenes, group mixer, presets, inserts),
-  `test_surface_scoring.py` (Send to DS Scoring).
+  `test_surface_scoring.py` (Send to DS Scoring), `test_surface_link.py` (cue markers, director notes, notes panel).
 
 ## Setup
 

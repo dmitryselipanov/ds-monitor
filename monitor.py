@@ -985,6 +985,30 @@ def _fetch_monitor_cues(project):
     return payload
 
 
+WORKER_URL = "https://ds-note-worker.drumadima.workers.dev"
+
+
+def worker_get(path, params):
+    """GET a DS Monitor route on the Worker (behind DS_MONITOR_SECRET) → JSON. Raises on failure;
+    an error the Worker explains comes back as {"error": …}."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    secret = os.environ.get("DS_MONITOR_SECRET", "").strip()
+    if not secret:
+        raise RuntimeError("DS_MONITOR_SECRET isn't set in the LaunchAgent")
+    req = urllib.request.Request(f"{WORKER_URL}{path}?{urllib.parse.urlencode(params)}",
+                                 headers={"Authorization": f"Bearer {secret}", "User-Agent": "ds-monitor"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read())
+        except Exception:
+            raise RuntimeError(f"DS Scoring answered {e.code}") from None
+
+
 def fetch_cue_names(project):
     """The project's "{cue} {title}" names from DS Scoring, or None if they can't be read."""
     payload = _fetch_monitor_cues(project)
@@ -1981,7 +2005,10 @@ class DSMonitorApp(rumps.App):
             # "Send to DS Scoring" on the iPad: the open Eclectic project, as the slim import a
             # Cubase export would make, matched to a project by the .kproj's folder
             push = lambda text, info: push_import(text, Path(info.get("file") or info["project"]), info["project"])
-            s = Surface(dsmonitor=lambda a: callAfter(self.run_action, a), log=log, push_import=push)
+            # cue markers, director notes and the current cue's notes come back the other way, through
+            # the Worker (cues and notes are hidden from the anon key)
+            s = Surface(dsmonitor=lambda a: callAfter(self.run_action, a), log=log, push_import=push,
+                        worker=worker_get, resolve_project=resolve_project)
             s.start()
             self._surface = s
             return True
