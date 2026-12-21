@@ -179,6 +179,36 @@ class Markers(unittest.TestCase):
         self.assertEqual((out["placed"], out["same"], out["moved"]), (1, 0, 0))
         self.assertEqual(self.cue_markers()["1m03 New"], (0.0, 2.5))
 
+    def test_a_cue_project_puts_its_cue_at_bar_5(self):
+        self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m03 New/1m03 New v2.kproj"
+        out = self.link.bring_in(self.call)
+        self.assertEqual((out["start_how"], out["cue_bar"]), ("bar", 5))
+        # In TC 01:00:30:00 at bar 5 (8 s at 120 BPM) → the project starts at 01:00:22:00
+        self.assertEqual(out["start_tc"], "01:00:22:00")
+        self.assertEqual(self.cue_markers()["1m03 New"], (4.0, 6.5))            # 5 s long
+        # re-spotted in DS Scoring: still at bar 5, the start moves instead
+        self.sheet["cues"][2] = dict(self.sheet["cues"][2], in_tc="01:00:31:00")
+        out = self.link.bring_in(self.call)
+        self.assertEqual((out["start_tc"], out["moved"]), ("01:00:23:00", 0))
+        self.assertEqual(self.cue_markers()["1m03 New"], (4.0, 6.5))
+        # another bar, set on the iPad
+        self.link.set_setting(self.mock.project_file, cue_bar=9)
+        out = self.link.bring_in(self.call)
+        self.assertEqual(self.cue_markers()["1m03 New"][0], 8.0)
+        self.assertEqual(out["cue_bar"], 9)
+        # a start timecode set on the iPad still wins
+        self.link.set_setting(self.mock.project_file, start_tc="01:00:30:00", start_how="set")
+        self.link.bring_in(self.call)
+        self.assertEqual(self.cue_markers()["1m03 New"][0], 0.5)      # In 01:00:31:00, 1 s in
+
+    def test_a_cue_project_shows_its_cue_anywhere(self):
+        self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m02 The Glass.kproj"
+        st = {"connected": True, "markers_rev": 0, "project_rev": 0, "transport": {"whole": 0.5}}
+        self.link.follow(self.call, st)                       # in 1m01's marker, but this is 1m02's project
+        self.assertEqual(self.link.snapshot()["cue"]["cue"], "1m02")
+        self.link.follow(self.call, dict(st, transport={"whole": 30.0}))
+        self.assertEqual(self.link.snapshot()["cue"]["cue"], "1m02")
+
     def test_follows_the_playhead(self):
         st = lambda whole, rev=0: {"connected": True, "markers_rev": rev, "project_rev": 0,
                                    "transport": {"whole": whole}}
@@ -224,7 +254,10 @@ class Live(unittest.TestCase):
         self.assertEqual(hub.snapshot()["link"]["settings"], {"start_tc": "00:59:58:00", "start_how": "set", "episode": 3})
         with self.assertRaises(ValueError):
             hub.act({"block": "eclectic.scoring", "op": "settings", "start_tc": "soon"})
-        hub.act({"block": "eclectic.scoring", "op": "settings", "start_tc": "00:59:58"})
+        hub.act({"block": "eclectic.scoring", "op": "settings", "start_tc": "00:59:58", "cue_bar": "9"})
+        self.assertEqual(hub.snapshot()["link"]["settings"]["cue_bar"], 9)
+        with self.assertRaises(ValueError):
+            hub.act({"block": "eclectic.scoring", "op": "settings", "cue_bar": "five"})
         self.assertEqual(hub.snapshot()["link"]["settings"]["start_tc"], "00:59:58:00")
         # the playhead into 1m02: the follow thread reads its notes
         hub.set_eclectic({"connected": True, "markers_rev": 1, "project_rev": 0, "transport": {"whole": 9.0}})

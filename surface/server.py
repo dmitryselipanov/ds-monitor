@@ -509,6 +509,11 @@ class Hub:
                 if ep not in (None, "") and not str(ep).isdigit():
                     raise ValueError("episode number")
                 kw["episode"] = int(ep) if ep not in (None, "") else None
+            if "cue_bar" in req:
+                bar = str(req.get("cue_bar") or "").strip()
+                if bar and (not bar.isdigit() or not 1 <= int(bar) <= 999):
+                    raise ValueError("bar number")
+                kw["cue_bar"] = int(bar) if bar and int(bar) != 5 else None
             link.set_setting(file, **kw)
             self.broadcast()
             return "saved"

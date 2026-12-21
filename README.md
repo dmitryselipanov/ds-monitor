@@ -535,8 +535,10 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
     already there for the cue is moved/renamed; nothing else is touched or deleted. Omitted cues
     and cues without an In TC are skipped. A `.kproj` named after a cue takes only that cue
   - Eclectic has no timecode offset, so where the project starts is: what was set on the iPad
-    (tap "Starts …"), else worked out from cue markers already there, else the hour of the first
-    cue; then remembered per project. 23.976 runs 0.1% slow (frames ÷ 23.976). Series: the
+    (tap "Starts …"); else, in a cue project (.kproj or its folder named after one cue), the cue's
+    In TC at **bar 5** (bar changeable on the iPad; bars before it taken as 4/4), worked out on
+    every run so a re-spotted cue stays at bar 5; else from cue markers already there; else the
+    hour of the first cue. In a cue project the Notes panel always shows that cue. 23.976 runs 0.1% slow (frames ÷ 23.976). Series: the
     episode comes from an EPxx folder, or is picked on the iPad
   - Open director notes (Delivery view) go on a "Director" marker track at their time in the
     cue. Resolved later → the marker is taken away, unless it was renamed

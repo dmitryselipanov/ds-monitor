@@ -1123,7 +1123,7 @@ function buildScoring(b, E) {
     const where = tapEl('button', 'where', () => scoringSettings(L));
     where.title = 'Where the project starts, and which episode it is';
     where.appendChild(el('span', 'mono', st.start_tc ? 'Starts ' + st.start_tc : 'Start timecode: on first run'));
-    if (st.start_tc) where.appendChild(el('span', 'how', HOW[st.start_how] || ''));
+    if (st.start_tc) where.appendChild(el('span', 'how', st.start_how === 'bar' ? `cue at bar ${st.cue_bar || 5}` : (HOW[st.start_how] || '')));
     if (st.episode != null) where.appendChild(el('span', 'mono', 'EP' + String(st.episode).padStart(2, '0')));
     who.appendChild(where);
     if (L.last && L.last.episodes) {
@@ -1153,19 +1153,22 @@ function buildScoring(b, E) {
 function scoringSettings(L) {
   const st = L.settings || {};
   const sh = openSheet('Cue markers');
-  const tc = field(sh, 'Project starts at', st.start_tc || '', {placeholder: '01:00:00:00',
-    hint: 'The picture timecode at the start of this Eclectic project. Empty: worked out from cue markers already here, else the hour of the first cue.'});
+  const tc = field(sh, 'Project starts at', st.start_how === 'set' ? st.start_tc : '', {placeholder: st.start_tc || '01:00:00:00',
+    hint: 'The picture timecode at the start of this Eclectic project. Empty: a cue project puts its cue at the bar below; otherwise worked out from cue markers already here, else the hour of the first cue.'});
   tc.inputMode = 'numeric';
   tc.addEventListener('input', () => {
     const d = tc.value.replace(/\D/g, '').slice(0, 8);
     tc.value = d.length > 2 ? d.match(/.{1,2}/g).join(':') : d;
   });
+  const bar = field(sh, 'Cue starts at bar', String(st.cue_bar || 5), {type: 'number',
+    hint: 'Projects named after one cue: its In timecode lands on this bar (bars before it count as 4/4).'});
+  bar.inputMode = 'numeric';
   const ep = field(sh, 'Episode', st.episode == null ? '' : String(st.episode), {type: 'number',
     hint: 'Only for series. Empty: from an EPxx folder in the project path.'});
   sheetButtons(sh, [
     ['Cancel', closeSheet],
     ['Save', async () => {
-      if (await act({block: 'eclectic.scoring', op: 'settings', start_tc: tc.value.trim(), episode: ep.value.trim()})) closeSheet();
+      if (await act({block: 'eclectic.scoring', op: 'settings', start_tc: tc.value.trim(), cue_bar: bar.value.trim(), episode: ep.value.trim()})) closeSheet();
     }, 'primary'],
   ]);
 }

@@ -431,7 +431,7 @@ body.editing .block > * { pointer-events: none; }
 .nts-head .at { color: var(--tx4); }
 .nts-head .pill-btn { width: 36px; height: 36px; padding: 0; justify-content: center; }
 .nts-list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-.nts-list .block-empty { margin: auto; }
+.nts-list .block-empty { flex: none; margin: auto; min-height: 0; padding: 14px 20px; border: 0; background: none; }
 .nts-err { margin: auto; color: var(--err); font-size: 14px; text-align: center; padding: 0 20px; }
 .nt { flex: none; padding: 10px 14px 11px; border-radius: var(--r2); background: var(--s3); border-left: 3px solid var(--b3); }
 .nt.dir { border-left-color: #ff6b81; }

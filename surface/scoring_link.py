@@ -6,8 +6,12 @@ because cues and notes are hidden from the anon key. Eclectic has no project tim
 API, so "where the project starts" (the timecode at 0.0) is worked out, in this order:
 
 1. what was set on the iPad for this project,
-2. cue markers already in the project whose cue number DS Scoring knows: In TC − marker position,
-3. the hour the earliest cue's In TC is in (01:00:00:00 for a picture that starts at hour 1).
+2. a cue project (the .kproj, or its folder, named after one cue): the cue's In TC sits at bar 5
+   (changeable on the iPad), the usual way of cutting the picture to a cue. Worked out on every run,
+   so a cue re-spotted in DS Scoring stays at bar 5. Bars before it are taken as 4/4: Eclectic's
+   API doesn't give the time signatures
+3. cue markers already in the project whose cue number DS Scoring knows: In TC − marker position,
+4. the hour the earliest cue's In TC is in (01:00:00:00 for a picture that starts at hour 1).
 
 Cue markers go on the marker track named Cue/Cues (made when there is none), one range marker per
 cue, "{cue} {title}", from In to Out (or In + duration). A marker already there for the cue is
@@ -33,6 +37,7 @@ DIRECTOR_TRACK = "Director"
 EPS = 1e-4                      # whole notes: markers this close count as the same place
 NOTES_TTL = 30                  # seconds before the cue's notes are read again
 DIRECTOR_COLOR = "#ff6b81"
+CUE_BAR = 5                     # in a cue project the cue starts here
 
 
 # timecode ------------------------------------------------------------------------------------------
@@ -203,6 +208,7 @@ class ScoringLink:
         self.busy = False
         self._projects = {}             # .kproj path → (time, DS Scoring project)
         self.file = None                # the open project's .kproj, once read
+        self.only_cue = None            # the cue a cue project is named after
 
     @property
     def ready(self) -> bool:
@@ -297,14 +303,21 @@ class ScoringLink:
             raise NeedEpisode(sorted(eps))
         return cues
 
-    def where(self, call, file, sheet, settings, existing):
+    def where(self, call, file, sheet, settings, existing, only=None):
         """(start frames, how it was decided, nominal, real) for this project."""
         nominal, real = rates(sheet.get("project", {}).get("frame_rate"))
         cues = sheet["_cues"]
-        if settings.get("start_tc"):
+        if settings.get("start_tc") and settings.get("start_how") != "bar":
             f = tc_frames(settings["start_tc"], nominal)
             if f is not None:
                 return f, "set", nominal, real
+        if only:
+            f = tc_frames(cues[0].get("in_tc"), nominal)
+            if f is None:
+                raise RuntimeError(f"{cues[0].get('cue_number')} has no In timecode in DS Scoring yet")
+            bar = int(settings.get("cue_bar") or CUE_BAR)
+            secs = float(call("musical_time_to_seconds", {"bars": float(bar - 1)}) or 0)
+            return int(round(f - secs * real)), "bar", nominal, real
         marks = []
         for m in existing:
             n = cue_number(m.get("title"))
@@ -325,7 +338,7 @@ class ScoringLink:
         file = w["file_name"]
         sheet = self.sheet(p["id"])
         name = Path(file).stem
-        only = cue_number(name)
+        only = cue_number(name) or cue_number(Path(file).parent.name)
         episode = settings.get("episode")
         if episode is None:
             episode = episode_of(file)
@@ -334,7 +347,7 @@ class ScoringLink:
             raise RuntimeError(f"DS Scoring has no cue {only}" if only else "DS Scoring has no cues for this episode")
         cue_track, made = self._marker_track(call, CUE_TRACKS, "Cues")
         existing = [m for m in (call("get_markers", {"track_handle": cue_track}) or []) if isinstance(m, dict)]
-        start, how, nominal, real = self.where(call, file, sheet, settings, existing)
+        start, how, nominal, real = self.where(call, file, sheet, settings, existing, only)
         places = cue_places(sheet["_cues"], start, nominal, real)
         cache = {}
 
@@ -372,11 +385,13 @@ class ScoringLink:
         self.ranges_key = None          # read the cue ranges again
         nominal_start = frames_tc(start, nominal)
         if how != "set":
-            # remember where the project starts, so later runs agree even after markers move
+            # remember where the project starts, so later runs agree even after markers move (a cue
+            # project's bar-5 start is only shown: it's worked out again each run)
             self.set_setting(file, start_tc=nominal_start, start_how=how)
         return {"project": p.get("title") or name, "placed": len(create), "moved": moved,
                 "same": sum(1 for op, _ in plan if op == "same"), "no_tc": skipped,
                 "start_tc": nominal_start, "start_how": how if how != "set" else settings.get("start_how", "set"),
+                "cue_bar": int(settings.get("cue_bar") or CUE_BAR) if how == "bar" else None,
                 "track_made": made, **notes, "at": time.strftime("%H:%M")}
 
     def _director(self, call, file, sheet, places) -> dict:
@@ -433,8 +448,17 @@ class ScoringLink:
             if n and e > s and (not cue_tracks or m.get("track_handle") in cue_tracks):
                 out.append((float(s), float(e), n, str(m.get("title") or "")))
         out.sort()
+        # a cue project (named after one cue) shows that cue's notes wherever the playhead is: it
+        # usually sits in the bars before the cue
+        only = None
+        try:
+            file = self.active(call).get("file_name") or ""
+            only = (cue_number(Path(file).stem) or cue_number(Path(file).parent.name)) if file else None
+        except Exception:
+            pass
         with self.lock:
             self.ranges = out
+            self.only_cue = only
 
     def cue_at(self, whole):
         if whole is None:
@@ -457,6 +481,8 @@ class ScoringLink:
             except Exception as e:
                 self.log(f"[surface] reading cue markers: {e}")
         r = self.cue_at((state.get("transport") or {}).get("whole"))
+        if self.only_cue and (not r or r[2] != self.only_cue):
+            r = next((x for x in self.ranges if x[2] == self.only_cue), None) or (0, 0, self.only_cue, self.only_cue)
         cue = r[2] if r else None
         changed = cue != self.view["cue"]
         if changed:
