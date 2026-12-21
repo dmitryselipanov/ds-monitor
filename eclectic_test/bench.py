@@ -340,7 +340,7 @@ class Bench:
                          f"(residual {rk:.1f} dB): track stems under a bus compressor won't add up to the bus"),
                         residual_db=round(rk, 1))
             r = audio.residual_db([comp[n].mono for n in names], comp[drums].mono)
-            self.result("track_stems_sum_bus", "Kick + snare + toms stems vs the drum bus stem", "info",
+            self.result("track_stems_sum_bus", "The drum tracks' stems summed vs the drum bus stem", "info",
                         f"residual {r:.1f} dB" + (" (they add up)" if r < -60 else " (they don't add up)"))
             self.null_sections("null_drumbus", "Drum bus compression: section stems add up", comp)
             self.remove_insert("drumbus")
