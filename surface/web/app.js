@@ -236,6 +236,7 @@ const ICONS = {
   chev: '<path d="M3 9l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
   bolt: '<path d="M8.5 1.5L3.5 9h4l-1 5.5 5-7.5h-4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
   check: '<path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  export: '<path d="M8 10.5V2.5M5 5.5l3-3 3 3M3 9.5v3.5h10V9.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
   clock: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
   flag: '<path d="M4 14.5V2M4 2.5h7.5l-1.6 2.75 1.6 2.75H4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>',
   redo: '<path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v2.5h-2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -806,7 +807,7 @@ function blockKey(block, E) {
     case 'eclectic.plugin': return JSON.stringify([t, E.plugin && [E.plugin.handle, E.plugin.name, E.plugin.params.map((p) => [p.id, p.name])], E.learn, renaming]);
     case 'eclectic.cc': return JSON.stringify([t, E.cc.map((c) => [c.cc, c.name])]);
     case 'eclectic.groups': return JSON.stringify([LIB && LIB.rev, t, G.group, G.mode, G.show, G.group === 'recent' && E.recent]);
-    case 'eclectic.scoring': return JSON.stringify([S.scoring, E.saves, S.link && [S.link.last, S.link.busy, S.link.settings]]);
+    case 'eclectic.scoring': return JSON.stringify([S.scoring, S.export, E.saves, S.link && [S.link.last, S.link.busy, S.link.settings]]);
     case 'eclectic.notes': return JSON.stringify([S.link && S.link.ready, S.link && S.link.cue]);
     case 'eclectic.presets': return JSON.stringify([LIB && LIB.rev, t, E.instrument && E.instrument.name, G.tab]);
   }
@@ -1118,6 +1119,11 @@ function buildScoring(b, E) {
   // the newer of the two results shows; the marker one wins while it's running
   const ml = L && L.ready ? markersLine(L) : null;
   if (ml && (L.busy || !last || (L.last && L.last.at >= (last.at || '')))) [line, cls] = ml;
+  const X = S.export || {};
+  if (X.busy) { line = `Exporting ${X.name} · ${Math.round((X.progress || 0) * 100)}%`; cls = ''; }
+  else if (X.last && X.last.at >= ([last && last.at, L && L.last && L.last.at].filter(Boolean).sort().pop() || '')) {
+    [line, cls] = X.last.error ? [X.last.error, 'err'] : [`${X.last.at} · Exported ${X.last.name}`, 'ok'];
+  }
   who.appendChild(el('div', 'line ' + cls, line));
   if (L && L.ready) {
     const st = L.settings || {};
@@ -1145,6 +1151,10 @@ function buildScoring(b, E) {
     mk.append(icon('flag', 15), el('span', '', L.busy ? 'Placing' : 'Cue markers'));
     box.appendChild(mk);
   }
+  const xb = tapEl('button', 'send' + (X.busy ? ' busy' : ''), () => { if (!X.busy) act({block: 'eclectic.scoring', op: 'export'}, xb); });
+  xb.title = "Exports the cue under the playhead (a cue project: its cue) with Eclectic's export settings, named after its cue marker";
+  xb.append(icon('export', 15), el('span', '', X.busy ? 'Exporting' : 'Export cue'));
+  box.appendChild(xb);
   const tcb = tapEl('button', 'send', () => act({block: 'eclectic.scoring', op: 'timecode'}, tcb));
   tcb.title = "Opens Eclectic's Set Project Timecode at Playhead: type the burn-in of the frame you're on";
   tcb.append(icon('clock', 15), el('span', '', 'Set timecode'));

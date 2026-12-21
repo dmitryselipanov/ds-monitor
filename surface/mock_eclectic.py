@@ -7,6 +7,7 @@ Only what the surface uses is here. Calls answer {"returned": …} or {"error": 
 """
 
 import json
+from pathlib import Path
 import sys
 import threading
 import time
@@ -109,6 +110,8 @@ class Mock:
         self.params = {}           # (plugin handle, id) → value
         self.filter = ""           # the track list's search box
         self.markers = [dict(m) for m in MARKERS]
+        self.exports = []               # run_export requests, newest last
+        self.export_left = 0            # get_export_status calls until the stand-in export finishes
         self.order = list(ORDER)
         self.whole = 0.0           # playhead, whole notes
         self.meters = [(0.0, (4, 4))]   # (from whole note, time signature)
@@ -354,6 +357,25 @@ class Mock:
                     "time_signature_numerator": self.meter_at(self.whole)[0],
                     "time_signature_denominator": self.meter_at(self.whole)[1],
                     "seconds": secs_at(self.whole)}
+        if name == "get_export_defaults":
+            return {"index": -1, "folder": str(Path(self.project_file).parent), "name": Path(self.project_file).stem,
+                    "formats": ["wav"], "output_formats": ["stereo"], "encoding": "pcm", "bits_per_sample": 24,
+                    "sample_rate": 48000, "export_master_channel": True, "mode": "foreground",
+                    "extend_for_tails": True, "track_handles": [], "ranges": [{"name": "", "start": 0, "end": 60.0}]}
+        if name == "get_export_status":
+            left = self.export_left
+            if left:
+                self.export_left -= 1
+            return {"running": bool(left), "stage": "rendering" if left else "idle",
+                    "progress": 0.5 if left else 0, "pass_index": 0, "pass_count": 1 if left else 0}
+        if name == "run_export":
+            if self.export_left:
+                raise RuntimeError("An export is already running")
+            if not str(a.get("name") or "").strip():
+                raise ValueError("name must not be empty")
+            self.exports.append(dict(a))
+            self.export_left = 2
+            return None
         if name == "search_commands":
             words = str(a.get("query", "")).lower().split()
             return sorted(c for c in COMMANDS if all(w in c.lower() for w in words))

@@ -222,6 +222,51 @@ def at_secs(note, cue_start):
 
 
 # the link ------------------------------------------------------------------------------------------
+def cue_ranges(call):
+    """(ranges, only cue): the cue range markers in the open project [(start, end whole notes, cue
+    number, title)], on Cue/Cues tracks if there are any, else every range marker named like a cue;
+    and the cue a cue project (.kproj or its folder named after one cue) is about, or None."""
+    markers = [m for m in (call("get_markers") or []) if isinstance(m, dict)]
+    cue_tracks = {t.get("handle") for t in ScoringLink._tracks(call)
+                  if str(t.get("name") or "").strip().lower() in CUE_TRACKS}
+    out = []
+    for m in markers:
+        s, e = m.get("start_time") or 0, m.get("end_time") or 0
+        n = cue_number(m.get("title"))
+        if n and e > s and (not cue_tracks or m.get("track_handle") in cue_tracks):
+            out.append((float(s), float(e), n, str(m.get("title") or "")))
+    out.sort()
+    try:
+        file = str(ScoringLink.active(call).get("file_name") or "")
+    except Exception:
+        file = ""
+    only = (cue_number(Path(file).stem) or cue_number(Path(file).parent.name)) if file else None
+    return out, only, file
+
+
+def cue_to_export(ranges, only, whole, preroll=PREROLL):
+    """The cue range an Export cue tap means: a cue project's own cue, else the cue whose music is
+    under the playhead (a later cue's count-in over an earlier cue's end goes to the earlier one),
+    else the one the playhead is in, else the only cue marker there is."""
+    if only:
+        mine = [r for r in ranges if r[2] == only]
+        if mine:
+            return mine[0]
+    if whole is not None:
+        hits = [r for r in ranges if r[0] - EPS <= whole < r[1]]
+        playing = [r for r in hits if music_start(r[0], r[1], preroll) - EPS <= whole]
+        if playing:
+            return max(playing, key=lambda r: r[0])
+        if hits:
+            return min(hits, key=lambda r: r[0])
+    return ranges[0] if len(ranges) == 1 else None
+
+
+def file_name(title) -> str:
+    """A marker title as a file name: no path separators or characters macOS Finder refuses."""
+    return re.sub(r"[/:\\]+", "-", str(title or "")).strip(" .") or "Cue"
+
+
 class ScoringLink:
     """Talks to DS Scoring for the iPad surface.
 
@@ -538,27 +583,11 @@ class ScoringLink:
 
     # the cue under the playhead -----------------------------------------------------------------------
     def read_ranges(self, call):
-        """The cue range markers in the open project: on Cue/Cues tracks if there are any, else every
-        range marker named like a cue."""
-        markers = [m for m in (call("get_markers") or []) if isinstance(m, dict)]
-        cue_tracks = {t["handle"] for t in self._tracks(call) if str(t.get("name") or "").strip().lower() in CUE_TRACKS}
-        out = []
-        for m in markers:
-            s, e = m.get("start_time") or 0, m.get("end_time") or 0
-            n = cue_number(m.get("title"))
-            if n and e > s and (not cue_tracks or m.get("track_handle") in cue_tracks):
-                out.append((float(s), float(e), n, str(m.get("title") or "")))
-        out.sort()
-        # a cue project (named after one cue) shows that cue's notes wherever the playhead is: it
-        # usually sits in the bars before the cue
-        only = None
-        try:
-            file = self.active(call).get("file_name") or ""
-            if file:
-                self.file = file
-            only = (cue_number(Path(file).stem) or cue_number(Path(file).parent.name)) if file else None
-        except Exception:
-            pass
+        """The cue range markers in the open project (cue_ranges). A cue project (named after one cue)
+        shows that cue's notes wherever the playhead is: it usually sits in the bars before the cue."""
+        out, only, file = cue_ranges(call)
+        if file:
+            self.file = file
         with self.lock:
             self.ranges = out
             self.only_cue = only

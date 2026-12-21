@@ -550,6 +550,12 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
     episode comes from an EPxx folder, or is picked on the iPad
   - Open director notes (Delivery view) go on a "Director" marker track at their time in the
     cue. Resolved later → the marker is taken away, unless it was renamed
+  - **Export cue** button: exports one cue with Eclectic's own Export settings (folder, formats,
+    stems, tails as last set in its Export window), the range = the cue marker, the file named after
+    the marker ("1m01 Opening V1.1 01.00.00.00"; `/` and `:` become `-`). Which cue: a cue
+    project's own; else the one whose music is under the playhead (a count-in over the previous
+    cue's end still exports the previous cue); else the only cue marker. Progress and the result
+    show on the iPad; one export at a time. Existing files are overwritten (Eclectic's API does)
   - **Set timecode** button: opens Eclectic's Set Project Timecode at Playhead (else plain Set
     Project Timecode) so you type the burn-in of the frame you're on; Eclectic works out bar 1.
     The API can open the window but not type into it, or read the timecode back

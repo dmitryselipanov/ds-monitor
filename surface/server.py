@@ -105,6 +105,8 @@ class Hub:
         self._follow = threading.Event()
         self.push_import = push_import  # (slim XML text, info) → project id: DS Monitor's pending_imports push
         self.scoring = {"busy": False, "last": None, "sent_saves": None}
+        self.export = {"busy": False, "name": None, "progress": 0.0, "last": None}
+        self.export_poll = 0.5          # seconds between export progress reads
         self.eclectic = eclectic
         self.page_dirs = tuple(page_dirs)
         self.log = log
@@ -204,7 +206,7 @@ class Hub:
                                        "last": self.snaps.last.get(it["id"])}
             return {"page": P.public(page), "front": {"app": self.front["app"], "title": self.front["title"]},
                     "pinned": self.pinned, "eclectic": ecl, "binds": binds, "values": values, "snaps": snaps,
-                    "scoring": dict(self.scoring),
+                    "scoring": dict(self.scoring), "export": dict(self.export),
                     "link": self.link.snapshot() if self.link is not None else None,
                     "pages": sorted(({"id": p["id"], "name": p["name"]} for p in self.pages.values()),
                                     key=lambda p: p["name"].lower())}
@@ -466,6 +468,8 @@ class Hub:
     def _scoring_op(self, ecl, op, req) -> str:
         if op in ("markers", "settings", "notes"):
             return self._link_op(ecl, op, req)
+        if op == "export":
+            return self._export_cue(ecl)
         if op == "timecode":
             name = timecode_command(ecl.call)
             if not name:
@@ -483,6 +487,58 @@ class Hub:
         self.broadcast()
         threading.Thread(target=self._send, args=(ecl,), name="surface-scoring", daemon=True).start()
         return "sending"
+
+    def _export_cue(self, ecl) -> str:
+        """Export the cue under the playhead (a cue project: its cue) with Eclectic's own export
+        settings, as one file named after its cue marker ("1m01 Opening V1.1 01.00.00.00")."""
+        from .scoring_link import cue_ranges, cue_to_export, file_name, bars_whole, parse_meter, PREROLL_BARS
+        call = ecl.call
+        with self.lock:
+            if self.export["busy"]:
+                raise RuntimeError("already exporting")
+        if (call("get_export_status") or {}).get("running"):
+            raise RuntimeError("Eclectic is already exporting")
+        ranges, only, file = cue_ranges(call)
+        with self.lock:
+            whole = ((self.ecl_state or {}).get("transport") or {}).get("whole")
+        st = self.link.settings(file) if self.link is not None and file else {}
+        meter = parse_meter(st.get("meter")) or parse_meter(st.get("meter_read")) or (4, 4)
+        r = cue_to_export(ranges, only, whole, bars_whole(PREROLL_BARS, meter))
+        if r is None:
+            raise RuntimeError("no cue marker here: put the playhead in one, or tap Cue markers"
+                               if ranges else "no cue markers in this project: tap Cue markers")
+        spec = {k: v for k, v in (call("get_export_defaults") or {}).items() if k != "index"}
+        if not spec.get("folder"):
+            spec.pop("folder", None)
+        start = float(call("musical_time_to_seconds", {"bars": r[0]}) or 0)
+        end = float(call("musical_time_to_seconds", {"bars": r[1]}) or 0)
+        name = file_name(r[3])
+        spec.update(name=name, ranges=[{"name": "", "start": start, "end": end}])
+        call("run_export", spec)
+        with self.lock:
+            self.export = {"busy": True, "name": name, "progress": 0.0, "last": self.export.get("last")}
+        self.broadcast()
+        threading.Thread(target=self._export_wait, args=(ecl, name), name="surface-export", daemon=True).start()
+        return "exporting " + name
+
+    def _export_wait(self, ecl, name, limit=3600):
+        last, end, every = {"name": name}, time.time() + limit, self.export_poll
+        try:
+            while time.time() < end:
+                time.sleep(every)
+                st = ecl.call("get_export_status") or {}
+                if not st.get("running"):
+                    break
+                n, i = st.get("pass_count") or 1, st.get("pass_index") or 0
+                with self.lock:
+                    self.export["progress"] = min(1.0, (i + float(st.get("progress") or 0)) / max(1, n))
+                self.broadcast()
+        except Exception as e:
+            last["error"] = str(e)
+        last["at"] = time.strftime("%H:%M")
+        with self.lock:
+            self.export = {"busy": False, "name": None, "progress": 0.0, "last": last}
+        self.broadcast()
 
     def _send(self, ecl):
         from . import scoring_export

@@ -326,6 +326,47 @@ class Live(unittest.TestCase):
         self.assertTrue(wait(lambda: hub.snapshot()["link"]["cue"]["notes"]))
         self.assertEqual(hub.snapshot()["link"]["cue"]["cue"], "1m02")
 
+    def test_export_cue(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        mock = mock_eclectic.Mock()
+        mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/Reel 1.kproj"
+        msrv = mock_eclectic.make_server(mock, port=0)
+        threading.Thread(target=msrv.serve_forever, daemon=True).start()
+        self.addCleanup(msrv.shutdown)
+        ecl = Eclectic(port=msrv.server_address[1])
+        hub = S.Hub(actions.Runner(eclectic=ecl), ecl, page_dirs=(tmp.name,),
+                    snaps=Snaps.Store(Path(tmp.name, "s.json")))
+        mock.markers[0]["title"] = "1m01 Opening V1.1 01.00.00.00"
+        # playhead in 1m01's music (bars 1–8 of it, music from bar 5): that cue, named after its marker
+        hub.set_eclectic({"connected": True, "transport": {"whole": 5.0}})
+        hub.export_poll = 0.01
+        self.assertEqual(hub.act({"block": "eclectic.scoring", "op": "export"}), "exporting 1m01 Opening V1.1 01.00.00.00")
+        req = mock.exports[-1]
+        self.assertEqual(req["name"], "1m01 Opening V1.1 01.00.00.00")
+        self.assertEqual(req["ranges"], [{"name": "", "start": 0.0, "end": 16.0}])
+        self.assertEqual((req["formats"], req["bits_per_sample"], req["extend_for_tails"]), (["wav"], 24, True))
+        self.assertNotIn("index", req)
+        with self.assertRaises(RuntimeError):
+            hub.act({"block": "eclectic.scoring", "op": "export"})          # one at a time
+        self.assertTrue(wait(lambda: not hub.snapshot()["export"]["busy"]))
+        self.assertEqual(hub.snapshot()["export"]["last"]["name"], "1m01 Opening V1.1 01.00.00.00")
+        # 1m02's count-in over 1m01's end is still 1m01; past it, 1m02 (90 BPM after 16 s)
+        hub.set_eclectic({"connected": True, "transport": {"whole": 9.0}})
+        hub.act({"block": "eclectic.scoring", "op": "export"})
+        self.assertEqual(mock.exports[-1]["name"], "1m02 The Glass")
+        self.assertTrue(wait(lambda: not hub.snapshot()["export"]["busy"]))
+        # nowhere near a cue
+        hub.set_eclectic({"connected": True, "transport": {"whole": 40.0}})
+        with self.assertRaises(RuntimeError) as e:
+            hub.act({"block": "eclectic.scoring", "op": "export"})
+        self.assertIn("playhead", str(e.exception))
+        # a cue project exports its own cue wherever the playhead is
+        mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m02 The Glass/1m02 The Glass.kproj"
+        hub.act({"block": "eclectic.scoring", "op": "export"})
+        self.assertEqual(mock.exports[-1]["name"], "1m02 The Glass")
+        self.assertEqual(L.file_name("1m03 A/B: Twins"), "1m03 A-B- Twins")
+
     def test_set_timecode_opens_eclectics_window(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
