@@ -449,3 +449,4 @@ body.editing .block > * { pointer-events: none; }
 .nt .txt { font-size: 15px; line-height: 1.4; color: var(--tx); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .nt.done { opacity: .5; }
 .nt.done .txt { text-decoration: line-through; text-decoration-color: var(--tx4); }
+.scoring .where .warn { color: var(--amb); }

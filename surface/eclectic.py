@@ -32,6 +32,7 @@ EVENTS = [
     "transportCycleChanged", "transportBarChanged", "transportSeeked", "tempoChanged",
     "projectOpened", "projectClosed", "projectSaved",
     "markerCreated", "markerDeleted", "markerChanged",       # the cue under the playhead (scoring_link)
+    "timeSignatureChanged",                                  # the count-in's is read again
     "selectedNotesChanged", "selectedAudioRegionsChanged", "focusedEditorChanged",
     "pluginParameterChanged", "automationParameterValueChanged",
     # the template's tree and tags (library.py)
@@ -127,8 +128,9 @@ def empty_state() -> dict:
             "saves": 0,                # saves since the project was opened (Send to DS Scoring)
             "markers_rev": 0,          # bumps when markers change: the cue ranges are read again
             "project_rev": 0,          # bumps when a project opens or closes
+            "meter_rev": 0,            # bumps when a time signature is added or edited
             "transport": {"playing": False, "recording": False, "cycle": False,
-                          "position": "", "tempo": None, "whole": None}}
+                          "position": "", "tempo": None, "whole": None, "ts": None}}
 
 
 class Eclectic:
@@ -370,7 +372,9 @@ class Eclectic:
             self.state["transport"] = {
                 "playing": bool(t.get("is_playing")), "recording": bool(t.get("is_recording")),
                 "cycle": bool(t.get("cycle_enabled")), "position": t.get("position_text", ""),
-                "tempo": t.get("tempo"), "whole": t.get("musical_time")}
+                "tempo": t.get("tempo"), "whole": t.get("musical_time"),
+                "ts": [t.get("time_signature_numerator"), t.get("time_signature_denominator")]
+                if t.get("time_signature_numerator") else None}
         if notify:
             self._changed()
 
@@ -455,6 +459,11 @@ class Eclectic:
             with self._lock:
                 saves = self.state.get("saves", 0) + 1
             self._set(saves=saves)
+            return
+        if name == "timeSignatureChanged":
+            with self._lock:
+                rev = self.state.get("meter_rev", 0) + 1
+            self._set(meter_rev=rev)
             return
         if name.startswith("marker"):
             with self._lock:

@@ -211,6 +211,52 @@ class Markers(unittest.TestCase):
         self.link.follow(self.call, dict(st, transport={"whole": 30.0}))
         self.assertEqual(self.link.snapshot()["cue"]["cue"], "1m02")
 
+    def test_count_in_in_3_4_is_read_at_bar_1(self):
+        self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m03 New.kproj"
+        self.mock.meters = [(0.0, (3, 4)), (3.0, (5, 8))]       # the cue changes meter at bar 5
+        self.mock.seek(7.0)                                       # playhead somewhere in the cue, stopped
+        out = self.link.bring_in(self.call)
+        self.assertEqual((out["meter"], out["meter_how"]), ("3/4", "read"))
+        self.assertEqual(self.mock.whole, 0.0)                    # it jumped to the start to look
+        # 4 bars of 3/4 = 3 whole notes = 6 s at 120: In 01:00:30:00 sits at bar 5
+        self.assertEqual(out["start_tc"], "01:00:24:00")
+        self.assertEqual(self.cue_markers()["1m03 New"], (0.0, mock_eclectic.whole_at(11.0)))
+        self.mock.seek(7.0)
+        self.link.bring_in(self.call)
+        self.assertEqual(self.mock.whole, 7.0)                    # known now: no second jump
+
+    def test_count_in_7_8_through_a_tempo_change(self):
+        self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m03 New.kproj"
+        self.mock.meters = [(0.0, (7, 8))]
+        self.sheet["cues"][2] = dict(self.sheet["cues"][2], in_tc="01:00:40:00")
+        out = self.link.bring_in(self.call)
+        # 4 bars of 7/8 = 3.5 whole notes, all at 120 here = 7 s
+        self.assertEqual((out["meter"], out["start_tc"]), ("7/8", "01:00:33:00"))
+        self.assertEqual(self.cue_markers()["1m03 New"][0], 0.0)
+
+    def test_count_in_while_playing_or_set(self):
+        self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m03 New.kproj"
+        self.mock.meters = [(0.0, (3, 4))]
+        self.mock.playing = True
+        self.mock.seek(7.0)
+        out = self.link.bring_in(self.call)
+        self.assertEqual(out["meter_how"], "assumed")             # never jumps while playing
+        self.assertEqual(self.mock.whole, 7.0)
+        self.link.set_setting(self.mock.project_file, meter="3/4")
+        out = self.link.bring_in(self.call)
+        self.assertEqual((out["meter"], out["meter_how"], out["start_tc"]), ("3/4", "set", "01:00:24:00"))
+
+    def test_count_in_seen_while_working_and_forgotten_on_a_change(self):
+        f = self.mock.project_file
+        st = {"connected": True, "markers_rev": 0, "project_rev": 0, "meter_rev": 0,
+              "transport": {"whole": 0.4, "ts": [6, 8]}}
+        self.link.follow(self.call, st)
+        self.assertEqual(self.link.settings(f)["meter_read"], "6/8")
+        self.link.follow(self.call, dict(st, transport={"whole": 9.0, "ts": [4, 4]}))   # later bars say nothing
+        self.assertEqual(self.link.settings(f)["meter_read"], "6/8")
+        self.link.follow(self.call, dict(st, meter_rev=1, transport={"whole": 9.0, "ts": [4, 4]}))
+        self.assertNotIn("meter_read", self.link.settings(f))
+
     def test_the_cue_whose_music_plays(self):
         self.link.bring_in(self.call)                 # 1m01 0–8 (music from 4), 1m02 4–12 (music from 8)
         self.link.read_ranges(self.call)
@@ -260,7 +306,8 @@ class Live(unittest.TestCase):
         self.assertEqual(snap["settings"]["start_tc"], "01:00:00:00")
         self.assertEqual(hub.act({"block": "eclectic.scoring", "op": "settings", "start_tc": "00:59:58:00",
                                   "episode": "3"}), "saved")
-        self.assertEqual(hub.snapshot()["link"]["settings"], {"start_tc": "00:59:58:00", "start_how": "set", "episode": 3})
+        self.assertEqual({k: v for k, v in hub.snapshot()["link"]["settings"].items() if k != "meter_read"},
+                         {"start_tc": "00:59:58:00", "start_how": "set", "episode": 3})
         with self.assertRaises(ValueError):
             hub.act({"block": "eclectic.scoring", "op": "settings", "start_tc": "soon"})
         hub.act({"block": "eclectic.scoring", "op": "settings", "start_tc": "00:59:58", "cue_bar": "9"})

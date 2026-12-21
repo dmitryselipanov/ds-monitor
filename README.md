@@ -535,8 +535,12 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
     so every export starts there and its file-name timecode is bar 1's) to Out (or In + duration).
     Send to DS Scoring and the notes panel take the music as starting 4 bars into the marker (a
     marker no longer than 4 bars is taken whole). Seconds ↔ bars always go through Eclectic's own
-    tempo map, so tempo changes in the first bars count; the 4 bars are counted as 4/4 (the API
-    has no time signatures). A marker
+    tempo map, so tempo changes in the first bars count. The 4 bars follow the count-in's time
+    signature: the API has no time-signature reader, but the transport reports the one at the
+    playhead, so it's read whenever the playhead is in bar 1, or, when not known yet, by jumping
+    the stopped playhead to the start as Cue markers runs. It can be set on the iPad; a time
+    signature edit in Eclectic makes it read again. While playing and unknown it's taken as 4/4
+    and the iPad says so. A marker
     already there for the cue is moved/renamed; nothing else is touched or deleted. Omitted cues
     and cues without an In TC are skipped. A `.kproj` named after a cue takes only that cue
   - Eclectic has no timecode offset, so where the project starts is: what was set on the iPad

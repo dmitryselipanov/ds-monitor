@@ -468,7 +468,13 @@ class Hub:
         from . import scoring_export
         saves = (ecl.snapshot() or {}).get("saves")
         try:
-            info = scoring_export.send(ecl.host, ecl.port, self.push_import, self.log)
+            preroll = None
+            if self.link is not None:
+                def preroll(call):
+                    file = (self.link.active(call) or {}).get("file_name") or ""
+                    from .scoring_link import PREROLL_BARS, bars_whole
+                    return bars_whole(PREROLL_BARS, self.link.meter(call, file)[0]) if file else 4.0
+            info = scoring_export.send(ecl.host, ecl.port, self.push_import, self.log, preroll)
             last = {k: info.get(k) for k in ("project", "cues", "tracks", "notes", "audio_regions")}
             last["matched"] = bool(info.get("project_id"))
         except Exception as e:
@@ -514,6 +520,12 @@ class Hub:
                 if bar and (not bar.isdigit() or not 1 <= int(bar) <= 999):
                     raise ValueError("bar number")
                 kw["cue_bar"] = int(bar) if bar and int(bar) != 5 else None
+            if "meter" in req:
+                from .scoring_link import parse_meter
+                m = str(req.get("meter") or "").strip()
+                if m and not parse_meter(m):
+                    raise ValueError("time signature like 3/4")
+                kw["meter"] = m.replace(" ", "") or None
             link.set_setting(file, **kw)
             self.broadcast()
             return "saved"

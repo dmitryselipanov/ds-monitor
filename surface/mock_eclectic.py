@@ -111,6 +111,7 @@ class Mock:
         self.markers = [dict(m) for m in MARKERS]
         self.order = list(ORDER)
         self.whole = 0.0           # playhead, whole notes
+        self.meters = [(0.0, (4, 4))]   # (from whole note, time signature)
         self.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m01 Opening.kproj"
 
     # events -----------------------------------------------------------------------------------
@@ -125,6 +126,9 @@ class Mock:
                     conn.send_json(frame)
                 except OSError:
                     pass
+
+    def meter_at(self, whole):
+        return [m for at, m in self.meters if at <= whole + 1e-9][-1]
 
     def seek(self, whole):
         self.whole = float(whole)
@@ -347,6 +351,8 @@ class Mock:
             return {"bar": self.bar, "beat": 1, "sixteenth": 1, "tick": 0,
                     "position_text": f"{self.bar}.1.1.00", "tempo": 120, "is_playing": self.playing,
                     "is_recording": False, "cycle_enabled": self.cycle, "musical_time": self.whole,
+                    "time_signature_numerator": self.meter_at(self.whole)[0],
+                    "time_signature_denominator": self.meter_at(self.whole)[1],
                     "seconds": secs_at(self.whole)}
         if name == "search_commands":
             words = str(a.get("query", "")).lower().split()
@@ -359,7 +365,9 @@ class Mock:
             elif cmd == "Toggle Cycle":
                 self.cycle = not self.cycle
                 self.emit("transportCycleChanged", enabled=self.cycle)
-            elif cmd not in ("Undo", "Redo", "Save", "Go To Start"):
+            elif cmd == "Go To Start":
+                self.seek(0.0)
+            elif cmd not in ("Undo", "Redo", "Save"):
                 raise KeyError(f"unknown command {cmd!r}")
             return None
         raise KeyError(f"unknown function {name!r}")
