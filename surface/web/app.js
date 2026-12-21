@@ -236,6 +236,7 @@ const ICONS = {
   chev: '<path d="M3 9l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
   bolt: '<path d="M8.5 1.5L3.5 9h4l-1 5.5 5-7.5h-4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
   check: '<path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  clock: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.5V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
   flag: '<path d="M4 14.5V2M4 2.5h7.5l-1.6 2.75 1.6 2.75H4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>',
   redo: '<path d="M13 8a5 5 0 1 1-1.5-3.55M13 2.5v2.5h-2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
 };
@@ -1144,6 +1145,10 @@ function buildScoring(b, E) {
     mk.append(icon('flag', 15), el('span', '', L.busy ? 'Placing' : 'Cue markers'));
     box.appendChild(mk);
   }
+  const tcb = tapEl('button', 'send', () => act({block: 'eclectic.scoring', op: 'timecode'}, tcb));
+  tcb.title = "Opens Eclectic's Set Project Timecode at Playhead: type the burn-in of the frame you're on";
+  tcb.append(icon('clock', 15), el('span', '', 'Set timecode'));
+  box.appendChild(tcb);
   const go = tapEl('button', 'send' + (sc.busy ? ' busy' : '') + (stale ? ' due' : ''), () => { if (!sc.busy) act({block: 'eclectic.scoring', op: 'send'}, go); });
   go.append(icon('bolt', 15), el('span', '', sc.busy ? 'Sending' : 'Send to DS Scoring'));
   box.appendChild(go);

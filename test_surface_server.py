@@ -180,7 +180,7 @@ class Surface(unittest.TestCase):
         code, out = self.post("save", {"id": "bad", "page": {"match": {"app": "x"}, "items": [{"label": "x"}]}})
         self.assertEqual(code, 400)
         self.assertIn("action", out["error"])
-        code, body = self.get("commands?q=play&k=" + KEY)
+        code, body = self.get("commands?q=play+stop&k=" + KEY)
         self.assertEqual(json.loads(body)["names"], ["Play / Stop"])
         meta = json.loads(self.get("meta?k=" + KEY)[1])
         self.assertIn("xy", meta["controls"])

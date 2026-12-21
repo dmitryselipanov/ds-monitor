@@ -80,7 +80,7 @@ def _norm(s):
     return "".join(ch for ch in s.lower() if ch.isalnum())
 
 
-COMMANDS = ["Play / Stop", "Toggle Cycle", "Undo", "Redo", "Save", "Go To Start",
+COMMANDS = ["Play / Stop", "Toggle Cycle", "Undo", "Redo", "Save", "Go To Start", "Set Project Timecode...", "Set Project Timecode at Playhead...",
             "Open Instrument Editor", "Activate/Deactivate Track"]
 
 
@@ -367,6 +367,8 @@ class Mock:
                 self.emit("transportCycleChanged", enabled=self.cycle)
             elif cmd == "Go To Start":
                 self.seek(0.0)
+            elif cmd.startswith("Set Project Timecode"):
+                self.opened = cmd
             elif cmd not in ("Undo", "Redo", "Save"):
                 raise KeyError(f"unknown command {cmd!r}")
             return None

@@ -44,6 +44,20 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 TRANSPORT_OPS = {"play": "Play / Stop"}
 
 
+def timecode_command(call):
+    """Eclectic's Set Project Timecode window, from its command search: "at Playhead" (type the
+    burn-in of the frame you're on, bar 1 is worked out) when there is one, else the plain one
+    (the timecode at bar 1). The API can open it but can't type the timecode."""
+    found = call("search_commands", {"query": "Set Project Timecode"}) or []
+    names = [f if isinstance(f, str) else (f or {}).get("name") for f in found]
+    names = [n for n in names if n and "project timecode" in n.lower()]
+    for want in ("set project timecode at playhead", "set project timecode"):
+        for n in names:
+            if n.lower().rstrip(". \u2026") == want:
+                return n
+    return names[0] if names else None
+
+
 def load_key(path: Path = KEY_FILE) -> str:
     try:
         key = path.read_text().strip()
@@ -452,6 +466,12 @@ class Hub:
     def _scoring_op(self, ecl, op, req) -> str:
         if op in ("markers", "settings", "notes"):
             return self._link_op(ecl, op, req)
+        if op == "timecode":
+            name = timecode_command(ecl.call)
+            if not name:
+                raise RuntimeError("Eclectic has no Set Project Timecode command")
+            ecl.call("run_command", {"name": name})
+            return "opened " + name
         if op != "send":
             raise ValueError("unknown DS Scoring op")
         if self.push_import is None:

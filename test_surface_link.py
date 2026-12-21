@@ -326,6 +326,23 @@ class Live(unittest.TestCase):
         self.assertTrue(wait(lambda: hub.snapshot()["link"]["cue"]["notes"]))
         self.assertEqual(hub.snapshot()["link"]["cue"]["cue"], "1m02")
 
+    def test_set_timecode_opens_eclectics_window(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        mock = mock_eclectic.Mock()
+        msrv = mock_eclectic.make_server(mock, port=0)
+        threading.Thread(target=msrv.serve_forever, daemon=True).start()
+        self.addCleanup(msrv.shutdown)
+        ecl = Eclectic(port=msrv.server_address[1])
+        hub = S.Hub(actions.Runner(eclectic=ecl), ecl, page_dirs=(tmp.name,),
+                    snaps=Snaps.Store(Path(tmp.name, "s.json")))          # works without DS Monitor too
+        self.assertEqual(hub.act({"block": "eclectic.scoring", "op": "timecode"}),
+                         "opened Set Project Timecode at Playhead...")
+        self.assertEqual(mock.opened, "Set Project Timecode at Playhead...")
+        only_plain = lambda n, a=None: (["Set Project Timecode..."] if n == "search_commands" else None)
+        self.assertEqual(S.timecode_command(only_plain), "Set Project Timecode...")
+        self.assertIsNone(S.timecode_command(lambda n, a=None: [{"name": "Undo"}]))
+
     def test_without_ds_monitor(self):
         hub = S.Hub(actions.Runner(), Eclectic(port=1), page_dirs=())
         with self.assertRaises(RuntimeError):

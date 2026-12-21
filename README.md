@@ -550,6 +550,9 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
     episode comes from an EPxx folder, or is picked on the iPad
   - Open director notes (Delivery view) go on a "Director" marker track at their time in the
     cue. Resolved later → the marker is taken away, unless it was renamed
+  - **Set timecode** button: opens Eclectic's Set Project Timecode at Playhead (else plain Set
+    Project Timecode) so you type the burn-in of the frame you're on; Eclectic works out bar 1.
+    The API can open the window but not type into it, or read the timecode back
   - **Notes** panel: the notes and tasks on the cue under the playhead (director, orchestration,
     mix, notes), read again every 30 s or on refresh. Read-only
   - Settings: `~/Library/Application Support/ds-monitor/surface/scoring-link.json`
