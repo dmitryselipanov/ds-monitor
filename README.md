@@ -587,14 +587,17 @@ python3 -m eclectic_test cpr "/path/to/a/project.cpr"
 ```
 
 **stems** builds a small project shaped like the Cubase template, from test signals it writes
-itself: track → section DRY (folder) → SUM; HALL/ROOM sends → section RVB → SUM; SUM → family
-ALL → `00_2MIX` (sections 07a strings, 02b brass, 03a drums driven +12 dB). Then it exports in
+itself. As in Cubase, the track list is by library (folders SSS, SCS, JXL BRASS, SF PERC,
+DMG 2 that don't submix) and the buses are by role, split by register and long/short:
+track → role DRY aux → SUM; HALL/ROOM sends → role RVB → SUM; SUM → family ALL → `00_2MIX`
+(roles 07b STR HIGH LONGS, 07d STR SHORTS, 02e BRS SHORTS, 03a BASS DRUMS driven +12 dB;
+one SSS folder feeds two roles). Then it exports in
 four set-ups and null-tests the files:
 
 | Set-up | Question |
 |---|---|
 | clean | Do section DRY + RVB stems add up to the mix? Unity gain, fader, sample-accurate start |
-| Glue Compressor on 03a DRY | Is a kick stem shaped by the drum bus compressor? Does a folder stem include the folder's inserts? |
+| Glue Compressor on the 03a DRY aux | Is a kick stem shaped by the drum bus compressor? Does a bus stem include the bus's inserts? |
 | Limiter on `00_2MIX` | Do section stems still add up? Is the mix shifted (latency compensation)? |
 | Limiter on the master | True stems off vs on |
 

@@ -57,14 +57,23 @@ class BenchTest(unittest.TestCase):
     def test_builds_the_template_chain(self):
         t = {v["name"]: v for v in self.fake.tracks.values()}
         route = {v["route"]: v["name"] for v in self.fake.tracks.values() if v["route"]}
-        self.assertEqual(route[t["SSS Vlns I Legato"]["out"]], "07a_STR MELODY DRY")
-        self.assertEqual(route[t["07a_STR MELODY DRY"]["out"]], "07a_STR MELODY SUM")
-        self.assertEqual(route[t["07a_STR MELODY HALL"]["out"]], "07a_STR MELODY RVB")
-        self.assertEqual(route[t["07a_STR MELODY RVB"]["out"]], "07a_STR MELODY SUM")
-        self.assertEqual(route[t["07a_STR MELODY SUM"]["out"]], "07_STR ALL")
+        handle = {v["name"]: h for h, v in self.fake.tracks.items()}
+        # one library folder, two roles: the folder doesn't submix, the role buses do
+        self.assertEqual(t["SSS Vlns I Sus"]["parent"], handle["SSS"])
+        self.assertEqual(t["SSS Vlns I Spicc"]["parent"], handle["SSS"])
+        self.assertEqual(route[t["SSS Vlns I Sus"]["out"]], "07b_STR HIGH LONGS DRY")
+        self.assertEqual(route[t["SSS Vlns I Spicc"]["out"]], "07d_STR SHORTS DRY")
+        self.assertEqual(t["07b_STR HIGH LONGS DRY"]["type"], "Auxiliary")
+        self.assertFalse(t["SSS"]["auto"])
+        self.assertEqual(route[t["07b_STR HIGH LONGS DRY"]["out"]], "07b_STR HIGH LONGS SUM")
+        self.assertEqual(route[t["07b_STR HIGH LONGS HALL"]["out"]], "07b_STR HIGH LONGS RVB")
+        self.assertEqual(route[t["07b_STR HIGH LONGS RVB"]["out"]], "07b_STR HIGH LONGS SUM")
+        self.assertEqual(route[t["07b_STR HIGH LONGS SUM"]["out"]], "07_STR ALL")
+        self.assertEqual(route[t["07d_STR SHORTS SUM"]["out"]], "07_STR ALL")
         self.assertEqual(route[t["07_STR ALL"]["out"]], "00_2MIX")
-        self.assertEqual({route[r] for r, _ in t["SSS Vlns I Legato"]["sends"]},
-                         {"07a_STR MELODY HALL", "07a_STR MELODY ROOM"})
+        self.assertEqual({route[r] for r, _ in t["SSS Vlns I Sus"]["sends"]},
+                         {"07b_STR HIGH LONGS HALL", "07b_STR HIGH LONGS ROOM"})
+        self.assertEqual({route[r] for r, _ in t["SSS Vlns I Spicc"]["sends"]}, {"07d_STR SHORTS ROOM"})
         self.assertEqual(t["SF Bass Drum"]["gain"], 12.0)
 
     def test_verdicts(self):

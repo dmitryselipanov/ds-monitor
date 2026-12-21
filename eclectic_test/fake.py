@@ -153,12 +153,21 @@ class FakeEclectic:
         return ch
 
     def _active(self, h):
+        """Soloed, inside a soloed folder, or feeding a soloed bus (directly or further down)."""
         if not self.follow_solo or not any(t["solo"] for t in self.tracks.values()):
             return True
-        while h:
-            if self.tracks[h]["solo"]:
+        k = h
+        while k:
+            if self.tracks[k]["solo"]:
                 return True
-            h = self.tracks[h]["parent"]
+            k = self.tracks[k]["parent"]
+        seen, r = set(), self.tracks[h]["out"]
+        while r and r not in seen and r != self.MASTER_ROUTE:
+            seen.add(r)
+            bus = self._by_route(r)
+            if self.tracks[bus]["solo"]:
+                return True
+            r = self.tracks[bus]["out"]
         return False
 
     def _render(self, h, n, tail, raw_inserts=False):
@@ -204,7 +213,9 @@ class FakeEclectic:
         for h in track_handles:
             ch = self._render(h, n, 0)
             if print_sends_into_stems:
-                auxes = {self._by_route(r) for c in self.tracks.values() if c["parent"] == h for r, _ in c["sends"]}
+                feeds = [c for c in self.tracks.values()
+                         if c["parent"] == h or (self.tracks[h]["route"] and c["out"] == self.tracks[h]["route"])]
+                auxes = {self._by_route(r) for c in feeds for r, _ in c["sends"]}
                 for aux in sorted(auxes):
                     ch = [[a + b for a, b in zip(x, y)] for x, y in zip(ch, self._render(aux, n, 0))]
             if stems_through_master_fx:

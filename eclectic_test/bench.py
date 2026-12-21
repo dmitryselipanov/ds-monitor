@@ -1,12 +1,13 @@
 """Stem and export test bench for Eclectic, driven through its HTTP API.
 
-Builds a small project shaped like Dmitry's Cubase template (track → section DRY → SUM,
-HALL/ROOM sends → section RVB → SUM, SUM → family ALL → 00_2MIX), from test signals the
+Builds a small project shaped like Dmitry's Cubase template (tracks in library folders →
+role DRY aux → SUM, HALL/ROOM sends → role RVB → SUM, SUM → family ALL → 00_2MIX; roles split
+by register and long/short), from test signals the
 bench writes itself, then exports it in several ways and checks the files:
 
   clean        no dynamics: do section DRY + RVB stems add up to the mix?
-  drum bus     Glue Compressor on 03a DRY: are single-track stems compressed by it, and do
-               folder stems include the folder's inserts?
+  drum bus     Glue Compressor on the 03a DRY aux: are single-track stems compressed by it,
+               and does the bus stem include the bus's inserts?
   2mix limiter Limiter on the 00_2MIX aux: do section stems still add up?
   master limit Limiter on the master: section stems with True stems off and on
   once         first audio block, sample timing (and latency compensation under the
@@ -29,18 +30,25 @@ NAME = "BENCH"
 EFFECTS = {"reverb": ("Reverb", "Room Reverb", "Hall"), "comp": ("Glue Compressor", "Compressor"),
            "limiter": ("Limiter",)}
 
-# The template's chain, scaled down. Gains drive the dynamics hard so their effect is obvious.
+# The template's chain, scaled down. As in Cubase, the track list is by LIBRARY (folders that
+# don't submix) and the buses are by ROLE: register and long/short (07b HIGH LONGS, 07d SHORTS …).
+# Each track outputs to its role's DRY aux and sends to the role's HALL/ROOM; those feed the
+# role's RVB; DRY and RVB feed SUM → family ALL → 00_2MIX. Drums run +12 dB to drive dynamics.
 SECTIONS = [
-    {"name": "07a_STR MELODY", "family": "07_STR ALL", "fx": ["HALL", "ROOM"], "tracks": [
-        ("SSS Vlns I Legato", lambda r, s: audio.tone(r, s, (440.0, 554.4, 659.3), 0.2), 0.0),
-        ("SSS Celli Legato", lambda r, s: audio.tone(r, s, (110.0, 164.8), 0.25), 0.0)]},
-    {"name": "02b_BRS HIGH LONGS", "family": "02_BRS ALL", "fx": ["HALL"], "tracks": [
-        ("JXL 4 Horns Sus", lambda r, s: audio.tone(r, s, (220.0, 277.2, 330.0, 440.0), 0.2), 0.0)]},
+    {"name": "07b_STR HIGH LONGS", "family": "07_STR ALL", "fx": ["HALL", "ROOM"], "tracks": [
+        ("SSS Vlns I Sus", "SSS", lambda r, s: audio.tone(r, s, (440.0, 554.4, 659.3), 0.2), 0.0),
+        ("SCS Vlas Sus", "SCS", lambda r, s: audio.tone(r, s, (293.7, 349.2), 0.2), 0.0)]},
+    {"name": "07d_STR SHORTS", "family": "07_STR ALL", "fx": ["ROOM"], "tracks": [
+        ("SSS Vlns I Spicc", "SSS", lambda r, s: audio.hits(r, s, 0.25, 0.125, 660.0, 30.0, 0.3, 0.1, 4), 0.0),
+        ("SCS Celli Spicc", "SCS", lambda r, s: audio.hits(r, s, 0.5, 0.375, 130.0, 25.0, 0.3, 0.1, 5), 0.0)]},
+    {"name": "02e_BRS SHORTS", "family": "02_BRS ALL", "fx": ["HALL"], "tracks": [
+        ("JXL 4 Horns Stacc", "JXL BRASS", lambda r, s: audio.hits(r, s, 1.0, 0.6, 220.0, 15.0, 0.4, 0.0, 6), 0.0)]},
     {"name": "03a_BASS DRUMS", "family": "03_ORCH PERC ALL", "fx": ["HALL"], "drums": True, "tracks": [
-        ("SF Bass Drum", lambda r, s: audio.hits(r, s, 0.5, 0.0, 55.0, 10.0, 0.7, 0.0, 1), 12.0),
-        ("SF Snares-Field", lambda r, s: audio.hits(r, s, 1.0, 0.25, 180.0, 18.0, 0.5, 0.7, 2), 12.0),
-        ("SF Toms", lambda r, s: audio.hits(r, s, 2.0, 0.75, 90.0, 8.0, 0.5, 0.2, 3), 12.0)]},
+        ("SF Bass Drum", "SF PERC", lambda r, s: audio.hits(r, s, 0.5, 0.0, 55.0, 10.0, 0.7, 0.0, 1), 12.0),
+        ("SF Toms", "SF PERC", lambda r, s: audio.hits(r, s, 2.0, 0.75, 90.0, 8.0, 0.5, 0.2, 3), 12.0),
+        ("D2 Cassa-BDrum", "DMG 2", lambda r, s: audio.hits(r, s, 1.0, 0.25, 70.0, 12.0, 0.5, 0.3, 2), 12.0)]},
 ]
+DRUMS = next(s for s in SECTIONS if s.get("drums"))
 CLICK, REF = "TEST Click", "TEST Ref Sine"
 MIX = "00_2MIX"
 
@@ -94,7 +102,7 @@ class Bench:
         d.mkdir(parents=True, exist_ok=True)
         files = {}
         for sec in SECTIONS:
-            for name, make, gain in sec["tracks"]:
+            for name, _lib, make, gain in sec["tracks"]:
                 files[name] = (make(self.rate, self.secs), gain)
         files[CLICK] = (audio.clicks(self.rate, self.secs), 0.0)
         files[REF] = (audio.sine(self.rate, self.secs, 1000.0, 0.1), 0.0)
@@ -143,20 +151,27 @@ class Bench:
             self._out(fam, MIX)
         for sec in SECTIONS:
             n = sec["name"]
-            self._aux(f"{n} SUM")
+            for bus in ("SUM", "RVB", "DRY"):
+                self._aux(f"{n} {bus}")
             self._out(f"{n} SUM", sec["family"])
-            self._aux(f"{n} RVB")
             self._out(f"{n} RVB", f"{n} SUM")
+            self._out(f"{n} DRY", f"{n} SUM")
             for fx in sec["fx"]:
                 self._aux(f"{n} {fx}", self.fx["reverb"])
                 self._out(f"{n} {fx}", f"{n} RVB")
-            dry = f"{n} DRY"
-            self.h[dry] = self.call("create_folder_track", {"name": dry})
-            self.call("set_folder_auto_route", {"folder_track_handle": self.h[dry], "enabled": True})
-            self._buses()
+        libraries: dict[str, list] = {}
+        for sec in SECTIONS:
+            for t in sec["tracks"]:
+                libraries.setdefault(t[1], []).append(t[0])
+        for lib, names in libraries.items():                 # library folders: no submix
+            self.h[lib] = self.call("create_folder_track", {"name": lib})
+            self.call("set_folder_auto_route", {"folder_track_handle": self.h[lib], "enabled": False})
+            self._import(names, paths, parent=self.h[lib])
+        for sec in SECTIONS:
+            n = sec["name"]
             names = [t[0] for t in sec["tracks"]]
-            self._import(names, paths, parent=self.h[dry])
-            self._out(dry, f"{n} SUM")
+            for t in names:
+                self._out(t, f"{n} DRY")
             for fx in sec["fx"]:
                 self.call("batch_create_sends", {"track_handles": [self.h[t] for t in names],
                                                  "destination_route_handle": self.route[f"{n} {fx}"]})
@@ -292,7 +307,7 @@ class Bench:
                     f"stem = source {g0:+.2f} dB, residual {res0:.1f} dB", gain_db=round(g0, 2))
         self.timing("timing", "Export starts on sample 0, clicks sample-accurate", clean[CLICK])
         self.null_sections("null_clean", "Clean mix: section stems add up", clean)
-        kick = SECTIONS[2]["tracks"][0][0]
+        kick = DRUMS["tracks"][0][0]
         gk, rk = audio.fit_gain(clean[kick].mono, self.src[kick])
         self.result("track_stem_fader", "Track stem follows its fader (+12 dB)",
                     "pass" if abs(gk - 12) < 0.1 and rk < -60 else "fail",
@@ -303,18 +318,18 @@ class Bench:
         self.clean = clean
 
         # 2. drum bus compression
-        drums = f"{SECTIONS[2]['name']} DRY"
+        drums = f"{DRUMS['name']} DRY"
         if self.add_insert("drumbus", self.h[drums], self.fx["comp"]):
-            names = [t[0] for t in SECTIONS[2]["tracks"]]
+            names = [t[0] for t in DRUMS["tracks"]]
             comp = self.export("2 drum bus comp", self.section_stems() + names)
             raw = audio.summed([[v * 10 ** (12 / 20) for v in self.src[n]] for n in names])
             r_folder = audio.residual_db([comp[drums].mono], raw)
             engaged = r_folder > -30
             self.result("drumbus_engaged", "Drum bus compressor engaged (sanity)",
                         "pass" if engaged else "fail",
-                        f"drum folder stem differs from the raw drums by {r_folder:.1f} dB"
+                        f"drum bus stem differs from the raw drums by {r_folder:.1f} dB"
                         + ("" if engaged else ": the compressor didn't act, so the next answers are inconclusive"))
-            self.result("folder_inserts", "Folder stem includes the folder's own inserts", "info",
+            self.result("bus_inserts", "A bus stem includes the bus's own inserts", "info",
                         "yes: the 03a DRY stem is compressed" if engaged else "unclear (compressor idle)")
             gk, rk = audio.fit_gain(comp[kick].mono, self.src[kick])
             processed = rk > -40
@@ -330,7 +345,7 @@ class Bench:
             self.null_sections("null_drumbus", "Drum bus compression: section stems add up", comp)
             self.remove_insert("drumbus")
         else:
-            self.result("drumbus_engaged", "Drum bus compressor", "skip", "couldn't add an insert to the folder")
+            self.result("drumbus_engaged", "Drum bus compressor", "skip", "couldn't add an insert to the drum bus")
 
         # 3. limiter on the 00_2MIX aux (not the master)
         if self.add_insert("2mix", self.h[MIX], self.fx["limiter"]):
@@ -364,7 +379,7 @@ class Bench:
         r_with = audio.residual_db([clean[dry].mono, clean[rvb].mono], ps[dry].mono)
         r_dry = audio.residual_db([clean[dry].mono], ps[dry].mono)
         self.result("print_sends", "Print sends into stems", "info",
-                    f"07a DRY stem with print sends ≈ DRY + RVB: residual {r_with:.1f} dB; vs DRY alone {r_dry:.1f} dB. "
+                    f"DRY stem with print sends ≈ DRY + RVB: residual {r_with:.1f} dB; vs DRY alone {r_dry:.1f} dB. "
                     "For section dry + reverb-only stems keep it OFF.")
 
         # solo: does the export follow it?
@@ -428,10 +443,10 @@ class Bench:
             want = {self.route[f"{sec['name']} {fx}"] for fx in sec["fx"]}
             self.result("api_sends", "API reads a track's sends", "pass" if want <= dests else "fail",
                         f"{len(dests & want)} of {len(want)} sends reported")
-            folder = self.call("get_track_routing", {"track_handle": self.h[f"{sec['name']} DRY"]}) or {}
-            ok = folder.get("output_handle") == self.route[f"{sec['name']} SUM"]
-            self.result("api_output", "API reads a bus output (folder → SUM)", "pass" if ok else "fail",
-                        f"output_handle {folder.get('output_handle')}, SUM route {self.route[sec['name'] + ' SUM']}")
+            bus = self.call("get_track_routing", {"track_handle": self.h[f"{sec['name']} DRY"]}) or {}
+            ok = bus.get("output_handle") == self.route[f"{sec['name']} SUM"]
+            self.result("api_output", "API reads a bus output (DRY → SUM)", "pass" if ok else "fail",
+                        f"output_handle {bus.get('output_handle')}, SUM route {self.route[sec['name'] + ' SUM']}")
         except Exception as e:
             self.result("api_routing", "API routing read-back", "fail", str(e))
         try:
