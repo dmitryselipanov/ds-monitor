@@ -12,7 +12,10 @@ Recorded/Sampled settings work unchanged:
   changes (a ramp becomes quarter-note steps, which the importer measures the same to within ms)
 - notes: get_notes per track; muted notes keep flag 2 as in Cubase. One part spans each track
 - audio: get_audio_regions (samples) → seconds → whole notes; muted regions (flag 32) are muted
-- each track also carries "f", its top-level folder, for DS Scoring to use later
+- each track also carries "f", its top-level folder (the section: Strings, Brass…), "tg" its tags,
+  and "l" 1/0 when a #live / #sampled tag says how it's produced
+- a note's playing technique, when it isn't the plain default, is a 5th number: 1 + its index in
+  the track's "al" list ("Pizzicato", "Con sordino", "Tremolo"…). Cubase notes have no 5th number
 
 Nothing is written to disk: the text goes straight to pending_imports.
 """
@@ -28,6 +31,25 @@ WHOLE = 4 * PPQ                 # ticks per whole note
 NOTE_MUTED = 2
 REGION_MUTED = 32
 MAX_QUARTERS = 20000            # tempo samples: well over two hours at 120
+
+
+# Eclectic's note articulation axes (see set_note_articulation); values that mean "plain" are left out
+ART_AXES = ("production", "position", "stroke", "reiteration", "pitch", "length", "stress", "onset",
+            "release", "legato")
+PLAIN = {"", "none", "auto", "normale", "ordinario", "arco", "stopped", "normal", "natural", "off"}
+LIVE_TAGS = {"live": 1, "rec": 1, "record": 1, "sampled": 0, "sample": 0, "produced": 0}
+
+
+def art_label(art) -> str:
+    """One technique name for a note, e.g. "Pizzicato", "Tremolo · Con sordino"; "" when plain."""
+    if not isinstance(art, dict):
+        return ""
+    out = [str(art[k]) for k in ART_AXES if str(art.get(k) or "").strip().lower() not in PLAIN]
+    if art.get("con_sordino"):
+        out.append("Con sordino")
+    if art.get("trill_interval"):
+        out.append("Trill")
+    return " · ".join(dict.fromkeys(out))
 
 
 class ExportError(Exception):
@@ -70,11 +92,21 @@ def build(call) -> tuple[str, dict]:
                 regions = call("get_audio_regions", {"track_handle": h}) or []
             except Exception:
                 regions = []
-        parts = []
+        parts, labels = [], []
         if notes:
-            n = sorted(([_ticks(x["start_time"]), max(0, _ticks(x["end_time"]) - _ticks(x["start_time"])),
-                         int(x.get("pitch", 0)), NOTE_MUTED if int(x.get("flags") or 0) & NOTE_MUTED else 0]
-                        for x in notes if x.get("start_time") is not None), key=lambda x: x[0])
+            n = []
+            for x in notes:
+                if x.get("start_time") is None:
+                    continue
+                row = [_ticks(x["start_time"]), max(0, _ticks(x["end_time"]) - _ticks(x["start_time"])),
+                       int(x.get("pitch", 0)), NOTE_MUTED if int(x.get("flags") or 0) & NOTE_MUTED else 0]
+                lab = art_label(x.get("articulation"))
+                if lab:
+                    if lab not in labels:
+                        labels.append(lab)
+                    row.append(labels.index(lab) + 1)
+                n.append(row)
+            n.sort(key=lambda x: x[0])
             end = max(end, max(float(x.get("end_time") or 0) for x in notes))
             parts.append({"s": 0, "l": None, "o": 0, "m": 0, "n": n})
         for r in regions:
@@ -92,6 +124,17 @@ def build(call) -> tuple[str, dict]:
         f = top_folder(h)
         if f:
             tr["f"] = f
+        if labels:
+            tr["al"] = labels
+        try:
+            tags = [str(x).lower() for x in (call("get_track_tags", {"handle": h}) or [])]
+        except Exception:
+            tags = []
+        if tags:
+            tr["tg"] = tags
+            live = [LIVE_TAGS[x] for x in tags if x in LIVE_TAGS]
+            if live:
+                tr["l"] = live[0]
         tracks.append(tr)
     end_ticks = _ticks(end) + WHOLE
     for tr in tracks:

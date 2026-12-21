@@ -88,7 +88,7 @@ class Hub:
                  log=lambda m: None, snaps: Snaps.Store | None = None, push_import=None):
         self.runner = runner
         self.push_import = push_import  # (slim XML text, info) → project id: DS Monitor's pending_imports push
-        self.scoring = {"busy": False, "last": None}
+        self.scoring = {"busy": False, "last": None, "sent_saves": None}
         self.eclectic = eclectic
         self.page_dirs = tuple(page_dirs)
         self.log = log
@@ -442,6 +442,7 @@ class Hub:
 
     def _send(self, ecl):
         from . import scoring_export
+        saves = (ecl.snapshot() or {}).get("saves")
         try:
             info = scoring_export.send(ecl.host, ecl.port, self.push_import, self.log)
             last = {k: info.get(k) for k in ("project", "cues", "tracks", "notes", "audio_regions")}
@@ -451,7 +452,8 @@ class Hub:
             last = {"error": str(e)}
         last["at"] = time.strftime("%H:%M")
         with self.lock:
-            self.scoring = {"busy": False, "last": last}
+            self.scoring = {"busy": False, "last": last,
+                            "sent_saves": saves if "error" not in last else self.scoring.get("sent_saves")}
         self.broadcast()
 
     # template pages ---------------------------------------------------------------------------

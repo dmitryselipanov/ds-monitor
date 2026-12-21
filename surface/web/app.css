@@ -410,3 +410,5 @@ body.editing .block > * { pointer-events: none; }
 .scoring .send.busy { color: var(--tx3); border-color: var(--b2); }
 .scoring .send.busy svg { animation: breathe 1s ease-in-out infinite alternate; }
 @keyframes breathe { from { opacity: .35; } to { opacity: 1; } }
+.scoring .k .stale { margin-left: 10px; color: var(--amb); }
+.scoring .send.due { border-color: rgba(255,214,10,.45); box-shadow: inset 0 -2px 0 var(--amb); }

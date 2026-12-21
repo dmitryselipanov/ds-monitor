@@ -47,7 +47,7 @@ ORDER = [(100, 0, 0), (3, 1, 100), (6, 1, 100), (7, 1, 100), (8, 1, 100), (9, 1,
          (101, 0, 0), (4, 1, 101), (10, 1, 101), (103, 1, 101), (11, 2, 103),
          (102, 0, 0), (5, 1, 102), (12, 1, 102), (13, 1, 102), (200, 0, 0)]
 TAGS = {3: ["strings", "high"], 6: ["strings", "high"], 7: ["strings"], 8: ["strings", "low"],
-        9: ["strings", "low"], 4: ["brass"], 10: ["brass"], 11: ["brass", "low"], 5: ["synth"], 12: ["synth"]}
+        9: ["strings", "low"], 4: ["brass"], 10: ["brass"], 11: ["brass", "low"], 5: ["synth"], 12: ["synth"], 13: ["live"]}
 PRESETS = [("Strings", 0, True), ("Warm Strings", 1, False), ("Bright Strings", 1, False),
            ("Synth", 0, True), ("Soft Pad", 1, False)]
 EFFECTS = ["Gain", "Compressor", "Reverb", "Pro-Q 4", "Pro-C 2", "Valhalla Room", "Pro-L 2", "Saturator"]
@@ -60,6 +60,10 @@ MARKERS = [{"handle": 1, "track_handle": 200, "title": "1m01 Opening", "start_ti
 NOTES = {3: [(0.0, 2.0, 67, 0), (2.0, 4.0, 69, 0), (9.0, 10.0, 72, 0), (10.0, 11.0, 74, 2)],
          8: [(8.0, 12.0, 48, 0)],
          5: [(0.0, 8.0, 60, 0)]}
+PLAIN_ART = {"production": "Arco", "position": "Ordinario", "stroke": "Normale", "reiteration": "None",
+             "pitch": "Stopped", "length": "Auto", "stress": "None", "onset": "None", "release": "None",
+             "legato": "Auto", "con_sordino": False, "tie_to_next": False, "trill_interval": 0}
+ARTS = {(3, 1): {"con_sordino": True}, (3, 2): {"reiteration": "Tremolo"}, (8, 0): {"production": "Pizzicato"}}
 REGIONS = {13: [(16.0, 8.0, 0), (30.0, 2.0, 32)]}     # seconds: start, length, flags
 SAMPLE_RATE = 48000
 
@@ -188,7 +192,8 @@ class Mock:
         if name == "get_notes":
             hs = [a["track_handle"]] if "track_handle" in a else list(NOTES)
             return [{"handle": h * 100 + i, "track_handle": h, "start_time": s0, "end_time": e0, "pitch": p0,
-                     "velocity": 0.8, "flags": f0} for h in hs for i, (s0, e0, p0, f0) in enumerate(NOTES.get(h, []))]
+                     "velocity": 0.8, "flags": f0, "articulation": dict(PLAIN_ART, **ARTS.get((h, i), {}))}
+                    for h in hs for i, (s0, e0, p0, f0) in enumerate(NOTES.get(h, []))]
         if name == "get_audio_regions":
             tr = t("track_handle")
             if tr["type"] != "Audio":

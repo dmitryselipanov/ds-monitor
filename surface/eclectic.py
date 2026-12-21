@@ -30,7 +30,7 @@ EVENTS = [
     "insertEffect*", "effectChainAdded", "effectChainRemoved",
     "transportStarted", "transportStopped", "transportRecordStarted", "transportRecordStopped",
     "transportCycleChanged", "transportBarChanged", "transportSeeked", "tempoChanged",
-    "projectOpened", "projectClosed",
+    "projectOpened", "projectClosed", "projectSaved",
     "selectedNotesChanged", "selectedAudioRegionsChanged", "focusedEditorChanged",
     "pluginParameterChanged", "automationParameterValueChanged",
     # the template's tree and tags (library.py)
@@ -123,6 +123,7 @@ def empty_state() -> dict:
             "pan": None, "articulations": [], "articulation": None, "inserts": [],
             "instrument": None, "cc": [], "plugin": None, "learn": False,
             "editor": None, "notes_selected": 0, "audio_selected": 0,
+            "saves": 0,                # saves since the project was opened (Send to DS Scoring)
             "transport": {"playing": False, "recording": False, "cycle": False,
                           "position": "", "tempo": None}}
 
@@ -447,6 +448,13 @@ class Eclectic:
         if self.library is not None:
             self.library.handle(name, args)
         mine = args.get("track_handle") == self.track_handle and self.track_handle is not None
+        if name == "projectSaved":
+            with self._lock:
+                saves = self.state.get("saves", 0) + 1
+            self._set(saves=saves)
+            return
+        if name in ("projectOpened", "projectClosed"):
+            self._set(saves=0)
         if name in ("selectedTracksChanged", "projectOpened", "projectClosed", "trackDeleted"):
             self.refresh_track()
             if name != "selectedTracksChanged":

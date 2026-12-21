@@ -72,7 +72,7 @@ class TestBuild(unittest.TestCase):
         self.assertNotIn("Strings", tracks)                           # folders
         v1 = tracks["Violins 1"]
         self.assertEqual(v1["f"], "Strings")
-        self.assertEqual(v1["parts"][0]["n"][:2], [[0, 3840, 67, 0], [3840, 3840, 69, 0]])
+        self.assertEqual([n[:4] for n in v1["parts"][0]["n"][:2]], [[0, 3840, 67, 0], [3840, 3840, 69, 0]])
         self.assertEqual(v1["parts"][0]["n"][-1][3], 2)              # muted note keeps flag 2
         self.assertEqual(tracks["Trombones"]["f"], "Brass")           # under Brass › Low Brass
         choir = tracks["Choir Audio"]
@@ -81,6 +81,17 @@ class TestBuild(unittest.TestCase):
                          [(15360, 5760, 0, 1),      # 16 s → bar 9; 8 s at 90 BPM = 12 quarters
                           (25440, 1440, 2, 1)])     # 30 s, 2 s long, muted (flag 32 → 2)
         self.assertEqual(self.info["audio_regions"], 2)
+
+    def test_articulations_and_tags(self):
+        tracks = {t["name"]: t for t in json.loads(self.doc.find("ds_tracks").text)}
+        v1 = tracks["Violins 1"]
+        self.assertEqual(v1["al"], ["Con sordino", "Tremolo"])
+        self.assertEqual([n[4] if len(n) > 4 else 0 for n in v1["parts"][0]["n"]], [0, 1, 2, 0])
+        self.assertEqual(tracks["Celli"]["al"], ["Pizzicato"])
+        self.assertEqual((tracks["Choir Audio"]["tg"], tracks["Choir Audio"]["l"]), (["live"], 1))
+        self.assertNotIn("l", tracks["Violins 1"])                   # #strings #high say nothing
+        self.assertEqual(X.art_label({"production": "Arco", "pitch": "Harmonic", "con_sordino": True}),
+                         "Harmonic · Con sordino")
 
     def test_needs_cue_markers(self):
         saved = list(mock_eclectic.MARKERS)
@@ -114,6 +125,9 @@ class Live(unittest.TestCase):
         self.assertEqual((last["project"], last["cues"], last["matched"]), ("1m01 Opening", 2, True))
         self.assertIn("<ds_tracks>", pushed[0][0])
         self.assertTrue(pushed[0][1]["file"].endswith("1m01 Opening.kproj"))
+        self.assertEqual(hub.snapshot()["scoring"]["sent_saves"], 0)
+        ecl.handle("projectSaved", {})
+        self.assertEqual(ecl.snapshot()["saves"], 1)              # the iPad shows "Saved since last send"
 
         def broken(text, info):
             raise RuntimeError("Supabase said no")

@@ -800,7 +800,7 @@ function blockKey(block, E) {
     case 'eclectic.plugin': return JSON.stringify([t, E.plugin && [E.plugin.handle, E.plugin.name, E.plugin.params.map((p) => [p.id, p.name])], E.learn, renaming]);
     case 'eclectic.cc': return JSON.stringify([t, E.cc.map((c) => [c.cc, c.name])]);
     case 'eclectic.groups': return JSON.stringify([LIB && LIB.rev, t, G.group, G.mode, G.show, G.group === 'recent' && E.recent]);
-    case 'eclectic.scoring': return JSON.stringify([S.scoring, (S.front || {}).title]);
+    case 'eclectic.scoring': return JSON.stringify([S.scoring, E.saves]);
     case 'eclectic.presets': return JSON.stringify([LIB && LIB.rev, t, E.instrument && E.instrument.name, G.tab]);
   }
   return block;
@@ -1073,11 +1073,14 @@ function buildGroups(b, E) {
 }
 
 // the open project → DS Scoring's importer, as a Cubase XML export would (no file, no export)
-function buildScoring(b) {
+function buildScoring(b, E) {
   const sc = S.scoring || {}, last = sc.last;
+  // saved in Eclectic since the last send: worth sending again
+  const stale = sc.sent_saves != null && E.saves > sc.sent_saves;
   const box = el('div', 'scoring');
   const who = el('div', 'who');
-  who.appendChild(el('div', 'k caps', 'DS Scoring'));
+  const k = who.appendChild(el('div', 'k caps', 'DS Scoring'));
+  if (stale) k.appendChild(el('span', 'stale', 'Saved since last send'));
   let line, cls = '';
   if (sc.busy) line = 'Reading the project…';
   else if (!last) line = 'Cues, instruments and playing time, straight from this project';
@@ -1088,7 +1091,7 @@ function buildScoring(b) {
     cls = 'ok';
   }
   who.appendChild(el('div', 'line ' + cls, line));
-  const go = tapEl('button', 'send' + (sc.busy ? ' busy' : ''), () => { if (!sc.busy) act({block: 'eclectic.scoring', op: 'send'}, go); });
+  const go = tapEl('button', 'send' + (sc.busy ? ' busy' : '') + (stale ? ' due' : ''), () => { if (!sc.busy) act({block: 'eclectic.scoring', op: 'send'}, go); });
   go.append(icon('bolt', 15), el('span', '', sc.busy ? 'Sending' : 'Send to DS Scoring'));
   box.append(who, go);
   b.appendChild(box);
