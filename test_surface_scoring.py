@@ -59,9 +59,11 @@ class TestBuild(unittest.TestCase):
                 for o in self.objs("MRangeMarkerEvent")}
         self.assertEqual(set(cues), {"1m01 Opening", "1m02 The Glass"})
         self.assertTrue(all(o.get("ds_track") == "Cue" for o in self.objs("MRangeMarkerEvent")))
+        # a cue marker starts 4 bars before the music: 1m01's marker is bars 1–8, its music bars 5–8
         s, l = cues["1m01 Opening"]
-        self.assertAlmostEqual(secs_at(tempo, s + l) - secs_at(tempo, s), 16.0)
-        s, l = cues["1m02 The Glass"]
+        self.assertEqual(s, 4 * 1920)
+        self.assertAlmostEqual(secs_at(tempo, s + l) - secs_at(tempo, s), 8.0)
+        s, l = cues["1m02 The Glass"]                                 # 4 bars long: taken whole
         self.assertAlmostEqual(secs_at(tempo, s + l) - secs_at(tempo, s), 16 * 60 / 90)
         self.assertEqual(len(self.objs("MMarkerEvent")), 1)          # the point marker stays a point
         self.assertEqual(self.info["cues"], 2)

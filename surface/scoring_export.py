@@ -17,6 +17,10 @@ Recorded/Sampled settings work unchanged:
 - a note's playing technique, when it isn't the plain default, is a 5th number: 1 + its index in
   the track's "al" list ("Pizzicato", "Con sordino", "Tremolo"…). Cubase notes have no 5th number
 
+A cue marker starts at the cue's bar 1, four bars before the music (scoring_link.PREROLL), so
+the cue sent to DS Scoring starts 4 bars into its marker. A marker no longer than 4 bars is
+taken whole.
+
 Nothing is written to disk: the text goes straight to pending_imports.
 """
 
@@ -25,6 +29,7 @@ import json
 import math
 
 from .eclectic import Client
+from .scoring_link import cue_number, music_start
 
 PPQ = 480
 WHOLE = 4 * PPQ                 # ticks per whole note
@@ -151,6 +156,8 @@ def build(call) -> tuple[str, dict]:
     ranges = 0
     for m in sorted(markers, key=lambda m: float(m.get("start_time") or 0)):
         s, e = float(m.get("start_time") or 0), float(m.get("end_time") or 0)
+        if e > s and cue_number(m.get("title")):
+            s = music_start(s, e)       # the 4 bars before the music aren't part of the cue
         cls = "MRangeMarkerEvent" if e > s else "MMarkerEvent"
         ranges += cls == "MRangeMarkerEvent"
         q = lambda v: html.escape(str(v), quote=True)

@@ -38,6 +38,8 @@ EPS = 1e-4                      # whole notes: markers this close count as the s
 NOTES_TTL = 30                  # seconds before the cue's notes are read again
 DIRECTOR_COLOR = "#ff6b81"
 CUE_BAR = 5                     # in a cue project the cue starts here
+PREROLL = 4.0                   # whole notes: a cue marker starts 4 bars (4/4) before the music, so
+                                # every export runs bar 1 → end and its timecode is bar 1's
 
 
 # timecode ------------------------------------------------------------------------------------------
@@ -154,7 +156,7 @@ def cue_marker_plan(places, existing, to_whole):
     plan = []
     for num, (start, end, c) in sorted(places.items(), key=lambda kv: kv[1][0]):
         title = f"{c.get('cue_number')} {c.get('title') or ''}".strip()
-        s = to_whole(start)
+        s = max(0.0, to_whole(start) - PREROLL)
         e = to_whole(end) if end is not None else 0.0
         m = have.get(num)
         if m is None:
@@ -165,6 +167,13 @@ def cue_marker_plan(places, existing, to_whole):
         plan.append(("same" if same else "move", {"handle": m["handle"], "start": s, "end": e, "title": title,
                                                   "was": m}))
     return plan
+
+
+def music_start(start, end) -> float:
+    """Where the music starts in a cue marker: 4 bars in (the marker starts at the cue's bar 1).
+    A marker too short for that is taken as starting with the music."""
+    start, end = float(start or 0), float(end or 0)
+    return start + PREROLL if end - start > PREROLL else start
 
 
 def director_title(note) -> str:
@@ -322,7 +331,8 @@ class ScoringLink:
         for m in existing:
             n = cue_number(m.get("title"))
             if n:
-                marks.append((n, float(call("musical_time_to_seconds", {"bars": m.get("start_time") or 0}) or 0)))
+                music = music_start(m.get("start_time") or 0, m.get("end_time") or 0)
+                marks.append((n, float(call("musical_time_to_seconds", {"bars": music}) or 0)))
         f = start_from_markers(cues, marks, nominal, real)
         if f is not None:
             return f, "markers", nominal, real
@@ -465,8 +475,12 @@ class ScoringLink:
             return None
         with self.lock:
             hits = [r for r in self.ranges if r[0] - EPS <= whole < r[1]]
-        # nested or overlapping cues: the one that started last
-        return max(hits, key=lambda r: r[0]) if hits else None
+        # a cue's 4 bars before the music overlap the cue before: the cue whose music is playing
+        # wins, then the one that started last
+        playing = [r for r in hits if music_start(r[0], r[1]) - EPS <= whole]
+        if playing:
+            return max(playing, key=lambda r: r[0])
+        return min(hits, key=lambda r: r[0]) if hits else None
 
     def follow(self, call, state, force=False):
         """Keep the iPad's notes on the cue under the playhead. Called whenever Eclectic's state

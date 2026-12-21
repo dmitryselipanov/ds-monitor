@@ -531,7 +531,12 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
 - **From DS Scoring into Eclectic (2026-12-21):** page **Eclectic · Cue** (`surface/scoring_link.py`),
   through the Worker's `/monitor-cue-sheet` and `/monitor-cue-notes` (DS_MONITOR_SECRET):
   - **Cue markers** button: one range marker per cue on the Cue/Cues marker track (made if
-    missing), "{cue} {title}", from the current version's In to Out (or In + duration). A marker
+    missing), "{cue} {title}", from **4 bars before** the current version's In (bar 1 of the cue,
+    so every export starts there and its file-name timecode is bar 1's) to Out (or In + duration).
+    Send to DS Scoring and the notes panel take the music as starting 4 bars into the marker (a
+    marker no longer than 4 bars is taken whole). Seconds ↔ bars always go through Eclectic's own
+    tempo map, so tempo changes in the first bars count; the 4 bars are counted as 4/4 (the API
+    has no time signatures). A marker
     already there for the cue is moved/renamed; nothing else is touched or deleted. Omitted cues
     and cues without an In TC are skipped. A `.kproj` named after a cue takes only that cue
   - Eclectic has no timecode offset, so where the project starts is: what was set on the iPad
