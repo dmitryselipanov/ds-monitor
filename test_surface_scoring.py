@@ -59,17 +59,13 @@ class TestBuild(unittest.TestCase):
                 for o in self.objs("MRangeMarkerEvent")}
         self.assertEqual(set(cues), {"1m01 Opening", "1m02 The Glass"})
         self.assertTrue(all(o.get("ds_track") == "Cue" for o in self.objs("MRangeMarkerEvent")))
-        # a cue marker starts 4 bars before the music: 1m01's marker is bars 1–8, its music bars 5–8
+        # markers go as they are, like Cubase's: 1m01 runs bars 1–8 (16 s at 120), count-in included
         s, l = cues["1m01 Opening"]
-        self.assertEqual(s, 4 * 1920)
-        self.assertAlmostEqual(secs_at(tempo, s + l) - secs_at(tempo, s), 8.0)
-        s, l = cues["1m02 The Glass"]                                 # 4 bars long: taken whole
+        self.assertEqual(s, 0)
+        self.assertAlmostEqual(secs_at(tempo, s + l) - secs_at(tempo, s), 16.0)
+        s, l = cues["1m02 The Glass"]
         self.assertAlmostEqual(secs_at(tempo, s + l) - secs_at(tempo, s), 16 * 60 / 90)
         self.assertEqual(len(self.objs("MMarkerEvent")), 1)          # the point marker stays a point
-        # a 3/4 count-in: 4 bars are 3 whole notes
-        doc = ET.fromstring(X.build(lambda n, a=None: self.mock.api(n, a or {}), preroll=3.0)[0])
-        starts = {self.val(o, "Name"): int(self.val(o, "Start")) for o in doc.iter("obj") if o.get("class") == "MRangeMarkerEvent"}
-        self.assertEqual(starts["1m01 Opening"], 3 * 1920)
         self.assertEqual(self.info["cues"], 2)
 
     def test_tracks_notes_and_audio(self):

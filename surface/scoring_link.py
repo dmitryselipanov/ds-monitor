@@ -6,16 +6,18 @@ because cues and notes are hidden from the anon key. Eclectic has no project tim
 API, so "where the project starts" (the timecode at 0.0) is worked out, in this order:
 
 1. what was set on the iPad for this project,
-2. a cue project (the .kproj, or its folder, named after one cue): the cue's In TC sits at bar 5
-   (changeable on the iPad), the usual way of cutting the picture to a cue. Worked out on every run,
-   so a cue re-spotted in DS Scoring stays at bar 5. The bars before it follow the count-in's time
-   signature, read at bar 1 (meter())
-3. cue markers already in the project whose cue number DS Scoring knows: In TC − marker position,
+2. a cue project (the .kproj, or its folder, named after one cue): the cue's In TC sits at bar 1
+   (changeable on the iPad). Worked out on every run, so a re-spotted cue stays at bar 1
+3. cue markers already in the project whose cue number DS Scoring knows: In TC − marker start,
 4. the hour the earliest cue's In TC is in (01:00:00:00 for a picture that starts at hour 1).
 
-Cue markers go on the marker track named Cue/Cues (made when there is none), one range marker per
-cue, "{cue} {title}", from In to Out (or In + duration). A marker already there for the cue is
-moved and renamed to match; nothing else on the track is touched and no marker is deleted.
+DS Scoring's In TC is the cue's bar 1, the start of the file: the Cubase cycle-marker convention
+"{cue} {title} V1.1 HH.MM.SS.FF" names the file after it, 4 bars of count-in follow, and the music
+starts at bar 5. Cue markers go on the marker track named Cue/Cues (made when there is none), one
+range marker per cue named that way, from In to Out (or In + duration), so Eclectic's export with
+the Range Name tag names each file the same. The version is the one already in the marker's title
+(bump it there), else DS Scoring's current version. A marker already there for the cue is moved and
+renamed to match; nothing else on the track is touched and no marker is deleted.
 
 Director notes (DS Scoring's Delivery view, not yet resolved) go on a "Director" marker track as
 point markers at the note's time in the cue. Only markers this made are kept in step: a note that
@@ -37,11 +39,10 @@ DIRECTOR_TRACK = "Director"
 EPS = 1e-4                      # whole notes: markers this close count as the same place
 NOTES_TTL = 30                  # seconds before the cue's notes are read again
 DIRECTOR_COLOR = "#ff6b81"
-CUE_BAR = 5                     # in a cue project the cue starts here
-PREROLL_BARS = 4                # a cue marker starts 4 bars before the music, so every export runs
-                                # bar 1 → end and its timecode is bar 1's
-PREROLL = 4.0                   # those 4 bars in whole notes when they're 4/4; meter() reads the real
-                                # time signature (the count-in follows the cue's)
+CUE_BAR = 1                     # in a cue project the cue's In TC (its bar 1) sits here
+PREROLL_BARS = 4                # the music starts 4 bars into a cue marker (count-in)
+PREROLL = 4.0                   # those 4 bars in whole notes when they're 4/4
+VERSION = re.compile(r"(?:^|\s)(V\d+(?:\.\d+)*)(?=\s|$)", re.I)
 
 
 # timecode ------------------------------------------------------------------------------------------
@@ -147,7 +148,22 @@ def start_from_cues(cues, nominal):
     return (min(fs) // hour) * hour
 
 
-def cue_marker_plan(places, existing, to_whole, preroll=PREROLL):
+def version_of(title):
+    """The version tag in a marker title ("V1.2"), or None."""
+    m = VERSION.search(str(title or ""))
+    return m.group(1).upper() if m else None
+
+
+def marker_title(c, version=None) -> str:
+    """'{cue} {title} V1.1 01.00.00.00': the Cubase cycle-marker / file name convention. The version
+    is the marker's own if it has one, else DS Scoring's; the timecode is the In TC (bar 1)."""
+    v = version or version_of(" " + str(c.get("version") or ""))
+    tc = str(c.get("in_tc") or "")
+    tc = ".".join(re.split(r"[^0-9]+", tc.strip())) if re.fullmatch(r"\s*\d{1,2}([^0-9]\d{2}){3}\s*", tc) else ""
+    return " ".join(x for x in (str(c.get("cue_number") or ""), str(c.get("title") or "").strip(), v, tc) if x)
+
+
+def cue_marker_plan(places, existing, to_whole):
     """What to do on the cue track. existing: [{handle, title, start_time, end_time}] on that track;
     to_whole(secs) → whole notes. Returns [(op, args)] with op in create / move / same."""
     have = {}
@@ -157,10 +173,10 @@ def cue_marker_plan(places, existing, to_whole, preroll=PREROLL):
             have[n] = m
     plan = []
     for num, (start, end, c) in sorted(places.items(), key=lambda kv: kv[1][0]):
-        title = f"{c.get('cue_number')} {c.get('title') or ''}".strip()
-        s = max(0.0, to_whole(start) - preroll)
-        e = to_whole(end) if end is not None else 0.0
         m = have.get(num)
+        title = marker_title(c, version_of(m.get("title")) if m else None)
+        s = max(0.0, to_whole(start))
+        e = to_whole(end) if end is not None else 0.0
         if m is None:
             plan.append(("create", {"start": s, "end": e, "title": title}))
             continue
@@ -326,7 +342,7 @@ class ScoringLink:
             raise NeedEpisode(sorted(eps))
         return cues
 
-    def where(self, call, file, sheet, settings, existing, only=None, meter=(4, 4)):
+    def where(self, call, file, sheet, settings, existing, only=None, meter=None):
         """(start frames, how it was decided, nominal, real) for this project."""
         nominal, real = rates(sheet.get("project", {}).get("frame_rate"))
         cues = sheet["_cues"]
@@ -339,14 +355,15 @@ class ScoringLink:
             if f is None:
                 raise RuntimeError(f"{cues[0].get('cue_number')} has no In timecode in DS Scoring yet")
             bar = int(settings.get("cue_bar") or CUE_BAR)
-            secs = float(call("musical_time_to_seconds", {"bars": bars_whole(bar - 1, meter)}) or 0)
+            if bar > 1 and meter is None:
+                meter = self.meter(call, file)[0]
+            secs = float(call("musical_time_to_seconds", {"bars": bars_whole(bar - 1, meter)}) or 0) if bar > 1 else 0.0
             return int(round(f - secs * real)), "bar", nominal, real
         marks = []
         for m in existing:
             n = cue_number(m.get("title"))
             if n:
-                music = music_start(m.get("start_time") or 0, m.get("end_time") or 0, bars_whole(PREROLL_BARS, meter))
-                marks.append((n, float(call("musical_time_to_seconds", {"bars": music}) or 0)))
+                marks.append((n, float(call("musical_time_to_seconds", {"bars": m.get("start_time") or 0}) or 0)))
         f = start_from_markers(cues, marks, nominal, real)
         if f is not None:
             return f, "markers", nominal, real
@@ -431,9 +448,7 @@ class ScoringLink:
             raise RuntimeError(f"DS Scoring has no cue {only}" if only else "DS Scoring has no cues for this episode")
         cue_track, made = self._marker_track(call, CUE_TRACKS, "Cues")
         existing = [m for m in (call("get_markers", {"track_handle": cue_track}) or []) if isinstance(m, dict)]
-        meter, meter_how = self.meter(call, file)
-        preroll = bars_whole(PREROLL_BARS, meter)
-        start, how, nominal, real = self.where(call, file, sheet, settings, existing, only, meter)
+        start, how, nominal, real = self.where(call, file, sheet, settings, existing, only)
         places = cue_places(sheet["_cues"], start, nominal, real)
         cache = {}
 
@@ -443,7 +458,7 @@ class ScoringLink:
                 cache[k] = float(call("seconds_to_musical_time", {"seconds": secs}) or 0)
             return cache[k]
 
-        plan = cue_marker_plan(places, existing, to_whole, preroll)
+        plan = cue_marker_plan(places, existing, to_whole)
         create = [a for op, a in plan if op == "create"]
         if create:
             rows = call("batch_create_markers", {"track_handle": cue_track, "markers": [
@@ -472,13 +487,12 @@ class ScoringLink:
         nominal_start = frames_tc(start, nominal)
         if how != "set":
             # remember where the project starts, so later runs agree even after markers move (a cue
-            # project's bar-5 start is only shown: it's worked out again each run)
+            # project's bar start is only shown: it's worked out again each run)
             self.set_setting(file, start_tc=nominal_start, start_how=how)
         return {"project": p.get("title") or name, "placed": len(create), "moved": moved,
                 "same": sum(1 for op, _ in plan if op == "same"), "no_tc": skipped,
                 "start_tc": nominal_start, "start_how": how if how != "set" else settings.get("start_how", "set"),
                 "cue_bar": int(settings.get("cue_bar") or CUE_BAR) if how == "bar" else None,
-                "meter": f"{meter[0]}/{meter[1]}", "meter_how": meter_how,
                 "track_made": made, **notes, "at": time.strftime("%H:%M")}
 
     def _director(self, call, file, sheet, places) -> dict:

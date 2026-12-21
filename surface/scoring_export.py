@@ -17,9 +17,8 @@ Recorded/Sampled settings work unchanged:
 - a note's playing technique, when it isn't the plain default, is a 5th number: 1 + its index in
   the track's "al" list ("Pizzicato", "Con sordino", "Tremolo"…). Cubase notes have no 5th number
 
-A cue marker starts at the cue's bar 1, four bars before the music (scoring_link.PREROLL), so
-the cue sent to DS Scoring starts 4 bars into its marker. A marker no longer than 4 bars is
-taken whole.
+Markers go as they are, like a Cubase export: a cue marker starts at the cue's bar 1, its title
+"{cue} {title} V1.1 HH.MM.SS.FF" carries the In TC (bar 1), and its length includes the count-in.
 
 Nothing is written to disk: the text goes straight to pending_imports.
 """
@@ -29,7 +28,6 @@ import json
 import math
 
 from .eclectic import Client
-from .scoring_link import PREROLL, cue_number, music_start
 
 PPQ = 480
 WHOLE = 4 * PPQ                 # ticks per whole note
@@ -65,7 +63,7 @@ def _ticks(whole: float) -> int:
     return int(round(float(whole) * WHOLE))
 
 
-def build(call, preroll: float = PREROLL) -> tuple[str, dict]:
+def build(call) -> tuple[str, dict]:
     """(slim XML text, info) for the active project. call(name, args) is Eclectic's API."""
     ws = call("get_workspaces") or []
     proj = next((w for w in ws if w.get("is_active")), ws[0] if ws else {})
@@ -156,8 +154,6 @@ def build(call, preroll: float = PREROLL) -> tuple[str, dict]:
     ranges = 0
     for m in sorted(markers, key=lambda m: float(m.get("start_time") or 0)):
         s, e = float(m.get("start_time") or 0), float(m.get("end_time") or 0)
-        if e > s and cue_number(m.get("title")):
-            s = music_start(s, e, preroll)  # the 4 bars before the music aren't part of the cue
         cls = "MRangeMarkerEvent" if e > s else "MMarkerEvent"
         ranges += cls == "MRangeMarkerEvent"
         q = lambda v: html.escape(str(v), quote=True)
@@ -200,12 +196,10 @@ def _num(v) -> str:
     return str(int(v)) if v.is_integer() else ("%.6f" % v).rstrip("0").rstrip(".")
 
 
-def send(host: str, port: int, push, log=lambda m: None, preroll=None) -> dict:
-    """Build from the running Eclectic and hand the text to push(text, info) → project id or None.
-    preroll(call) → the 4 bars before the music in whole notes (scoring_link reads the count-in's
-    time signature); without it they're taken as 4/4."""
+def send(host: str, port: int, push, log=lambda m: None) -> dict:
+    """Build from the running Eclectic and hand the text to push(text, info) → project id or None."""
     client = Client(host, port, timeout=30.0)
-    text, info = build(client.call, preroll(client.call) if preroll else PREROLL)
+    text, info = build(client.call)
     info["project_id"] = push(text, info)
     log(f"[surface] sent {info['project']} to DS Scoring: {info['cues']} cues, {info['tracks']} tracks, "
         f"{info['notes']} notes")

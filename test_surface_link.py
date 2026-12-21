@@ -29,8 +29,10 @@ NOTE = {"id": "n1", "cue_number": "1m02", "episode": None, "text": "Softer   her
 
 def sheet(**over):
     cues = [
-        {"cue_number": "1m01", "title": "Opening", "episode": None, "in_tc": "01:00:08:00", "out_tc": "01:00:16:00"},
-        {"cue_number": "1m02", "title": "The Glass", "episode": None, "in_tc": "01:00:16:00", "out_tc": "01:00:26:16"},
+        {"cue_number": "1m01", "title": "Opening", "episode": None, "in_tc": "01:00:00:00", "out_tc": "01:00:16:00",
+         "version": "V1"},
+        {"cue_number": "1m02", "title": "The Glass", "episode": None, "in_tc": "01:00:16:00", "out_tc": "01:00:26:16",
+         "version": "V1.1"},
         {"cue_number": "1m03", "title": "New", "episode": None, "in_tc": "01:00:30:00", "out_tc": "", "duration": "0:05"},
         {"cue_number": "1m04", "title": "Unspotted", "episode": None, "in_tc": "", "out_tc": ""},
     ]
@@ -109,15 +111,31 @@ class Markers(unittest.TestCase):
 
     def test_places_missing_cues_where_the_markers_say_the_project_starts(self):
         out = self.link.bring_in(self.call)
-        # 1m01's marker already starts 4 bars before its music; 1m02's started with the music
-        self.assertEqual((out["placed"], out["moved"], out["same"], out["no_tc"]), (1, 1, 1, 1))
+        # In TC = bar 1 = the marker's start. The two markers there get the file-name titles
+        self.assertEqual((out["placed"], out["moved"], out["same"], out["no_tc"]), (1, 2, 0, 1))
         self.assertEqual((out["start_tc"], out["start_how"]), ("01:00:00:00", "markers"))
-        self.assertEqual(self.cue_markers()["1m02 The Glass"], (4.0, 12.0))
-        # 1m03's music at 30 s for 5 s, through the tempo change (90 BPM after 16 s); 4 bars before
-        self.assertEqual(self.cue_markers()["1m03 New"], (9.25, 15.125))
-        self.assertEqual(self.cue_markers()["hit"], (10.0, 0.0))                  # other markers untouched
-        # the start is remembered, so the next run agrees even if markers move
+        m = self.cue_markers()
+        self.assertEqual(m["1m01 Opening V1 01.00.00.00"], (0.0, 8.0))
+        self.assertEqual(m["1m02 The Glass V1.1 01.00.16.00"], (8.0, 12.0))
+        # 1m03 from 30 s for 5 s, through the tempo change (90 BPM after 16 s); no version in DS Scoring
+        self.assertEqual(m["1m03 New 01.00.30.00"], (13.25, 15.125))
+        self.assertEqual(m["hit"], (10.0, 0.0))                              # other markers untouched
         self.assertEqual(self.link.settings(self.mock.project_file)["start_tc"], "01:00:00:00")
+        self.assertEqual(self.link.bring_in(self.call)["same"], 3)
+
+    def test_the_version_in_the_marker_title_is_kept(self):
+        self.link.bring_in(self.call)
+        h = next(x["handle"] for x in self.mock.markers if x["title"].startswith("1m02"))
+        self.call("set_marker_title", {"handle": h, "title": "1m02 The Glass v1.3 01.00.16.00"})
+        out = self.link.bring_in(self.call)
+        self.assertEqual((out["moved"], out["same"]), (1, 2))                 # only the case is tidied
+        self.assertIn("1m02 The Glass V1.3 01.00.16.00", self.cue_markers())
+        self.assertEqual(L.marker_title({"cue_number": "2m29", "title": "The Gift", "version": "1.2",
+                                         "in_tc": "02:48:01:19"}), "2m29 The Gift 02.48.01.19")
+        self.assertEqual(L.marker_title({"cue_number": "2m29", "title": "The Gift", "version": "V2",
+                                         "in_tc": "02;48;01;19"}), "2m29 The Gift V2 02.48.01.19")
+        self.assertEqual(L.version_of("1m10 Back V1.2.1 01.22.17.07"), "V1.2.1")
+        self.assertIsNone(L.version_of("1m10 Vow 01.22.17.07"))
 
     def test_director_notes_once_and_taken_away_when_resolved(self):
         out = self.link.bring_in(self.call)
@@ -144,15 +162,14 @@ class Markers(unittest.TestCase):
         self.sheet["cues"][1] = dict(self.sheet["cues"][1], in_tc="01:00:20:00", title="The Glass Rev")
         out = self.link.bring_in(self.call)
         self.assertEqual(out["moved"], 1)
-        self.assertNotIn("1m02 The Glass", self.cue_markers())
-        self.assertEqual(self.cue_markers()["1m02 The Glass Rev"][0], round(mock_eclectic.whole_at(20) - 4, 4))
+        self.assertEqual(self.cue_markers()["1m02 The Glass Rev V1.1 01.00.20.00"][0], round(mock_eclectic.whole_at(20), 4))
 
     def test_start_set_on_the_ipad_wins(self):
         self.link.set_setting(self.mock.project_file, start_tc="00:59:58:00", start_how="set")
         out = self.link.bring_in(self.call)
         self.assertEqual((out["start_tc"], out["start_how"]), ("00:59:58:00", "set"))
         self.assertEqual(out["moved"], 2)
-        self.assertEqual(self.cue_markers()["1m01 Opening"][0], round(mock_eclectic.whole_at(10) - 4, 4))
+        self.assertEqual(self.cue_markers()["1m01 Opening V1 01.00.00.00"][0], round(mock_eclectic.whole_at(2), 4))
 
     def test_no_cue_track_makes_one(self):
         self.mock.markers = [m for m in self.mock.markers if m["track_handle"] != 200]
@@ -172,36 +189,35 @@ class Markers(unittest.TestCase):
         self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/EP02/Reel.kproj"
         out = self.link.bring_in(self.call)
         self.assertEqual(out["placed"], 1)                          # 1m03; 1m04 has no In TC
-        self.assertIn("1m03 New", self.cue_markers())
+        self.assertIn("1m03 New 01.00.30.00", self.cue_markers())
 
     def test_a_cue_project_takes_only_its_cue(self):
         self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m03 New.kproj"
         self.link.set_setting(self.mock.project_file, start_tc="01:00:30:00")
         out = self.link.bring_in(self.call)
         self.assertEqual((out["placed"], out["same"], out["moved"]), (1, 0, 0))
-        self.assertEqual(self.cue_markers()["1m03 New"], (0.0, 2.5))
+        self.assertEqual(self.cue_markers()["1m03 New 01.00.30.00"], (0.0, 2.5))
 
-    def test_a_cue_project_puts_its_cue_at_bar_5(self):
+    def test_a_cue_project_puts_its_cue_at_bar_1(self):
         self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m03 New/1m03 New v2.kproj"
         out = self.link.bring_in(self.call)
-        self.assertEqual((out["start_how"], out["cue_bar"]), ("bar", 5))
-        # In TC 01:00:30:00 at bar 5 (8 s at 120 BPM) → the project starts at 01:00:22:00
-        self.assertEqual(out["start_tc"], "01:00:22:00")
-        self.assertEqual(self.cue_markers()["1m03 New"], (0.0, 6.5))            # bar 1 → music at bar 5, 5 s
-        # re-spotted in DS Scoring: still at bar 5, the start moves instead
+        self.assertEqual((out["start_how"], out["cue_bar"], out["start_tc"]), ("bar", 1, "01:00:30:00"))
+        self.assertEqual(self.mock.whole, 0.0)
+        self.assertEqual(self.cue_markers()["1m03 New 01.00.30.00"], (0.0, 2.5))
+        # re-spotted in DS Scoring: still at bar 1, the start moves instead
         self.sheet["cues"][2] = dict(self.sheet["cues"][2], in_tc="01:00:31:00")
         out = self.link.bring_in(self.call)
-        self.assertEqual((out["start_tc"], out["moved"]), ("01:00:23:00", 0))
-        self.assertEqual(self.cue_markers()["1m03 New"], (0.0, 6.5))
-        # another bar, set on the iPad
-        self.link.set_setting(self.mock.project_file, cue_bar=9)
+        self.assertEqual(out["start_tc"], "01:00:31:00")
+        self.assertEqual(self.cue_markers()["1m03 New 01.00.31.00"], (0.0, 2.5))
+        # another bar, set on the iPad: 4 bars of 4/4 at 120 before it
+        self.link.set_setting(self.mock.project_file, cue_bar=5)
         out = self.link.bring_in(self.call)
-        self.assertEqual(self.cue_markers()["1m03 New"][0], 4.0)
-        self.assertEqual(out["cue_bar"], 9)
+        self.assertEqual((out["cue_bar"], out["start_tc"]), (5, "01:00:23:00"))
+        self.assertEqual(self.cue_markers()["1m03 New 01.00.31.00"][0], 4.0)
         # a start timecode set on the iPad still wins
         self.link.set_setting(self.mock.project_file, start_tc="01:00:30:00", start_how="set")
         self.link.bring_in(self.call)
-        self.assertEqual(self.cue_markers()["1m03 New"], (0.0, 3.0))  # music 1 s in: no room for 4 bars
+        self.assertEqual(self.cue_markers()["1m03 New 01.00.31.00"], (0.5, 3.0))
 
     def test_a_cue_project_shows_its_cue_anywhere(self):
         self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m02 The Glass.kproj"
@@ -211,40 +227,29 @@ class Markers(unittest.TestCase):
         self.link.follow(self.call, dict(st, transport={"whole": 30.0}))
         self.assertEqual(self.link.snapshot()["cue"]["cue"], "1m02")
 
-    def test_count_in_in_3_4_is_read_at_bar_1(self):
+    def test_a_later_cue_bar_follows_the_count_in_read_at_bar_1(self):
         self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m03 New.kproj"
+        self.link.set_setting(self.mock.project_file, cue_bar=5)
         self.mock.meters = [(0.0, (3, 4)), (3.0, (5, 8))]       # the cue changes meter at bar 5
-        self.mock.seek(7.0)                                       # playhead somewhere in the cue, stopped
+        self.mock.seek(7.0)                                       # stopped, somewhere in the cue
         out = self.link.bring_in(self.call)
-        self.assertEqual((out["meter"], out["meter_how"]), ("3/4", "read"))
         self.assertEqual(self.mock.whole, 0.0)                    # it jumped to the start to look
         # 4 bars of 3/4 = 3 whole notes = 6 s at 120: In 01:00:30:00 sits at bar 5
         self.assertEqual(out["start_tc"], "01:00:24:00")
-        self.assertEqual(self.cue_markers()["1m03 New"], (0.0, mock_eclectic.whole_at(11.0)))
         self.mock.seek(7.0)
         self.link.bring_in(self.call)
         self.assertEqual(self.mock.whole, 7.0)                    # known now: no second jump
 
-    def test_count_in_7_8_through_a_tempo_change(self):
+    def test_a_later_cue_bar_while_playing_or_set(self):
         self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m03 New.kproj"
+        self.link.set_setting(self.mock.project_file, cue_bar=5)
         self.mock.meters = [(0.0, (7, 8))]
-        self.sheet["cues"][2] = dict(self.sheet["cues"][2], in_tc="01:00:40:00")
-        out = self.link.bring_in(self.call)
-        # 4 bars of 7/8 = 3.5 whole notes, all at 120 here = 7 s
-        self.assertEqual((out["meter"], out["start_tc"]), ("7/8", "01:00:33:00"))
-        self.assertEqual(self.cue_markers()["1m03 New"][0], 0.0)
-
-    def test_count_in_while_playing_or_set(self):
-        self.mock.project_file = "/Users/me/Documents/PROJECTS/33 Days/1m03 New.kproj"
-        self.mock.meters = [(0.0, (3, 4))]
         self.mock.playing = True
         self.mock.seek(7.0)
         out = self.link.bring_in(self.call)
-        self.assertEqual(out["meter_how"], "assumed")             # never jumps while playing
-        self.assertEqual(self.mock.whole, 7.0)
-        self.link.set_setting(self.mock.project_file, meter="3/4")
-        out = self.link.bring_in(self.call)
-        self.assertEqual((out["meter"], out["meter_how"], out["start_tc"]), ("3/4", "set", "01:00:24:00"))
+        self.assertEqual((out["start_tc"], self.mock.whole), ("01:00:22:00", 7.0))   # never jumps while playing: 4/4
+        self.link.set_setting(self.mock.project_file, meter="7/8")
+        self.assertEqual(self.link.bring_in(self.call)["start_tc"], "01:00:23:00")    # 3.5 whole notes = 7 s
 
     def test_count_in_seen_while_working_and_forgotten_on_a_change(self):
         f = self.mock.project_file
@@ -258,10 +263,11 @@ class Markers(unittest.TestCase):
         self.assertNotIn("meter_read", self.link.settings(f))
 
     def test_the_cue_whose_music_plays(self):
-        self.link.bring_in(self.call)                 # 1m01 0–8 (music from 4), 1m02 4–12 (music from 8)
+        self.sheet["cues"][1] = dict(self.sheet["cues"][1], in_tc="01:00:12:00")
+        self.link.bring_in(self.call)                 # 1m01 0–8 (music from 4), 1m02 6–12 (music from 10)
         self.link.read_ranges(self.call)
-        self.assertEqual(self.link.cue_at(6.0)[2], "1m01")       # 1m02's bars before its music
-        self.assertEqual(self.link.cue_at(8.5)[2], "1m02")
+        self.assertEqual(self.link.cue_at(7.0)[2], "1m01")       # 1m02's count-in over 1m01's end
+        self.assertEqual(self.link.cue_at(10.5)[2], "1m02")
         self.assertEqual(self.link.cue_at(2.0)[2], "1m01")
 
     def test_follows_the_playhead(self):

@@ -531,23 +531,22 @@ macros, Apple Shortcuts, AppleScript or DS Monitor actions. MetaGrid stays for C
 - **From DS Scoring into Eclectic (2026-12-21):** page **Eclectic · Cue** (`surface/scoring_link.py`),
   through the Worker's `/monitor-cue-sheet` and `/monitor-cue-notes` (DS_MONITOR_SECRET):
   - **Cue markers** button: one range marker per cue on the Cue/Cues marker track (made if
-    missing), "{cue} {title}", from **4 bars before** the current version's In (bar 1 of the cue,
-    so every export starts there and its file-name timecode is bar 1's) to Out (or In + duration).
-    Send to DS Scoring and the notes panel take the music as starting 4 bars into the marker (a
-    marker no longer than 4 bars is taken whole). Seconds ↔ bars always go through Eclectic's own
-    tempo map, so tempo changes in the first bars count. The 4 bars follow the count-in's time
-    signature: the API has no time-signature reader, but the transport reports the one at the
-    playhead, so it's read whenever the playhead is in bar 1, or, when not known yet, by jumping
-    the stopped playhead to the start as Cue markers runs. It can be set on the iPad; a time
-    signature edit in Eclectic makes it read again. While playing and unknown it's taken as 4/4
-    and the iPad says so. A marker
-    already there for the cue is moved/renamed; nothing else is touched or deleted. Omitted cues
-    and cues without an In TC are skipped. A `.kproj` named after a cue takes only that cue
-  - Eclectic has no timecode offset, so where the project starts is: what was set on the iPad
-    (tap "Starts …"); else, in a cue project (.kproj or its folder named after one cue), the cue's
-    In TC at **bar 5** (bar changeable on the iPad; bars before it taken as 4/4), worked out on
-    every run so a re-spotted cue stays at bar 5; else from cue markers already there; else the
-    hour of the first cue. In a cue project the Notes panel always shows that cue. 23.976 runs 0.1% slow (frames ÷ 23.976). Series: the
+    missing), named like the Cubase cycle marker: "{cue} {title} V1.1 HH.MM.SS.FF", from the
+    current version's In to Out (or In + duration). DS Scoring's In is bar 1, the file start (its
+    importer reads it from that name), so 4 bars of count-in follow and the music starts at bar 5.
+    The version is the one already in the marker's title (bump it there), else DS Scoring's.
+    Export with File name = the **Range Name** tag names each file `1m01 Opening V1.1 01.00.00.00`.
+    Set Project Timecode (the TC at bar 1) so the WAVs' BWF stamps match. A marker already there
+    for the cue is moved/renamed; nothing else is touched or deleted. Omitted cues and cues
+    without an In TC are skipped. A `.kproj` named after a cue takes only that cue. Send to DS
+    Scoring sends markers as they are, like a Cubase export. Seconds ↔ bars always go through
+    Eclectic's own tempo map
+  - Eclectic has no timecode offset in its API, so where the project starts is: what was set on
+    the iPad (tap "Starts …"); else, in a cue project (.kproj or its folder named after one cue),
+    the cue's In TC at **bar 1** (bar changeable on the iPad; for a later bar the bars before it
+    follow the time signature read at bar 1), worked out on every run so a re-spotted cue stays
+    put; else from cue markers already there; else the hour of the first cue. In a cue project
+    the Notes panel always shows that cue. 23.976 runs 0.1% slow (frames ÷ 23.976). Series: the
     episode comes from an EPxx folder, or is picked on the iPad
   - Open director notes (Delivery view) go on a "Director" marker track at their time in the
     cue. Resolved later → the marker is taken away, unless it was renamed

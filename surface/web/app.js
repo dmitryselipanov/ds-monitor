@@ -1094,7 +1094,6 @@ function markersLine(L) {
   if (m.notes_placed) bits.push(plural(m.notes_placed, 'director note'));
   if (m.notes_removed) bits.push(`${m.notes_removed} resolved note${m.notes_removed === 1 ? '' : 's'} taken off`);
   if (m.no_tc) bits.push(`${m.no_tc} without In TC`);
-  if (m.meter_how === 'assumed') bits.push('count-in taken as 4/4: stop playback or set it');
   return [`${m.at} · ${bits.join(' · ')}`, 'ok'];
 }
 
@@ -1124,9 +1123,7 @@ function buildScoring(b, E) {
     const where = tapEl('button', 'where', () => scoringSettings(L));
     where.title = 'Where the project starts, and which episode it is';
     where.appendChild(el('span', 'mono', st.start_tc ? 'Starts ' + st.start_tc : 'Start timecode: on first run'));
-    if (st.start_tc) where.appendChild(el('span', 'how', st.start_how === 'bar' ? `cue at bar ${st.cue_bar || 5}` : (HOW[st.start_how] || '')));
-    const meter = st.meter || st.meter_read;
-    where.appendChild(el('span', 'mono' + (meter ? '' : ' warn'), meter ? `4 bars of ${meter}` : 'count-in: read at bar 1'));
+    if (st.start_tc) where.appendChild(el('span', 'how', st.start_how === 'bar' ? `cue at bar ${st.cue_bar || 1}` : (HOW[st.start_how] || '')));
     if (st.episode != null) where.appendChild(el('span', 'mono', 'EP' + String(st.episode).padStart(2, '0')));
     who.appendChild(where);
     if (L.last && L.last.episodes) {
@@ -1163,17 +1160,15 @@ function scoringSettings(L) {
     const d = tc.value.replace(/\D/g, '').slice(0, 8);
     tc.value = d.length > 2 ? d.match(/.{1,2}/g).join(':') : d;
   });
-  const bar = field(sh, 'Cue starts at bar', String(st.cue_bar || 5), {type: 'number',
-    hint: 'Projects named after one cue: its In timecode lands on this bar.'});
+  const bar = field(sh, 'Cue starts at bar', String(st.cue_bar || 1), {type: 'number',
+    hint: 'Projects named after one cue: its In timecode (the file start) lands on this bar.'});
   bar.inputMode = 'numeric';
-  const meter = field(sh, 'Count-in time signature', st.meter || '', {placeholder: st.meter_read ? `${st.meter_read} (read at bar 1)` : 'read at bar 1',
-    hint: 'The 4 bars before the music. Empty: the time signature Eclectic shows at bar 1 (read when the playhead is there, or by jumping to the start when you place markers).'});
   const ep = field(sh, 'Episode', st.episode == null ? '' : String(st.episode), {type: 'number',
     hint: 'Only for series. Empty: from an EPxx folder in the project path.'});
   sheetButtons(sh, [
     ['Cancel', closeSheet],
     ['Save', async () => {
-      if (await act({block: 'eclectic.scoring', op: 'settings', start_tc: tc.value.trim(), cue_bar: bar.value.trim(), meter: meter.value.trim(), episode: ep.value.trim()})) closeSheet();
+      if (await act({block: 'eclectic.scoring', op: 'settings', start_tc: tc.value.trim(), cue_bar: bar.value.trim(), episode: ep.value.trim()})) closeSheet();
     }, 'primary'],
   ]);
 }
