@@ -1,6 +1,6 @@
 import unittest
 
-from pick_model import Picker
+from pick_model import Picker, SearchPicker, matches
 
 
 def ticks(p):
@@ -75,6 +75,48 @@ class PickerTests(unittest.TestCase):
         empty.move(1)
         empty.toggle()
         self.assertEqual(empty.on, [])
+
+
+class SearchTests(unittest.TestCase):
+    NAMES = ["PRIM Flute", "PRIM Vln Trem", "PRIM Vln Sus", "Piano Gongs", "VII Str Sustains"]
+
+    def test_every_word_in_any_order_without_capitals(self):
+        self.assertTrue(matches("PRIM Vln Sus", "sus vln"))
+        self.assertTrue(matches("PRIM Vln Sus", "  "))
+        self.assertTrue(matches("Огненный Pad", "огн"))
+        self.assertFalse(matches("PRIM Vln Sus", "vln trem"))
+
+    def test_hidden_rows_keep_their_ticks(self):
+        p = SearchPicker(self.NAMES)
+        p.press(0)
+        p.search("vln")
+        self.assertEqual((p.shown, p.on), ([1, 2], [False, False]))
+        p.press(1)
+        self.assertEqual(p.ticks(), [True, False, True, False, False])
+        self.assertEqual(p.hidden_ticks(), 1)
+        p.search("")
+        self.assertEqual(ticks(p), "x.x..")
+        self.assertEqual(p.hidden_ticks(), 0)
+
+    def test_select_all_and_ranges_only_reach_the_rows_shown(self):
+        p = SearchPicker(self.NAMES)
+        p.search("sus")
+        p.set_all(True)
+        self.assertEqual(p.ticks(), [False, False, True, False, True])
+        p.set_all(False)
+        p.press(0)
+        p.drag(1)
+        self.assertEqual(p.ticks(), [False, False, True, False, True])
+
+    def test_nothing_found(self):
+        p = SearchPicker(self.NAMES)
+        p.press(3)
+        p.search("zither")
+        p.move(1)
+        p.toggle()
+        self.assertEqual((p.shown, p.hidden_ticks()), ([], 1))
+        p.search("")
+        self.assertEqual(ticks(p), "...x.")
 
 
 if __name__ == "__main__":

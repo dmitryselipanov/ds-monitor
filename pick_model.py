@@ -72,3 +72,35 @@ class Picker:
         """A heading: all of its rows, or none if all were ticked."""
         self.on[first:end] = [not all(self.on[first:end])] * (end - first)
         self.anchor = self.base = None
+
+
+def matches(name: str, query: str) -> bool:
+    """Every word typed is somewhere in the name, in any order; capitals don't matter."""
+    name = name.casefold()
+    return all(word in name for word in query.casefold().split())
+
+
+class SearchPicker(Picker):
+    """A Picker over the rows a search leaves. Clicks, ranges and ⌘A only reach the rows shown;
+    rows the search hides keep their ticks."""
+
+    def __init__(self, names: list[str]):
+        super().__init__(len(names))
+        self.names = names
+        self.shown = list(range(len(names)))     # the row behind each position in `on`
+        self._ticks = [False] * len(names)
+
+    def ticks(self) -> list[bool]:
+        """Every row's tick, hidden ones too."""
+        for i, on in zip(self.shown, self.on):
+            self._ticks[i] = on
+        return list(self._ticks)
+
+    def search(self, query: str):
+        ticks = self.ticks()
+        self.shown = [i for i, name in enumerate(self.names) if matches(name, query)]
+        self.on = [ticks[i] for i in self.shown]
+        self.cursor = self.anchor = self.base = None
+
+    def hidden_ticks(self) -> int:
+        return sum(self.ticks()) - sum(self.on)

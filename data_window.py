@@ -2,8 +2,8 @@
 tracks of a cue that play (MIDI or audio), under template-section headings in track-list
 order, with fully muted tracks in their own list at the end. Tick tracks with the mouse (click,
 drag, shift-click, a heading for its section) or keys (pick_model) and "Select in Cubase" ticks
-the same ones in Import Tracks from Project (import_select). Main thread only, except the
-selecting itself.
+the same ones in Import Tracks from Project (import_select). The search box leaves only the tracks
+with that name. Main thread only, except the selecting itself.
 
 Uses AppKit through PyObjC, which rumps already brings in.
 """
@@ -15,11 +15,11 @@ from pathlib import Path
 import AppKit
 import objc
 from AppKit import (NSApp, NSButton, NSColor, NSFont, NSMakeRect, NSOpenPanel, NSPanel, NSScreen,
-                    NSPasteboard, NSScrollView, NSTextField, NSView, NSVisualEffectView)
+                    NSPasteboard, NSScrollView, NSSearchField, NSTextField, NSView, NSVisualEffectView)
 from Foundation import NSObject, NSURL
 from PyObjCTools.AppHelper import callAfter
 
-from pick_model import Picker
+from pick_model import SearchPicker
 from tracks_with_data import COLOURS, DARK_TEXT, as_text, detail, report, sections, select_hint
 
 
@@ -61,10 +61,13 @@ ROW = 24            # track row height
 BOX = 22            # room for a row's checkbox
 KEY_A, KEY_SPACE, KEY_HOME, KEY_PAGE_UP, KEY_END, KEY_PAGE_DOWN = 0, 49, 115, 116, 119, 121
 KEY_DOWN, KEY_UP = 125, 126
+KEY_F = 3
+EDIT_KEYS = {KEY_A: "selectAll:", 7: "cut:", 8: "copy:", 9: "paste:"}     # A X C V
 NSEventModifierFlagCommand = 1 << 20
 HEAD_GAP = 14       # space above a section heading
 HEADING = 26        # section heading height (bar 22 + 4 below)
 TOP = 92            # title area (below the window's traffic lights)
+SEARCH = 32         # the search box and the space under it
 
 _open = []          # panels and their controllers: kept here so they aren't garbage-collected
 
@@ -84,9 +87,12 @@ class _Controller(NSObject):
         self.text = text
         self.boxes, self.names, self.labels = [], [], []      # one per track row, in order
         self.hints = {}                                       # name → select_hint (import_select)
-        self.sections = []                                    # (first row, end row) per heading
-        self.picker = Picker(0)
-        self.tops, self.heads = [], []                        # y of each row / each heading
+        self.picker = SearchPicker([])
+        self.items = []                                       # (item, its views) in order
+        # for the rows shown: (first row, end row) per heading, y of each row / each heading
+        self.sections, self.tops, self.heads = [], [], []
+        self.search, self.query = None, ""
+        self.summary = ""
         self.highlight = self.view = None
         self.button = self.status = self.panel = None
         self.running = False
@@ -95,7 +101,7 @@ class _Controller(NSObject):
     @objc.python_method
     def refresh(self, follow=False):
         """Show the picker's ticks and cursor (follow: scroll the cursor into view)."""
-        for box, on in zip(self.boxes, self.picker.on):
+        for box, on in zip(self.boxes, self.picker.ticks()):
             if bool(box.state()) != on:
                 box.setState_(1 if on else 0)
         i = self.picker.cursor
@@ -109,6 +115,8 @@ class _Controller(NSObject):
                 self.view.scrollRectToVisible_(
                     NSMakeRect(0, self.tops[i] - HEADING, 1, ROW + HEADING))
         self._count()
+        if self.query:                              # the hidden ticks may have changed
+            self._summarize()
 
     @objc.python_method
     def _count(self):
@@ -118,7 +126,82 @@ class _Controller(NSObject):
 
     @objc.python_method
     def chosen(self) -> list[str]:
-        return [name for name, on in zip(self.names, self.picker.on) if on]
+        """Every ticked track, also those the search hides."""
+        return [name for name, on in zip(self.names, self.picker.ticks()) if on]
+
+    @objc.python_method
+    def lay_out(self):
+        """Put the rows the search leaves, and their headings, one under the other."""
+        shown, row, kept = set(self.picker.shown), 0, []
+        for it, views in self.items:
+            if it[0] == "heading":
+                n = sum(i in shown for i in range(row, row + it[2]))
+                if n:
+                    kept.append((("heading", it[1], n), views))
+                    views[-1][0].setStringValue_(str(n))
+                visible = bool(n)
+            else:
+                visible = row in shown
+                if visible:
+                    kept.append((it, views))
+                row += 1
+            for view, _ in views:
+                view.setHidden_(not visible)
+        placed, height = _place([it for it, _ in kept])
+        self.sections, self.tops, self.heads = [], [], []
+        for (it, y), (_, views) in zip(placed, kept):
+            for view, dy in views:
+                view.setFrameOrigin_((view.frame().origin.x, y + dy))
+            if it[0] == "heading":
+                self.sections.append((len(self.tops), len(self.tops) + it[2]))
+                self.heads.append(y)
+            else:
+                self.tops.append(y)
+        self.view.setFrameSize_((self.view.frame().size.width, height))
+
+    @objc.python_method
+    def filter(self):
+        """Show only the tracks whose name has what's typed in the search box."""
+        query = str(self.search.stringValue()).strip()
+        if self.running or query == self.query:
+            return
+        self.query = query
+        self.picker.search(query)
+        self.lay_out()
+        self.view.scrollPoint_((0, 0))
+        self.refresh()
+        self._summarize()
+
+    @objc.python_method
+    def _summarize(self):
+        """The line under the title while searching: how many are shown, and ticked but hidden."""
+        text = self.summary
+        if self.query:
+            n = len(self.picker.shown)
+            text = f"{n} of {len(self.names)} tracks" if n else "No track with that name"
+            hidden = self.picker.hidden_ticks()
+            if hidden:
+                text += f" · {hidden} ticked hidden"
+        self.status.setTextColor_(NSColor.secondaryLabelColor())
+        self.status.setToolTip_(None)
+        self.status.setStringValue_(text)
+
+    def searched_(self, sender):                    # the box's clear button and Esc
+        self.filter()
+
+    def controlTextDidChange_(self, note):
+        self.filter()
+
+    def control_textView_doCommandBySelector_(self, control, text_view, command):
+        """↓ or Return in the search box: on to the first track found (space ticks it)."""
+        if str(command) not in ("moveDown:", "insertNewline:") or not self.tops:
+            return False
+        self.filter()
+        self.panel.makeFirstResponder_(self.view)
+        if self.picker.cursor is None:
+            self.picker.move(1)
+        self.refresh(follow=True)
+        return True
 
     @objc.python_method
     def row_at(self, y) -> int:
@@ -151,7 +234,7 @@ class _Controller(NSObject):
     @objc.python_method
     def key_down(self, code, shift, command, page) -> bool:
         """True if the key was one of the list's."""
-        p, everything = self.picker, len(self.names)
+        p, everything = self.picker, len(self.tops)
         step = {KEY_UP: -everything if command else -1, KEY_DOWN: everything if command else 1,
                 KEY_PAGE_UP: -page, KEY_PAGE_DOWN: page,
                 KEY_HOME: -everything, KEY_END: everything}.get(code)
@@ -179,6 +262,7 @@ class _Controller(NSObject):
         if not names:
             return
         self.running = True
+        self.search.setEnabled_(False)
         self._run_title = str(sender.title())
         sender.setEnabled_(False)
         import front
@@ -223,8 +307,12 @@ class _Controller(NSObject):
         import front
         front.end_run()
         self.running = False
+        self.search.setEnabled_(True)
         self.panel.setIgnoresMouseEvents_(False)
         why = dict(result["skipped"])
+        if any(name in why for i, name in enumerate(self.names) if i not in set(self.picker.shown)):
+            self.search.setStringValue_("")         # so every orange track can be seen
+            self.filter()
         for name, label in zip(self.names, self.labels):
             if name in why:
                 label.setTextColor_(NSColor.systemOrangeColor())
@@ -388,10 +476,25 @@ class _TrackList(_Flipped):
         return False
 
 
+class _TrackSearch(NSSearchField):
+    """The search box. A menu bar app has no Edit menu, so its ⌘ keys are caught here; ⌘F puts
+    the cursor in it from anywhere in the panel."""
+
+    def performKeyEquivalent_(self, event):
+        flags, code = event.modifierFlags(), event.keyCode()
+        if flags & NSEventModifierFlagCommand and self.isEnabled():
+            if code == KEY_F:
+                self.window().makeFirstResponder_(self)
+                return True
+            editor = self.currentEditor()
+            if editor is not None and code in EDIT_KEYS:
+                return bool(NSApp.sendAction_to_from_(EDIT_KEYS[code], editor, self))
+        return objc.super(_TrackSearch, self).performKeyEquivalent_(event)
+
+
 def _list_view(items, w, ctl):
     """The scrolling list: section headings and track rows, laid out top to bottom."""
-    placed, list_h = _place(items)
-    doc = _TrackList.alloc().initWithFrame_(NSMakeRect(0, 0, w, list_h))
+    doc = _TrackList.alloc().initWithFrame_(NSMakeRect(0, 0, w, 40))
     doc.setAutoresizingMask_(NSViewWidthSizable)
     doc.ctl, ctl.view = ctl, doc
     cursor = NSView.alloc().initWithFrame_(NSMakeRect(PAD - 6, 0, w - 2 * PAD + 12, ROW))
@@ -403,60 +506,59 @@ def _list_view(items, w, ctl):
     doc.addSubview_(cursor)                  # first, so it lies behind the row's text
     ctl.highlight = cursor
     secondary, tertiary = NSColor.secondaryLabelColor(), NSColor.tertiaryLabelColor()
-    for it, y in placed:
+    # each item's views with their offset from its top; lay_out puts them in place
+    for it in items:
         if it[0] == "heading":
-            ctl.sections.append((len(ctl.boxes), len(ctl.boxes) + it[2]))
-            ctl.heads.append(y)
             _, title, n = it
             hexcol = COLOURS.get(title)
             if hexcol:                        # the family's folder colour as a full-width bar
                 r_, g_, b_ = (int(hexcol[i:i + 2], 16) / 255 for i in (1, 3, 5))
-                bar = NSView.alloc().initWithFrame_(NSMakeRect(PAD - 6, y, w - 2 * PAD + 12, 22))
+                bar = NSView.alloc().initWithFrame_(NSMakeRect(PAD - 6, 0, w - 2 * PAD + 12, 22))
                 bar.setWantsLayer_(True)
                 bar.layer().setCornerRadius_(5)
                 bar.layer().setBackgroundColor_(
                     NSColor.colorWithSRGBRed_green_blue_alpha_(r_, g_, b_, 1.0).CGColor())
                 bar.setAutoresizingMask_(NSViewWidthSizable)
-                doc.addSubview_(bar)
+                back = (bar, 0)
                 tc = (NSColor.colorWithSRGBRed_green_blue_alpha_(0.08, 0.08, 0.08, 1.0)
                       if title in DARK_TEXT else NSColor.whiteColor())
             else:                             # Muted (and families without a colour): plain
-                line = NSView.alloc().initWithFrame_(NSMakeRect(PAD, y + 21, w - 2 * PAD, 1))
+                line = NSView.alloc().initWithFrame_(NSMakeRect(PAD, 21, w - 2 * PAD, 1))
                 line.setWantsLayer_(True)
                 line.layer().setBackgroundColor_(NSColor.separatorColor().CGColor())
                 line.setAutoresizingMask_(NSViewWidthSizable)
-                doc.addSubview_(line)
+                back = (line, 21)
                 tc = secondary
-            h = _text(title.upper(), NSMakeRect(PAD + 2, y + 3, w - 2 * PAD - 44, 16),
+            h = _text(title.upper(), NSMakeRect(PAD + 2, 3, w - 2 * PAD - 44, 16),
                       size=11, weight=NSFontWeightBold, color=tc)
             h.setAutoresizingMask_(NSViewWidthSizable)
-            c = _text(str(n), NSMakeRect(w - PAD - 42, y + 3, 40, 16), size=11,
+            c = _text(str(n), NSMakeRect(w - PAD - 42, 3, 40, 16), size=11,
                       weight=NSFontWeightBold, color=tc, right=True)
             c.setAutoresizingMask_(NSViewMinXMargin)
-            doc.addSubview_(h)
-            doc.addSubview_(c)
+            views = [back, (h, 3), (c, 3)]    # the count last: lay_out changes it
         else:
             _, r, muted = it
             dw = 130
-            box = NSButton.alloc().initWithFrame_(NSMakeRect(PAD, y + 3, 18, 18))
+            box = NSButton.alloc().initWithFrame_(NSMakeRect(PAD, 3, 18, 18))
             box.setButtonType_(NSButtonTypeSwitch)
             box.setTitle_("")
-            doc.addSubview_(box)
-            name = _text(r["name"], NSMakeRect(PAD + BOX, y + 3, w - 2 * PAD - BOX - dw - 8, 18), size=13,
+            name = _text(r["name"], NSMakeRect(PAD + BOX, 3, w - 2 * PAD - BOX - dw - 8, 18), size=13,
                          weight=NSFontWeightMedium, color=secondary if muted else None)
             name.setAutoresizingMask_(NSViewWidthSizable)
-            info = _text(detail(r), NSMakeRect(w - PAD - dw, y + 5, dw, 16), size=11,
+            info = _text(detail(r), NSMakeRect(w - PAD - dw, 5, dw, 16), size=11,
                          color=tertiary, right=True)
             info.setFont_(NSFont.monospacedDigitSystemFontOfSize_weight_(11, 0))
             info.setAutoresizingMask_(NSViewMinXMargin)
-            doc.addSubview_(name)
-            doc.addSubview_(info)
-            ctl.tops.append(y)
+            views = [(box, 3), (name, 3), (info, 5)]
             ctl.boxes.append(box)
             ctl.names.append(r["name"])
             ctl.hints.setdefault(r["name"], select_hint(r))
             ctl.labels.append(name)
-    ctl.picker = Picker(len(ctl.boxes))
+        for view, _ in views:
+            doc.addSubview_(view)
+        ctl.items.append((it, views))
+    ctl.picker = SearchPicker(ctl.names)
+    ctl.lay_out()
     return doc
 
 
@@ -472,7 +574,7 @@ def show(path: Path, activate: bool = True, rep: dict | None = None, visible: bo
     rep = rep or report(path)
     items = _layout(rep)
     note_h = (16 * sum(1 + len(l) // 66 for l in rep["note"].split("\n")) + 2) if rep["note"] else 0
-    head_h = TOP + (note_h + 4 if note_h else 0)
+    head_h = TOP + (note_h + 4 if note_h else 0) + (SEARCH if items else 0)
     needed = head_h + max(_place(items)[1], 40)
     height = needed
     style = (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
@@ -545,7 +647,7 @@ def show(path: Path, activate: bool = True, rep: dict | None = None, visible: bo
     pick.setAutoresizingMask_(NSViewMinXMargin | NSViewMinYMargin)
     pick.setEnabled_(False)
     bg.addSubview_(pick)
-    ctl.button, ctl.status, ctl.panel = pick, sub, panel
+    ctl.button, ctl.status, ctl.panel, ctl.summary = pick, sub, panel, summary
 
     top = TOP
     if rep["note"]:
@@ -555,6 +657,17 @@ def show(path: Path, activate: bool = True, rep: dict | None = None, visible: bo
         note.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
         bg.addSubview_(note)
         top += note_h + 4
+
+    search = _TrackSearch.alloc().initWithFrame_(NSMakeRect(PAD - 6, h - top - 24, w - 2 * PAD + 12, 24))
+    search.setPlaceholderString_("Find a track")
+    search.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
+    search.setDelegate_(ctl)
+    search.setTarget_(ctl)
+    search.setAction_("searched:")
+    ctl.search = search
+    if items:                                # nothing to search without an export
+        bg.addSubview_(search)
+        top += SEARCH
 
     scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(0, 0, w, h - top))
     scroll.setHasVerticalScroller_(True)
