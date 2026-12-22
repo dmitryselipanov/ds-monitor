@@ -1857,6 +1857,7 @@ class DSMonitorApp(rumps.App):
         self.ai_item = rumps.MenuItem("AI analysis", callback=self.toggle_ai)
         self.routing_item = rumps.MenuItem("Check Routing", callback=self.check_routing)
         self.data_item = rumps.MenuItem("Tracks with Data…", callback=self.tracks_with_data)
+        self.sound_item = rumps.MenuItem("Find a Sound…", callback=self.find_sound)
         self.sort_item = rumps.MenuItem("Sort into Folders…", callback=self.sort_folders)
         self.palette_item = rumps.MenuItem("Show Palette", callback=lambda _: self.run_action("palette"))
         self.auto_item = rumps.MenuItem("Open Tracks with Data on Import Tracks", callback=self.toggle_auto)
@@ -1897,6 +1898,8 @@ class DSMonitorApp(rumps.App):
                     self.sort_folders(None)
             elif action == "data":
                 self.tracks_with_data(None)
+            elif action == "sound":
+                self.find_sound(None)
             elif action == "routing":
                 self.check_routing(None)
             elif action == "fix":
@@ -2062,6 +2065,21 @@ class DSMonitorApp(rumps.App):
         except Exception as e:
             log(f"[data] failed: {e}")
             rumps.alert("Tracks with Data", f"Couldn't read the tracks: {e}")
+
+    def find_sound(self, _):
+        """The Find a Sound window: which cues play a track (sound_window.py)."""
+        try:
+            import sound_window
+            sound_window.log = log
+            try:
+                import folder_sort
+                name = folder_sort.open_project_name()
+            except Exception:
+                name = None              # no film goes first, that's all
+            sound_window.toggle(name, self._cpr_cache.get(name))
+        except Exception as e:
+            log(f"[sounds] failed: {e}")
+            rumps.alert("Find a Sound", f"Couldn't open the window: {e}")
 
     def toggle_auto(self, _):
         self._auto = not self._auto
@@ -2240,6 +2258,7 @@ class DSMonitorApp(rumps.App):
         self.palette_item.title = "Hide Palette" if palette_window.visible() else "Show Palette"
         for item, symbol, action in ((self.sort_item, "folder.badge.gearshape", "sort"),
                                      (self.data_item, "checklist", "data"),
+                                     (self.sound_item, "waveform.badge.magnifyingglass", "sound"),
                                      (self.routing_item, "arrow.triangle.branch", "routing"),
                                      (self.palette_item, "rectangle.on.rectangle", "palette")):
             items.append(self._decorate(item, symbol, keys.get(action)))

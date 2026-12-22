@@ -48,6 +48,20 @@ listed was enabled at that export. If the project was saved after the export, th
 window says so in orange: export again for an up-to-date list. Command line:
 `python3 tracks_with_data.py "/path/to/cue.cpr"`.
 
+## Find a Sound (which cues play it)
+
+⌃⌥⇧F, menu bar → **Find a Sound…**, or MetaGrid (`/sound`): a small window opens over Cubase with
+the cursor in its search box. Type part of a track's name, an instrument or a cue (`propheeet`,
+`vln sus`, `1m13 pad`; every word must match) and it lists each matching track with the cues it
+plays in and for how long, the open film first, then the others. ↑ ↓ choose a cue; Return or a
+double click opens it on the Sounds page of DS Scoring. Esc, or the shortcut again, closes it and
+you're back in Cubase. The last search stays, selected, so typing replaces it.
+
+The data is DS Scoring's (Sounds › In cues), read through the Worker's `/monitor-sounds` with
+`DS_MONITOR_SECRET` each time the window opens. A copy in `~/Library/Caches/ds-monitor/sounds.json`
+makes it searchable at once, and offline. Only cues whose full track XML has been imported can be
+found; the line at the bottom says how many that is. Code: `sound_find.py`, `sound_window.py`.
+
 ## Track presets: tag and file from one prompt
 
 Save a track preset in Cubase as usual (right-click › Save Track Preset), straight into the
@@ -490,6 +504,7 @@ shortcut, or MetaGrid (`palette_window.py`).
 **Keyboard shortcuts.** Global, so they work while Cubase is in front, and DS Monitor takes
 them before Cubase sees them. Defaults, chosen clear of Dmitry's Cubase key commands and
 Keyboard Maestro hot keys (2026-12-01): ⌃⌥⇧S Sort into Folders, ⌃⌥⇧T Tracks with Data,
+⌃⌥⇧F Find a Sound (2026-12-22),
 ⌃⌥⇧K Check Routing, ⌃⌥⇧P palette; Fix Outputs has none (MetaGrid runs it through Keyboard
 Maestro; one can be set). Settings › Keyboard Shortcuts… changes them (Change, then
 press the keys; Off; Use defaults). A shortcut that Cubase (`Key Commands.xml`) or Keyboard
@@ -497,7 +512,7 @@ Maestro already uses is named in orange. Stored as `"shortcuts"` in
 `~/.ds-monitor-config.json` (`shortcuts.py`, `settings_window.py`).
 
 **MetaGrid, Keyboard Maestro, Terminal.** DS Monitor listens on 127.0.0.1:47291, on this
-Mac only, for `POST /sort`, `/rescan`, `/data`, `/routing`, `/fix` and `/palette` (`trigger.py`).
+Mac only, for `POST /sort`, `/rescan`, `/data`, `/sound`, `/routing`, `/fix` and `/palette` (`trigger.py`).
 MetaGrid can't run AppleScript or shell commands, so a MetaGrid button triggers a Keyboard
 Maestro macro (no hot key) whose Execute Shell Script action is
 

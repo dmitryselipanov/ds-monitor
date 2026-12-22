@@ -6,6 +6,7 @@ A tiny web server on this Mac only (127.0.0.1:47291) that takes POST /<action>:
     sort     open the Sort into Folders panel; if it's already open, sort
     rescan   rebuild an open Sort panel from the saved file
     data     Tracks with Data…
+    sound    Find a Sound (again: close it)
     routing  Check Routing
     palette  show or hide the palette
 
@@ -20,7 +21,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 47291
-ACTIONS = ("sort", "rescan", "data", "routing", "fix", "palette")
+ACTIONS = ("sort", "rescan", "data", "sound", "routing", "fix", "palette")
 
 
 def serve(run, log=lambda msg: None, port: int = PORT):
