@@ -28,6 +28,12 @@ that starts on a ticked row unticks); shift-click for a range; click a heading f
 section. Keys: ↑ ↓ move, space ticks, shift with arrows or page keys extends, Page Up/Down,
 Home/End or ⌘↑ ⌘↓ jump, ⌘A ticks all, ⇧⌘A none.
 
+**Find a track.** Type in the search box (⌘F puts the cursor there) and the list shows only
+tracks whose name has every word typed, in any order: `vln sus` finds PRIM Vln Sus. ↓ or Return
+goes to the first one, space ticks it; Esc or the box's × shows all again. Tracks ticked before stay ticked
+while hidden, and Select in Cubase includes them (the line under the cue name says how many);
+clicks on a heading and ⌘A only reach the tracks shown.
+
 It also opens by itself: when Cubase's Import Tracks from Project shows its track list
 (the "Import Options" window), DS Monitor reads which `.cpr` Cubase has open (the cue
 picked) and shows its panel, without taking the focus; it closes with the dialog. Turn
