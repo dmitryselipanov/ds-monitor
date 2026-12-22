@@ -259,13 +259,26 @@ class _Controller(NSObject):
             sender.setEnabled_(False)
             self.status.setStringValue_("Stopping…")
             return
-        names = self.chosen()
-        if not names:
+        self.select_names(self.chosen())
+
+    @objc.python_method
+    def tick(self, names):
+        """Tick these rows and select them in Cubase, as if by hand; a name the list doesn't
+        have (no export of that version, or not playing) is still looked for in Cubase."""
+        for i, name in enumerate(self.names):
+            if name in names and not self.picker.ticks()[i]:
+                self.picker.on[self.picker.shown.index(i)] = True
+        self.refresh()
+        self.select_names(names)
+
+    @objc.python_method
+    def select_names(self, names):
+        if not names or self.running:
             return
         self.running = True
         self.search.setEnabled_(False)
-        self._run_title = str(sender.title())
-        sender.setEnabled_(False)
+        self._run_title = str(self.button.title())
+        self.button.setEnabled_(False)
         import front
         front.start_run(lambda on: callAfter(self.paused, on))
         for label in self.labels:

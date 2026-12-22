@@ -1,15 +1,16 @@
 """The Find a Sound window: type part of a track's name, see which cues play it. A small panel
 over Cubase, opened by its shortcut, the menu or MetaGrid. The cursor stays in the search box:
 ↑ ↓ move through the cues, Return (or a double click) opens the chosen one on the Sounds page of
-DS Scoring; Esc, the shortcut again or a click outside closes. The panel takes the keys without making DS Monitor
-the active app, so closing it leaves you in Cubase. Main thread only. Data: sound_find.py.
+DS Scoring, ⌘Return (or Import) starts Cubase's Import Tracks from Project on it; Esc, the shortcut
+again or a click outside closes. The panel takes the keys without making DS Monitor the active app,
+so closing it leaves you in Cubase. Main thread only. Data: sound_find.py; importing: sound_import.py.
 """
 
 import bisect
 import threading
 
 import objc
-from AppKit import (NSBezierPath, NSColor, NSEvent, NSFont, NSFontAttributeName,
+from AppKit import (NSBezierPath, NSButton, NSColor, NSEvent, NSFont, NSFontAttributeName,
                     NSForegroundColorAttributeName, NSMakeRect, NSMutableParagraphStyle, NSPanel,
                     NSParagraphStyleAttributeName, NSRectFill, NSScreen, NSScrollView, NSView,
                     NSVisualEffectView, NSWorkspace)
@@ -27,9 +28,11 @@ HEIGHTS = {"film": 30, "track": 28, "cue": 22, "more": 28}
 MOUSE_DOWNS = 1 << 1 | 1 << 3 | 1 << 25      # left, right and other button down
 FRAME_NAME = "DSFindASound"       # the remembered position (tests leave it alone)
 PLACEHOLDER = "Track, instrument or cue"
+KEY_RETURN, KEY_ENTER = 36, 76
 
 store = sound_find.Store()
 log = lambda msg: None            # monitor.py sets this to its log()
+on_import = lambda row: None      # monitor.py: import this cue's track into the open project
 _state = {"panel": None, "ctl": None}
 
 
@@ -106,12 +109,24 @@ class _SoundList(NSView):
                 _draw(f"{it} more tracks: type another word", pad, y + 8, w - 2 * pad, 11, 0, third)
 
 
+class _SoundSearch(dw._TrackSearch):
+    """The search box, also taking ⌘Return (which never reaches doCommandBySelector)."""
+    ctl = objc.ivar()
+
+    def performKeyEquivalent_(self, event):
+        if (event.keyCode() in (KEY_RETURN, KEY_ENTER)
+                and event.modifierFlags() & dw.NSEventModifierFlagCommand):
+            self.ctl.import_chosen()
+            return True
+        return objc.super(_SoundSearch, self).performKeyEquivalent_(event)
+
+
 class _SoundController(NSObject):
     def init(self):
         self = objc.super(_SoundController, self).init()
         if self is None:
             return None
-        self.panel = self.search = self.status = self.foot = self.view = None
+        self.panel = self.search = self.status = self.foot = self.view = self.importer = None
         self.items, self.tops = [], []
         self.chosen = None            # index in items of the chosen cue line
         self.name = self.cpr = None   # what Cubase has open
@@ -194,10 +209,32 @@ class _SoundController(NSObject):
         if not keep:
             self.view.scrollPoint_((0, 0))
         self.view.setNeedsDisplay_(True)
+        self.importable()
 
     @objc.python_method
     def row(self):
         return self.items[self.chosen][1] if self.chosen is not None else None
+
+    @objc.python_method
+    def importable(self) -> bool:
+        """Whether the chosen cue can be imported from (not the one open now); shows it."""
+        row = self.row()
+        ok = row is not None and row["cue"]["id"] != self.cue
+        self.importer.setHidden_(row is None)
+        self.importer.setEnabled_(ok)
+        self.importer.setToolTip_("Import this track into the open project" if ok
+                                  else "This cue is the one that's open")
+        return ok
+
+    def import_(self, sender):
+        self.import_chosen()
+
+    @objc.python_method
+    def import_chosen(self):
+        if self.importable():
+            row = self.row()
+            self.panel.close()
+            on_import(row)
 
     @objc.python_method
     def move(self, step):
@@ -210,6 +247,7 @@ class _SoundController(NSObject):
         above = HEIGHTS["film"] + HEIGHTS["track"]      # so a first cue shows its track's name
         self.view.scrollRectToVisible_(NSMakeRect(0, max(0, y - above), 1, above + HEIGHTS["cue"]))
         self.view.setNeedsDisplay_(True)
+        self.importable()
 
     @objc.python_method
     def click(self, y, double):
@@ -218,6 +256,7 @@ class _SoundController(NSObject):
             return
         self.chosen = i
         self.view.setNeedsDisplay_(True)
+        self.importable()
         if double:
             self.open_chosen()
 
@@ -291,17 +330,25 @@ def _build():
     h = bg.frame().size.height
     wide, up = dw.NSViewWidthSizable, dw.NSViewMinYMargin
 
-    search = dw._TrackSearch.alloc().initWithFrame_(NSMakeRect(dw.PAD - 6, h - 60, w - 2 * dw.PAD + 12, 26))
+    search = _SoundSearch.alloc().initWithFrame_(NSMakeRect(dw.PAD - 6, h - 60, w - 2 * dw.PAD + 12, 26))
     search.setPlaceholderString_(PLACEHOLDER)
     search.setAutoresizingMask_(wide | up)
+    search.ctl = ctl
     search.setDelegate_(ctl)
     search.setTarget_(ctl)
     search.setAction_("searched:")
     bg.addSubview_(search)
-    status = dw._text("", NSMakeRect(dw.PAD, h - TOP - 6, w - 2 * dw.PAD, 16), size=11,
+    status = dw._text("", NSMakeRect(dw.PAD, h - TOP - 6, w - 2 * dw.PAD - 96, 16), size=11,
                       color=NSColor.secondaryLabelColor())
     status.setAutoresizingMask_(wide | up)
     bg.addSubview_(status)
+    importer = NSButton.buttonWithTitle_target_action_("Import ⌘↩", ctl, "import:")
+    importer.setControlSize_(dw.NSControlSizeSmall)
+    importer.setFont_(NSFont.systemFontOfSize_(11))
+    importer.setFrame_(NSMakeRect(w - dw.PAD - 90, h - TOP - 9, 90, 22))
+    importer.setAutoresizingMask_(dw.NSViewMinXMargin | up)
+    importer.setHidden_(True)
+    bg.addSubview_(importer)
     foot = dw._text("", NSMakeRect(dw.PAD, 8, w - 2 * dw.PAD, 16), size=11,
                     color=NSColor.tertiaryLabelColor())
     foot.setAutoresizingMask_(wide)
@@ -316,7 +363,7 @@ def _build():
     view.ctl = ctl
     scroll.setDocumentView_(view)
     bg.addSubview_(scroll)
-    ctl.panel, ctl.search, ctl.status, ctl.foot, ctl.view = panel, search, status, foot, view
+    ctl.panel, ctl.search, ctl.status, ctl.foot, ctl.view, ctl.importer = panel, search, status, foot, view, importer
     _state["panel"], _state["ctl"] = panel, ctl
 
 

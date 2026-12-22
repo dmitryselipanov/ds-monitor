@@ -75,6 +75,13 @@ class SearchBoxTests(unittest.TestCase):
         self.assertEqual(str(self.ctl.button.title()), "Select 2 in Cubase")
         self.shot("ticked")
 
+    def test_tick_selects_a_named_track_and_one_the_list_lacks(self):
+        self.type("flute")
+        with mock.patch.object(self.ctl, "select_names") as go:
+            self.ctl.tick(["PRIM Flute", "Not Listed"])
+        self.assertEqual(self.ctl.chosen(), ["PRIM Flute"])
+        go.assert_called_once_with(["PRIM Flute", "Not Listed"])
+
     def test_down_or_return_goes_to_the_first_match(self):
         self.type("pad")
         self.assertTrue(self.ctl.control_textView_doCommandBySelector_(None, None, "insertNewline:"))
