@@ -67,6 +67,7 @@ NSEventModifierFlagCommand = 1 << 20
 HEAD_GAP = 14       # space above a section heading
 HEADING = 26        # section heading height (bar 22 + 4 below)
 TOP = 92            # title area (below the window's traffic lights)
+FRAME_NAME = "DSTracksWithData"     # the remembered window position (tests leave it alone)
 SEARCH = 32         # the search box and the space under it
 
 _open = []          # panels and their controllers: kept here so they aren't garbage-collected
@@ -592,7 +593,7 @@ def show(path: Path, activate: bool = True, rep: dict | None = None, visible: bo
     panel.setCollectionBehavior_(NSWindowCollectionBehaviorCanJoinAllSpaces
                                  | NSWindowCollectionBehaviorFullScreenAuxiliary)
     panel.setMinSize_((320, 200))
-    panel.setFrameAutosaveName_("DSTracksWithData")    # opens where it was last left
+    panel.setFrameAutosaveName_(FRAME_NAME)    # opens where it was last left
     ctl = _Controller.alloc().initWithText_(as_text(rep))
     panel.setDelegate_(ctl)
 

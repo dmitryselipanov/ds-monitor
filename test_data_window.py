@@ -28,8 +28,7 @@ class SearchBoxTests(unittest.TestCase):
                "note": "Saved after this export: export again for an up-to-date list.",
                "rows": [row(*r) for r in ROWS], "muted": [row("Vln Old", "Strings", True)]}
         # the saved window position is the user's: don't touch it
-        with mock.patch.object(dw, "_warm_up"), \
-                mock.patch.object(dw.NSPanel, "setFrameAutosaveName_", create=True):
+        with mock.patch.object(dw, "_warm_up"), mock.patch.object(dw, "FRAME_NAME", ""):
             self.panel = dw.show(Path("x.cpr"), activate=False, rep=rep, visible=False)
         self.ctl = dw._open[-1][1]
 
