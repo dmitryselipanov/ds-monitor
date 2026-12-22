@@ -388,7 +388,8 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
     "stopped": ""}."""
     out = {"moved": [], "left": [], "stopped": ""}
     hidden: set[str] = set()             # loose tracks hidden for a folder's turn
-    dropped: set[str] = set()            # tracks a drag let go of (a pause may cut its check)
+    dropped: set[int] = set()            # moves (id) a drag let go of (a pause may cut its check)
+    gone: set[int] = set()               # moves (id) seen to have left where they were
     tracks = (project or {}).get("tracks", [])
     never = {t["name"] for t in tracks if t.get("hidden")}   # hidden somewhere: leave as is
     # names with a copy shown in the saved file: the only ones shown again at the end. The
@@ -516,7 +517,8 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                 from collections import Counter
                 key = track_list.match_key
                 # earlier batches of this folder are inside it now: out of the way too
-                rest = [n for n in elsewhere + later if n not in never or n in later] + clear + \
+                rest = [n for n in elsewhere + later if (n not in never or n in later)
+                        and n not in batch] + clear + \
                     src_clear + anc_clear + [n for n in went if n not in batch]
                 rs = bring(dest, batch, rest, open_it=bool(first), keep=[first] if first else [],
                            src=src)
@@ -538,24 +540,45 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                     return "done"
                 if target is None:
                     seen = ", ".join(f'{"  " * r["level"]}{r["name"]}' for r in rs if r["folder"]) or "none"
-                    gone = " › ".join(src) if src and folder_row(rs, dest) is not None else where
-                    note(f"{gone} not found; folders read (indent = level): {seen}")
-                    missing_seen[:] = [seen, gone]
+                    lost = " › ".join(src) if src and folder_row(rs, dest) is not None else where
+                    note(f"{lost} not found; folders read (indent = level): {seen}")
+                    missing_seen[:] = [seen, lost]
                     return "missing"
                 # only this batch is planned to be on screen: match against it alone, so a
                 # near-namesake bound elsewhere ("PRIM Vln Sus (D)") can't take a row
-                mine = [m for m in moves if m["dest"] == dest and m["name"] in batch]
+                # (every copy of a name, though: showing it by name shows them all, and the
+                # one to move is told from an empty or unticked one by its place in the list)
+                copies = [m for m in moves if m["name"] in batch and m.get("src") == src
+                          and id(m) not in gone]
+                mine = [m for m in copies if m["dest"] == dest]
                 loose = pool(rs)
-                still = {key(r["name"]) for r in loose}
-                # dropped before a pause cut the check short: moved if no longer loose
-                for m in mine:
-                    if m["name"] in dropped and key(m["name"]) not in still and m["name"] not in out["moved"]:
-                        out["moved"].append(m["name"])
-                pairs = [(r, m) for r, m in track_list.pair(loose, mine) if m["name"] not in out["moved"]]
+                shown = Counter(key(r["name"]) for r in loose)
+                # dropped before a pause cut the check short: moved if there are that many fewer
+                for k in {key(m["name"]) for m in mine if id(m) in dropped}:
+                    sent = [m for m in mine if id(m) in dropped and key(m["name"]) == k]
+                    if shown[k] <= sum(1 for m in copies if key(m["name"]) == k) - len(sent):
+                        gone.update(id(m) for m in sent)
+                        out["moved"] += [m["name"] for m in sent]
+                copies = [m for m in copies if id(m) not in gone]
+                mine = [m for m in mine if id(m) not in gone]
+                paired = track_list.pair(loose, copies)
+                have = Counter(key(m["name"]) for m in copies)
+                found_n = Counter(key(m["name"]) for _, m in paired)
+                want = Counter(key(m["name"]) for m in mine)
+                # some copies stay and not all are on screen (one deleted since the save?): which
+                # is which can't be told, so none is touched
+                unsure = {k for k in want if want[k] < have[k]
+                          and (found_n[k] != have[k] or shown[k] > have[k])}
+                if unsure:
+                    out["left"] += [(m["name"], f"{have[key(m['name'])]} tracks have this name, "
+                                     f"{shown[key(m['name'])]} on screen: save, then Rescan")
+                                    for m in mine if key(m["name"]) in unsure]
+                ids = {id(m) for m in mine if key(m["name"]) not in unsure}
+                pairs = [(r, m) for r, m in paired if id(m) in ids]
                 if not pairs:
                     out["left"] += [(n, f"no longer in {' › '.join(src)} on screen" if src else
                                      "no longer outside a folder on screen") for n in batch
-                                    if n not in out["moved"]]
+                                    if n not in out["moved"] and key(n) not in unsure]
                     return "done"
                 if only_one:
                     pairs = pairs[:1]
@@ -564,7 +587,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                 note(f"{len(pairs)} → {where}" + (f", above {first}" if edge else ""))
                 before = ui.signature()
                 ui.drag(pairs[0][0], edge or target)      # above the channels, else at the end
-                dropped.update(m["name"] for _, m in pairs)
+                dropped.update(id(m) for _, m in pairs)
                 went.extend(m["name"] for _, m in pairs)
                 ui.wait_change(before, 0.8)
                 # checked now, before the next turn hides some of them, by counting: a track
@@ -577,6 +600,7 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
                     if now[k] > had[k] - sent[k]:
                         out["left"].append((m["name"], "still outside the folder after the drag"))
                     else:
+                        gone.add(id(m))
                         out["moved"].append(m["name"])
                 return "done"
 

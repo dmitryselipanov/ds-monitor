@@ -131,6 +131,17 @@ doesn't save (the remote predates CC 6), it says so: save by hand, then Rescan.
 
 ## Sort into Folders (after importing tracks)
 
+**With data | Everything** (2026-12-22): the Sort tab always opens on the out-of-place tracks
+that hold MIDI or audio; **Everything** also lists the empty ones (imported, never used), marked
+"empty". Each side shows its count; the tab's label and the Routing tab's "wrong folder" line
+count tracks with data. Rescan keeps the side you're on. Whether a track holds anything is read
+from the saved `.cpr` itself, no XML export needed: a track's event list starts with how many
+parts and regions it has (`folder_plan._events`; muted ones and other track versions count).
+Checked against the exports of the 33 Days cues: 990 of 993 tracks with parts agree, the other 3 are in
+two cues whose `.cpr` and `.xml` were saved at different times. When the count can't be read, the track is offered. When several
+loose tracks share a name and only some of them move (three PRIM Oboe, one used), the right one
+is picked by its place in the list; if they aren't all on screen, none is touched.
+
 Imported tracks land below the template's folders. When you're done working on them
 (deleting, renaming, re-routing), **save**, then menu bar → **Sort into Folders…**. DS
 Monitor reads the saved `.cpr` of the project Cubase has open and opens a panel with the

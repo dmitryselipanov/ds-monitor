@@ -1,5 +1,8 @@
 import unittest
-from folder_plan import plan
+
+import struct
+
+from folder_plan import _events, plan, read, summary, to_sort
 
 FOLDERS = [("SYNTHETICS & DESIGN",), ("SYNTHETICS & DESIGN", "SYNTH BASS"),
            ("SYNTHETICS & DESIGN", "SYNTH PAD & LEAD"), ("STRINGS",), ("STRINGS", "SSS"),
@@ -100,6 +103,55 @@ class WrongFolderTests(unittest.TestCase):
 
     def test_without_the_template_only_loose_tracks(self):
         self.assertEqual(plan(self.project), [])
+
+
+U = lambda *n: struct.pack(f">{len(n)}I", *n)
+SCALE = struct.pack(">d", 1.0)
+
+
+def event_list(count, head):
+    return head + U(count) + b"\x80\x00\x41\x01" * count      # the events themselves: 4 bytes or more
+
+
+class DataTests(unittest.TestCase):
+    """The count of parts and regions after a track's name, as Cubase 15 wrote it in 33 Days."""
+    MUSICAL = U(0, 0x238, 0x737)                                   # pointers to the shared tempo, signature
+    LINEAR = U(1) + SCALE
+    OWN_TEMPO = U(0, 0x8000021D, 6) + b"tempo!" + U(0x80000301, 3) + b"sig"
+    NEW_CLASS = (U(0, 0xFFFFFFFE, 7) + b"Parent\0" + b"\0\1" + U(0xFFFFFFFF, 6) + b"Tempo\0" + b"\0\3"
+                 + U(5) + b"tempo" + U(0x737))                      # the file's first track
+
+    def test_counts_after_every_kind_of_head(self):
+        for head in (self.MUSICAL, self.LINEAR, self.OWN_TEMPO, self.NEW_CLASS):
+            for n in (0, 1, 33):
+                b = b"name" + event_list(n, head)
+                self.assertEqual(_events(b, 4, len(b)), n, head)
+
+    def test_unknown_layout_is_not_called_empty(self):
+        self.assertIsNone(_events(U(7, 0, 0, 0), 0, 16))
+        self.assertIsNone(_events(self.LINEAR + U(99999), 0, 16))   # more events than the track has room for
+
+    def test_read_joins_the_versions_of_a_track(self):
+        def row(name, body):
+            n = name.encode() + b"\0\xef\xbb\xbf"
+            rest = U(len(n)) + n + body
+            return b"\x80\x00\x00\xbf" + U(len(rest)) + rest
+        empty, full = event_list(0, self.MUSICAL), event_list(2, self.LINEAR)
+        out = b"OutputBusValue\0\0\2\0\6\0\0\0\1\0\0\0\6Value\0\0\1" + b"\0" * 8
+        b = b"head" + row("Pad", empty) + out + row("Cello", empty) + row("Cello", full) + out \
+            + row("Pad", full) + out
+        self.assertEqual([(t["name"], t["data"]) for t in read(b)["tracks"]],
+                         [("Pad", False), ("Cello", True), ("Pad", True)])
+
+    def test_plan_carries_it_and_to_sort_leaves_the_empty_ones_out(self):
+        p = project([("Used", "12l_SYNTH PADS LOW DRY"), ("Unused", "12l_SYNTH PADS LOW DRY"),
+                     ("Nowhere", None)])
+        for t in p["tracks"]:
+            t["data"] = t["name"] != "Unused"
+        moves = plan(p)
+        self.assertEqual([m["name"] for m in to_sort(moves)], ["Used"])
+        self.assertEqual([m["name"] for m in to_sort(moves, everything=True)], ["Used", "Unused"])
+        self.assertEqual(summary(moves), "2 loose, 0 in the wrong folder, 1 of them empty")
 
 
 if __name__ == "__main__":

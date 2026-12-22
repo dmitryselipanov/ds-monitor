@@ -1,7 +1,9 @@
 """The Sort into Folders panel: the loose tracks of the open project under the folders they'd
 go to, all ticked. Untick what should stay (click, drag, shift-click, a heading for its
 folder, or the keys of the Tracks with Data panel), then Sort. Tracks with no folder are
-listed at the end, without a box. Main thread only, except the sorting itself.
+listed at the end, without a box. "With data | Everything" at the top: only the tracks that
+hold MIDI or audio (how it always opens), or the empty ones too (imported and never used).
+Main thread only, except the sorting itself.
 """
 
 import threading
@@ -9,23 +11,27 @@ import time
 from pathlib import Path
 
 import objc
-from AppKit import NSButton, NSColor, NSMakeRect, NSScrollView, NSView
+from AppKit import NSButton, NSColor, NSMakeRect, NSScrollView, NSSegmentedControl, NSView
 from Foundation import NSObject
 from PyObjCTools.AppHelper import callAfter
 
 import data_window as dw
+from folder_plan import to_sort
 from pick_model import Picker
 
 WIDTH = 520
+SHOW_W = 230                # the With data | Everything switch
 _open = []
 log = lambda msg: None      # monitor.py sets this to its log()
 
 
-def groups(moves: list[dict]) -> list[tuple[tuple | None, list[int]]]:
+def groups(moves: list[dict], everything=True) -> list[tuple[tuple | None, list[int]]]:
     """(folder path, indexes into moves) per folder, in the order folders first appear;
-    the tracks with no folder last, under None."""
+    the tracks with no folder last, under None. everything=False: only tracks with data."""
     out: dict = {}
     for i, m in enumerate(moves):
+        if not everything and not m.get("data", True):
+            continue
         out.setdefault(m["dest"], []).append(i)
     stay = out.pop(None, None)
     return list(out.items()) + ([(None, stay)] if stay else [])
@@ -38,19 +44,39 @@ def chosen_moves(moves: list[dict], ticked: set[int]) -> list[dict]:
             for i, m in enumerate(moves)]
 
 
+def without(moves: list[dict], off: set[int], moved: set[int]) -> tuple[list[dict], set[int]]:
+    """The plan and its unticked indexes once the moved tracks are out of it."""
+    keep = [i for i in range(len(moves)) if i not in moved]
+    return [moves[i] for i in keep], {k for k, i in enumerate(keep) if i in off}
+
+
+def subtitle(moves: list[dict], everything: bool) -> str:
+    """The line under the cue's name, after when it was saved."""
+    n, both = len(to_sort(moves, everything)), len(to_sort(moves, True))
+    if n:
+        return "untick what should stay"
+    if both:
+        return f"nothing with data to sort, {both} empty track{'s' if both != 1 else ''} under Everything"
+    return "no loose tracks with a folder to go to"
+
+
 class _SortController(NSObject):
     def initWithMoves_(self, moves):
         self = objc.super(_SortController, self).init()
         if self is None:
             return None
         self.moves = moves
+        self.everything = False         # the switch: empty tracks listed too
+        self.off = set()                # moves unticked by hand, kept when the switch is flipped
+        self.moved = set()              # moves done by a Sort since the list was read
+        self.show = None                # the switch itself
         self.index = []                 # moves index per tickable row
         self.boxes, self.labels, self.tops, self.heads, self.sections = [], [], [], [], []
         self.picker = Picker(0)
         self.highlight = self.view = self.button = self.status = self.panel = None
         self.running = False
         self.cpr = None
-        self.dirty = False              # outputs fixed since the save: Rescan saves first
+        self.dirty = 0                  # outputs fixed since the save: Rescan saves first
         self.again = None
         return self
 
@@ -58,11 +84,23 @@ class _SortController(NSObject):
     def outputs_changed(self, n):
         """Fix Outputs changed n outputs in Cubase: the list is from the save before, so the
         Rescan button saves first (Save & Rescan)."""
-        self.dirty = True
+        self.dirty = n
         self.again.setTitle_("Save & Rescan")
         self.status.setTextColor_(NSColor.systemOrangeColor())
         self.status.setStringValue_(f"{n} output{'s' if n != 1 else ''} fixed since the last save: "
                                     "Save & Rescan to sort them too")
+
+    def switchTracks_(self, sender):
+        """With data | Everything: the same plan, listed again."""
+        if self.running:
+            sender.setSelectedSegment_(int(self.everything))
+            return
+        off = set(self.off)
+        for k, on in enumerate(self.picker.on):
+            (off.discard if on else off.add)(self.index[k])
+        moves, off = without(self.moves, off, self.moved)
+        # after this click: the tab is rebuilt
+        callAfter(show, self.cpr, moves, True, sender.selectedSegment() == 1, off, self.dirty)
 
     # the list's mouse and keys: the same as the Tracks with Data panel
     @objc.python_method
@@ -123,6 +161,7 @@ class _SortController(NSObject):
             return
         moves = chosen_moves(self.moves, ticked)
         self.running = True
+        self.show.setEnabled_(False)
         self._run_title = str(sender.title())
         sender.setEnabled_(False)
         import front
@@ -167,6 +206,7 @@ class _SortController(NSObject):
         import front
         front.end_run()
         self.running = False
+        self.show.setEnabled_(True)
         self.panel.setIgnoresMouseEvents_(False)
         meant = {self.moves[i]["name"] for k, i in enumerate(self.index) if self.picker.on[k]}
         left = {n: why for n, why in r["left"] if n in meant and why != "unticked"}
@@ -179,6 +219,7 @@ class _SortController(NSObject):
             elif name in moved and self.picker.on[k]:
                 label.setTextColor_(NSColor.secondaryLabelColor())
                 label.setToolTip_("Moved")
+                self.moved.add(i)
         text = f"Moved {len(r['moved'])} in {r.get('secs', 0):.0f} s"
         if left:
             text += f" · {len(left)} not (orange)"
@@ -234,8 +275,8 @@ class _SortController(NSObject):
             self.status.setTextColor_(NSColor.systemOrangeColor())
             self.status.setStringValue_(f"Couldn't read {cpr.name}: {e}")
             return
-        log(f"[sort] rescan {cpr.name}: {sum(1 for m in moves if m['dest'])} to sort")
-        callAfter(show, cpr, moves)        # after this click: the tab is rebuilt
+        log(f"[sort] rescan {cpr.name}: {folder_plan.summary(moves)}")
+        callAfter(show, cpr, moves, True, self.everything)        # after this click: the tab is rebuilt
         if recheck:
             import organise_window
             again = organise_window._state.get("recheck")
@@ -313,7 +354,7 @@ def _keys(ctl, code, shift, command, page):
 def _list_view(moves, w, ctl):
     """Folder headings with their tracks, then the ones staying, top to bottom."""
     placed, y = [], 4
-    for dest, idx in groups(moves):
+    for dest, idx in groups(moves, ctl.everything):
         y += dw.HEAD_GAP if placed else 0
         placed.append(("heading", dest, idx, y))
         y += dw.HEADING
@@ -363,6 +404,8 @@ def _list_view(moves, w, ctl):
                         size=13, weight=dw.NSFontWeightMedium, color=None if dest else secondary)
         name.setAutoresizingMask_(dw.NSViewWidthSizable)
         text = f"{m['group']}  ·  from {m['src'][-1]}" if m.get("src") else (m["group"] or m["why"])
+        if not m.get("data", True):
+            text = "empty  ·  " + text
         info = dw._text(text, NSMakeRect(w - dw.PAD - gw, y + 5, gw, 16), size=11,
                         color=tertiary, right=True)
         info.setAutoresizingMask_(dw.NSViewMinXMargin)
@@ -375,7 +418,7 @@ def _list_view(moves, w, ctl):
             ctl.labels.append(name)
             ctl.index.append(x)
     ctl.picker = Picker(len(ctl.boxes))
-    ctl.picker.set_all(True)
+    ctl.picker.on = [i not in ctl.off for i in ctl.index]
     return doc, y + 16
 
 
@@ -384,19 +427,20 @@ def close_all():
     organise_window.close()
 
 
-def show(cpr: Path, moves: list[dict], select=True):
+def show(cpr: Path, moves: list[dict], select=True, everything=False, off=(), dirty=False):
     """The Sort tab of the Routing and Sort panel (organise_window) for the open project's
-    saved file `cpr` and its plan."""
+    saved file `cpr` and its plan. everything: list the empty tracks too (it opens on the ones
+    with data); off: moves (indexes) to leave unticked; dirty: outputs fixed since the save."""
     import organise_window as ow
-    n = sum(1 for m in moves if m["dest"])
-    doc_h = sum(dw.HEADING + dw.HEAD_GAP + dw.ROW * len(i) for _, i in groups(moves)) + 20
+    n = len(to_sort(moves, everything))
+    doc_h = sum(dw.HEADING + dw.HEAD_GAP + dw.ROW * len(i) for _, i in groups(moves, everything)) + 20
     needed = dw.TOP + doc_h + 66
     _open.clear()
     panel, bg, w, h = ow.host(ow.SORT, cpr.stem, needed if moves else 200)
     ctl = _SortController.alloc().initWithMoves_(moves)
-    ctl.cpr = cpr
+    ctl.cpr, ctl.everything, ctl.off = cpr, everything, set(off)
 
-    title = dw._text(cpr.stem, NSMakeRect(dw.PAD, h - 58, w - 2 * dw.PAD, 24), size=18,
+    title = dw._text(cpr.stem, NSMakeRect(dw.PAD, h - 58, w - 2 * dw.PAD - SHOW_W - 8, 24), size=18,
                      weight=dw.NSFontWeightBold)
     title.setAutoresizingMask_(dw.NSViewWidthSizable | dw.NSViewMinYMargin)
     bg.addSubview_(title)
@@ -405,7 +449,22 @@ def show(cpr: Path, moves: list[dict], select=True):
         saved = f"Saved {age:.0f} min ago" if age >= 1 else "Saved just now"
     except OSError:
         saved = "Not saved yet"
-    sub = dw._text(saved + (" · untick what should stay" if n else " · no loose tracks with a folder to go to"),
+    seg = NSSegmentedControl.alloc().initWithFrame_(NSMakeRect(w - dw.PAD - SHOW_W, h - 58, SHOW_W, 24))
+    seg.setSegmentCount_(2)
+    for i, (label, tip) in enumerate((
+            ("With data", "Only tracks that hold MIDI or audio"),
+            ("Everything", "Every track out of place, the empty ones too"))):
+        count = len(to_sort(moves, bool(i)))
+        seg.setLabel_forSegment_(f"{label}  {count}", i)
+        seg.setWidth_forSegment_(SHOW_W / 2 - 3, i)
+        seg.cell().setToolTip_forSegment_(tip, i)
+    seg.setSelectedSegment_(int(everything))
+    seg.setTarget_(ctl)
+    seg.setAction_("switchTracks:")
+    seg.setAutoresizingMask_(dw.NSViewMinXMargin | dw.NSViewMinYMargin)
+    bg.addSubview_(seg)
+    ctl.show = seg
+    sub = dw._text(f"{saved} · {subtitle(moves, everything)}",
                    NSMakeRect(dw.PAD, h - 80, w - 2 * dw.PAD, 16), size=12,
                    color=NSColor.secondaryLabelColor())
     sub.setAutoresizingMask_(dw.NSViewWidthSizable | dw.NSViewMinYMargin)
@@ -444,6 +503,8 @@ def show(cpr: Path, moves: list[dict], select=True):
     _open.append((panel, ctl))
     ctl.refresh()
     ow.set_label(ow.SORT, ow.badge(ow.SORT, n))
+    if dirty:
+        ctl.outputs_changed(dirty)
     if select:
         ow.select(ow.SORT)
     ow.front()

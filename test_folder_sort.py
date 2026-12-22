@@ -146,6 +146,49 @@ class SortTests(unittest.TestCase):
         self.assertEqual([t["name"] for t in self.ui.tracks if t["hidden"]], [])
 
 
+class SameNameTests(unittest.TestCase):
+    """3m34: three PRIM Oboe tracks, only the second one used."""
+
+    def setUp(self):
+        self.ui = FakeCubase(FOLDERS, [], ["PRIM Oboe", "Pad 1", "PRIM Oboe", "PRIM Oboe"], screen=9)
+        for i, t in enumerate(self.ui.tracks):
+            t["n"] = i
+        stay = {"dest": None, "why": "unticked"}
+        self.moves = [dict(name="PRIM Oboe", **stay), {"name": "Pad 1", "dest": ("STRINGS",), "why": ""},
+                      {"name": "PRIM Oboe", "dest": ("STRINGS",), "why": ""}, dict(name="PRIM Oboe", **stay)]
+
+    def run_sort(self):
+        with mock.patch.object(cc, "write_presets", self.ui.write_presets):
+            return folder_sort.sort(self.ui, self.moves, cmd=self.ui)
+
+    def test_the_used_one_moves(self):
+        out = self.run_sort()
+        self.assertEqual((sorted(out["moved"]), out["left"]), (["PRIM Oboe", "Pad 1"], []))
+        self.assertEqual({t["n"] for t in self.ui.tracks if t["path"]}, {1, 2})
+
+    def test_after_a_pause_right_after_the_drop_no_other_copy_moves(self):
+        import front
+        real, state = self.ui.drag, {"dropped": False, "paused": False}
+        def drag(row, onto):
+            real(row, onto)
+            state["dropped"] = True
+        def wait_change(before, limit=0):
+            if state["dropped"] and not state["paused"]:
+                state["paused"] = True
+                raise front.Resumed()
+        self.ui.drag, self.ui.wait_change = drag, wait_change
+        out = self.run_sort()
+        self.assertEqual(sorted(out["moved"]), ["PRIM Oboe", "Pad 1"])
+        self.assertEqual({t["n"] for t in self.ui.tracks if t["path"]}, {1, 2})
+
+    def test_one_deleted_since_the_save_none_is_touched(self):
+        del self.ui.tracks[0]
+        out = self.run_sort()
+        self.assertEqual(out["moved"], ["Pad 1"])
+        self.assertEqual([n for n, why in out["left"] if "Rescan" in why], ["PRIM Oboe"])
+        self.assertEqual({t["n"] for t in self.ui.tracks if t["path"]}, {1})
+
+
 PAD = (SD, "SYNTH PAD & LEAD")
 
 
