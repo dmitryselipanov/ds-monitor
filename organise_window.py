@@ -16,6 +16,7 @@ TABS = (ROUTING, SORT)
 WIDTH = 640
 MIN_W = 600
 SEG_W = 220
+FRAME_NAME = "DSRoutingAndSort"     # the remembered window position (tests leave it alone)
 log = lambda msg: None          # monitor.py sets this to its log()
 
 # the panel, its background, the tab switch, each tab's view and how tall it wants to be,
@@ -70,7 +71,7 @@ def _panel():
     panel.setCollectionBehavior_(dw.NSWindowCollectionBehaviorCanJoinAllSpaces
                                  | dw.NSWindowCollectionBehaviorFullScreenAuxiliary)
     panel.setMinSize_((MIN_W, 260))
-    panel.setFrameAutosaveName_("DSRoutingAndSort")
+    panel.setFrameAutosaveName_(FRAME_NAME)
     ctl = _RoutingSortController.alloc().init()
     panel.setDelegate_(ctl)
     f = panel.frame()                     # room for the Fix Outputs column, whatever was saved

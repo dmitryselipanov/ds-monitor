@@ -53,10 +53,44 @@ def _hidden(b: bytes, at: int, limit: int) -> bool:
     return k >= 0 and int.from_bytes(b[k + 6:k + 14], "big") == 1
 
 
+def _after_object(b: bytes, at: int) -> int:
+    """Where the archive object (or 4-byte pointer to one) at `at` ends. An object is written in
+    full once (a class seen before: its ref, its size; a new class: its name, after its parents')
+    and as a plain position afterwards."""
+    u32 = lambda i: int.from_bytes(b[i:i + 4], "big")
+    tag = u32(at)
+    if not tag & 0x80000000:
+        return at + 4
+    if tag < 0xfffffffe:
+        return at + 8 + u32(at + 4)
+    while tag == 0xfffffffe:                      # a parent class: name and version, no contents
+        at += 8 + u32(at + 4) + 2
+        tag = u32(at)
+    at += 8 + u32(at + 4) + 2 if tag == 0xffffffff else 4
+    return at + 4 + u32(at)
+
+
+def _events(b: bytes, at: int, end: int) -> int | None:
+    """How many MIDI parts and audio regions a track (version) holds: the count its event list
+    starts with. `at`: where the track's name ends. Before the count sit the time base (0 musical
+    + tempo track + signature track, 1 linear + a scale). None if it
+    doesn't read like that."""
+    base = int.from_bytes(b[at:at + 4], "big")
+    if base == 0:
+        at = _after_object(b, _after_object(b, at + 4))
+    elif base == 1:
+        at += 12
+    else:
+        return None
+    n = int.from_bytes(b[at:at + 4], "big")
+    return n if at + 4 <= end and n * 4 <= end - at else None      # an event takes 4 bytes or more
+
+
 def read(b: bytes) -> dict:
-    """{"folders": [{"path", "at"}], "tracks": [{"name", "path", "at", "group", "hidden"}]}, both
-    in track-list order. path = folder names outermost first; group = the numbered group the
-    track's output ends in, or None."""
+    """{"folders": [{"path", "at"}], "tracks": [{"name", "path", "at", "group", "hidden", "data"}]},
+    both in track-list order. path = folder names outermost first; group = the numbered group the
+    track's output ends in, or None; data = it holds MIDI parts or audio regions, in any of its
+    versions (muted ones count; also True when the file can't be read there)."""
     folders = sorted(_objects(b, FOLDER_REF))
     name_end: dict[int, int] = {}
     rows = sorted(_objects(b, ROW_REF, name_end))
@@ -76,12 +110,14 @@ def read(b: bytes) -> dict:
 
     tracks = []
     for k, (s, e, name) in enumerate(rows):
+        data = _events(b, name_end[s], e) != 0
         prev = tracks[-1] if tracks else None
         # another version of the track just read: same name, nothing of a channel in between
         if prev and prev["name"] == name and between(marks, prev["last"], s) is None:
             prev["last"] = s
+            prev["data"] = prev["data"] or data
             continue
-        tracks.append({"name": name, "path": path(s), "at": s, "last": s,
+        tracks.append({"name": name, "path": path(s), "at": s, "last": s, "data": data,
                        "hidden": _hidden(b, name_end[s], starts[k + 1])})
     for i, t in enumerate(tracks):
         nxt = tracks[i + 1]["at"] if i + 1 < len(tracks) else len(b)
@@ -136,7 +172,7 @@ def data_folders(project: dict, rows: list[dict]) -> set[tuple]:
 
 def plan(project: dict, where: dict | None = None) -> list[dict]:
     """The loose tracks below the folders, in list order, each with "dest" (a folder path, or
-    None to leave it), "why" and "src" None. With `where` (template_where: {name: the folders
+    None to leave it), "why", "src" None and "data" (it holds MIDI or audio). With `where` (template_where: {name: the folders
     the template keeps it in}): also tracks inside a folder whose output belongs to another
     top folder (a new piano track made in PERC, sent to 06a_PIANO DRY), "src" = their folder.
     A track where the template keeps one of that name is never one of them."""
@@ -184,7 +220,7 @@ def plan(project: dict, where: dict | None = None) -> list[dict]:
             if p[:len(dest)] == dest and len(p) > len(dest):
                 dest, why = p, f"{g}, like the template's {t['name']}"
         out.append({"name": t["name"], "at": t["at"], "group": g, "dest": dest, "why": why,
-                    "src": None})
+                    "src": None, "data": t.get("data", True)})
     return out
 
 
@@ -207,7 +243,7 @@ def _misfiled(t, section, family, where) -> dict | None:
     if src[0] == dest[0]:
         return None                      # same top folder (family): a library folder of it
     return {"name": name, "at": t["at"], "group": g, "dest": dest, "src": src,
-            "why": f"{g}, now in {' › '.join(src)}"}
+            "data": t.get("data", True), "why": f"{g}, now in {' › '.join(src)}"}
 
 
 _ready: dict = {}        # (path, mtime) → plan, worked out ahead (DS Monitor does it on save)
@@ -263,11 +299,17 @@ def _template():
         return None                      # no template: loose tracks only
 
 
+def to_sort(moves: list[dict], everything=False) -> list[dict]:
+    """The tracks with a folder to go to: those that hold MIDI or audio, or everything."""
+    return [m for m in moves if m["dest"] and (everything or m.get("data", True))]
+
+
 def summary(moves: list[dict]) -> str:
-    """"5 loose, 2 in the wrong folder" (only tracks with somewhere to go)."""
+    """"5 loose, 2 in the wrong folder, 3 of them empty" (only tracks with somewhere to go)."""
     loose = sum(1 for m in moves if m["dest"] and not m.get("src"))
     wrong = sum(1 for m in moves if m["dest"] and m.get("src"))
-    return f"{loose} loose, {wrong} in the wrong folder"
+    empty = loose + wrong - len(to_sort(moves))
+    return f"{loose} loose, {wrong} in the wrong folder" + (f", {empty} of them empty" if empty else "")
 
 
 def plan_for(cpr: Path) -> list[dict]:
@@ -295,7 +337,7 @@ def prepare(cpr: Path):
 def describe(moves: list[dict]) -> str:
     w = max((len(m["name"]) for m in moves), default=0)
     return "\n".join(f"{m['name']:<{w}}  → {' › '.join(m['dest']) if m['dest'] else 'stays'}"
-                     f"   ({m['why']})" for m in moves) + f"\n{summary(moves)}"
+                     f"   ({m['why']}{'' if m.get('data', True) else ', empty'})" for m in moves) + f"\n{summary(moves)}"
 
 
 def _open_cpr() -> Path | None:

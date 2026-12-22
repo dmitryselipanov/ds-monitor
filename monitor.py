@@ -1983,11 +1983,11 @@ class DSMonitorApp(rumps.App):
                 routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
                                     recheck=lambda: self.check_routing(None),
                                     fixes=r.get("fixes"), log=log, select=False,
-                                    wrong_folder=sum(1 for m in moves if m["dest"] and m.get("src")))
+                                    wrong_folder=sum(1 for m in folder_plan.to_sort(moves) if m.get("src")))
             else:
                 routing_window.placeholder(cpr.stem, recheck=lambda: self.check_routing(None))
             organise_window.select("Sort" if any(m["dest"] for m in moves) else "Routing")
-            log(f"[sort] panel for {cpr.name}: {sum(1 for m in moves if m['dest'])} to sort")
+            log(f"[sort] panel for {cpr.name}: {len(folder_plan.to_sort(moves))} with data to sort")
         except Exception as e:
             log(f"[sort] failed: {e}")
             rumps.alert("Sort into Folders", f"Couldn't plan the sort: {e}")
@@ -2095,15 +2095,15 @@ class DSMonitorApp(rumps.App):
                     return                            # sorting: leave the panel alone
                 # the same cue's Sort plan, from the same save
                 moves = None
+                import folder_plan
                 if cpr:
                     try:
-                        import folder_plan
                         moves = folder_plan.plan_for(cpr)
                         log(f"[sort] {cpr.name}: {folder_plan.summary(moves)}")
                     except Exception as e:
                         log(f"[sort] no Sort tab for {cpr.name}: {e}")
-                to_sort = sum(1 for m in moves or [] if m["dest"])
-                wrong = sum(1 for m in moves or [] if m["dest"] and m.get("src"))
+                to_sort = folder_plan.to_sort(moves or [])      # with data: what the Sort tab opens on
+                wrong = sum(1 for m in to_sort if m.get("src"))
                 routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
                                     recheck=lambda: self.check_routing(None),
                                     fixes=r.get("fixes"), log=log, select=False, wrong_folder=wrong)
