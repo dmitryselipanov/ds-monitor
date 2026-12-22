@@ -70,6 +70,14 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(f("Sketch", Path("/u/PROJECTS/33 Days/Sketch.cpr")), ("d", None))
         self.assertEqual(f(None), (None, None))
 
+    def test_the_selected_track_loses_its_copy_marks_only_when_nothing_has_them(self):
+        q = self.s.query_for
+        self.assertEqual(q("Propheeet Pad Mid 2"), "Propheeet Pad Mid 2")
+        self.assertEqual(q("PRIM Vln Sus 7"), "PRIM Vln Sus")
+        self.assertEqual(q("Cello 1 (D) (R)"), "Cello 1")
+        self.assertEqual(q("Zither 2"), "Zither 2")                   # nowhere: its own name
+        self.assertEqual(q("(D)"), "(D)")
+
     def test_coverage(self):
         self.assertEqual(self.s.coverage("d"), "33 Days: 3 of 4 cues searched")
         self.assertEqual(self.s.coverage(), "All films: 5 of 6 cues searched")

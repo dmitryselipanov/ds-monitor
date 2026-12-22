@@ -115,12 +115,16 @@ class _SoundController(NSObject):
         self.chosen = None            # index in items of the chosen cue line
         self.name = self.cpr = None   # what Cubase has open
         self.film = self.cue = None   # its ids in DS Scoring
+        self.track = None             # the selected track last searched for
         return self
 
     @objc.python_method
-    def opened(self, name, cpr):
+    def opened(self, name, cpr, track=None):
         self.name, self.cpr = name, cpr
-        store.load()
+        sounds = store.load()
+        if track and track != self.track:       # another track selected since: search for it
+            self.track = track
+            self.search.setStringValue_(sounds.query_for(track) if sounds else track)
         self.update()
         if store.stale():
             threading.Thread(target=self._refresh, daemon=True).start()
@@ -301,13 +305,14 @@ def _build():
     _state["panel"], _state["ctl"] = panel, ctl
 
 
-def show(name=None, cpr=None, visible=True):
-    """Open it (name, cpr: the project Cubase shows, whose film comes first). The last search is
-    still there, selected, so typing replaces it."""
+def show(name=None, cpr=None, track=None, visible=True):
+    """Open it (name, cpr: the project Cubase shows, whose film comes first; track: the track
+    selected there). A newly selected track is searched for; otherwise the last search is still
+    there. Either way it's selected, so typing replaces it."""
     if _state["panel"] is None:
         _build()
     panel, ctl = _state["panel"], _state["ctl"]
-    ctl.opened(name, cpr)
+    ctl.opened(name, cpr, track)
     if visible:
         panel.makeKeyAndOrderFront_(None)
         panel.orderFrontRegardless()
@@ -316,10 +321,10 @@ def show(name=None, cpr=None, visible=True):
     return ctl
 
 
-def toggle(name=None, cpr=None):
+def toggle(name=None, cpr=None, track=None):
     """The shortcut: open it, or close it if it's the window being typed in."""
     p = _state["panel"]
     if p is not None and p.isVisible() and p.isKeyWindow():
         p.close()
     else:
-        show(name, cpr)
+        show(name, cpr, track)

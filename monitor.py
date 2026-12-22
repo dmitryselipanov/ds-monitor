@@ -116,55 +116,23 @@ SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6I
 # ── Cubase Track Bridge (MIDI listener) ──────────────────────────────────
 
 IAC_PORT_NAME = 'DS Bridge'  # must match IAC Driver bus name in Audio MIDI Setup
-_last_track_name = None
+_selected_track = None       # the track selected in Cubase, for Find a Sound. Stays on this Mac.
 
-def push_active_track(track_name):
-    """Broadcast selected Cubase track name to Supabase realtime channel."""
-    global _last_track_name
-    if track_name == _last_track_name:
-        return
-    _last_track_name = track_name
-    log(f"[bridge] active track: {track_name!r}")
-    try:
-        import urllib.request
-        # Write active track to Supabase table — DS//Scoring polls/subscribes to it
-        project_id = fetch_project_id_for_track(track_name) or get_active_project_id()
-        if not project_id:
-            log(f'[bridge] no project_id found for track {track_name!r}, skipping push')
-            return
-        payload = json.dumps({
-            'project_id': project_id,
-            'track_name': track_name,
-            'updated_at': __import__('datetime').datetime.utcnow().isoformat() + 'Z'
-        }).encode()
-        req = urllib.request.Request(
-            f"{SB_URL}/rest/v1/active_track",
-            data=payload,
-            headers={
-                'apikey': SB_KEY,
-                'Authorization': f'Bearer {SB_KEY}',
-                'Content-Type': 'application/json',
-                'Prefer': 'resolution=merge-duplicates',
-            },
-            method='POST'
-        )
-        resp = urllib.request.urlopen(req, timeout=3)
-        log(f'[bridge] active track pushed for project {project_id}, status={resp.status}')
-    except Exception as e:
-        log(f"[bridge] push failed: {e}")
+def parse_track_name(data):
+    """The name from cubase_track_bridge.js: F0 7D "track:" + percent-encoded name F7."""
+    if len(data) < 3 or data[0] != 0xF0 or data[1] != 0x7D or data[-1] != 0xF7:
+        return None
+    text = bytes(data[2:-1]).decode('ascii', errors='replace')
+    if not text.startswith('track:'):
+        return None
+    from urllib.parse import unquote
+    return unquote(text[len('track:'):]).strip() or None
 
-def parse_sysex_string(data):
-    """Extract ASCII string from SysEx: F0 7D [bytes] F7"""
-    if len(data) < 3:
-        return None
-    if data[0] != 0xF0 or data[-1] != 0xF7:
-        return None
-    if data[1] != 0x7D:  # our manufacturer ID
-        return None
-    try:
-        return bytes(data[2:-1]).decode('ascii', errors='replace').strip()
-    except:
-        return None
+def track_selected(name):
+    global _selected_track
+    if _selected_track is None:
+        log(f'[bridge] Cubase sends the selected track: {name!r}')     # once: it works
+    _selected_track = name
 
 def start_midi_listener():
     """Listen to IAC Driver for track name SysEx from Cubase."""
@@ -187,9 +155,9 @@ def start_midi_listener():
                 msg = midi_in.get_message()
                 if msg:
                     data, _ = msg
-                    track_name = parse_sysex_string(data)
-                    if track_name is not None:
-                        push_active_track(track_name)
+                    track_name = parse_track_name(data)
+                    if track_name:
+                        track_selected(track_name)
                 time.sleep(0.02)
         except Exception as e:
             log(f'[bridge] MIDI listener error: {e}')
@@ -1632,7 +1600,6 @@ def run_analysis(cpr_path: Path):
 # ── File Watcher ──────────────────────────────────────────────────────────
 
 SEEN_CACHE_PATH = Path.home() / ".ds-monitor-seen.json"
-_active_project_id = None
 _mixdown_inflight = set()   # paths with an upload thread running
 _mixdown_dirty = set()      # in-flight paths that changed again; re-run when done
 _mixdown_uploaded = {}      # path -> (size, mtime_ns) last uploaded, avoids duplicate Prev Versions
@@ -1640,32 +1607,6 @@ _mixdown_inflight_lock = threading.Lock()
 _mixdown_waiting = _load_mixdown_waiting()  # path -> [size, mtime_ns(, bwf reason)] of skipped mixdowns
 _bwf_alerted = {}           # path -> (size, mtime_ns) last alerted, so one export alerts once
 _bwf_open_alerts = _load_bwf_alerts()  # cue key -> {"kinds": [...], "at": time} until a fixed export publishes
-
-def fetch_project_id_for_track(track_name):
-    """Try to find project_id by matching track cue number against Supabase cues."""
-    try:
-        import urllib.request
-        # Extract cue number from track name e.g. "1m01 Aerial" -> "1m01"
-        parts = track_name.strip().split()
-        if not parts:
-            return _active_project_id
-        cue_num = parts[0].lower()
-        url = f"{SB_URL}/rest/v1/cues?cue_number=ilike.{cue_num}&select=project_id&limit=1"
-        req = urllib.request.Request(url, headers={'apikey': SB_KEY, 'Authorization': f'Bearer {SB_KEY}'})
-        data = json.loads(urllib.request.urlopen(req, timeout=3).read())
-        if data and data[0].get('project_id'):
-            return data[0]['project_id']
-    except:
-        pass
-    return _active_project_id
-
-def set_active_project_id(pid):
-    global _active_project_id
-    if pid:
-        _active_project_id = pid
-
-def get_active_project_id():
-    return _active_project_id
 
 def load_seen_cache():
     """Load persisted seen cache from disk."""
@@ -2076,7 +2017,7 @@ class DSMonitorApp(rumps.App):
                 name = folder_sort.open_project_name()
             except Exception:
                 name = None              # no film goes first, that's all
-            sound_window.toggle(name, self._cpr_cache.get(name))
+            sound_window.toggle(name, self._cpr_cache.get(name), _selected_track)
         except Exception as e:
             log(f"[sounds] failed: {e}")
             rumps.alert("Find a Sound", f"Couldn't open the window: {e}")

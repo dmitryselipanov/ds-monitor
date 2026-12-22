@@ -57,6 +57,15 @@ plays in and for how long, the open film first, then the others. ↑ ↓ choose 
 double click opens it on the Sounds page of DS Scoring. Esc, or the shortcut again, closes it and
 you're back in Cubase. The last search stays, selected, so typing replaces it.
 
+**The selected track.** Select a track in Cubase and press the shortcut: the window opens with that
+track already searched for (without its copy number or "(D)" when no cue has the full name).
+If the selection hasn't changed since last time, the last search is still there. The name comes from
+`cubase_track_bridge.js`, a Cubase MIDI Remote script, over the IAC bus **DS Bridge**, and stays on
+this Mac. To install it, copy it to `~/Documents/Steinberg/Cubase/MIDI Remote/Driver
+Scripts/Local/DSScoring/TrackBridge/DSScoring_TrackBridge.js`, then reload the scripts in Cubase's
+MIDI Remote Manager (or restart Cubase). The log says `[bridge] Cubase sends the selected track`
+the first time a name arrives. Without it the window works as before.
+
 The data is DS Scoring's (Sounds › In cues), read through the Worker's `/monitor-sounds` with
 `DS_MONITOR_SECRET` each time the window opens. A copy in `~/Library/Caches/ds-monitor/sounds.json`
 makes it searchable at once, and offline. Only cues whose full track XML has been imported can be

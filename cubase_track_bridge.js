@@ -1,37 +1,42 @@
-// DS//Scoring Track Bridge — Cubase MIDI Remote API Script
-// Watches selected track and sends name via IAC Driver DS Bridge to DS Monitor.
+// DS Track Bridge: a Cubase MIDI Remote script that tells DS Monitor which track is selected, so
+// Find a Sound can open with it. It only reads the name; it controls nothing in Cubase.
+//
+// Installed as ~/Documents/Steinberg/Cubase/MIDI Remote/Driver Scripts/Local/DSScoring/TrackBridge/
+// DSScoring_TrackBridge.js. Needs an IAC Driver bus named "DS Bridge" (Audio MIDI Setup).
 
 var midiremote_api = require('midiremote_api_v1');
 var driver = midiremote_api.makeDeviceDriver('DSScoring', 'TrackBridge', 'Dmitry Selipanov');
 
-// Ports — no detection unit, passive script only
-var midiInput  = driver.mPorts.makeMidiInput('DS Bridge In');
+var PORT = 'IAC Driver DS Bridge';
+var midiInput = driver.mPorts.makeMidiInput('DS Bridge In');
 var midiOutput = driver.mPorts.makeMidiOutput('DS Bridge Out');
 
-// Minimal surface
-var surface = driver.mSurface;
-var dummyKnob = surface.makeKnob(0, 0, 1, 1);
+// Both names in full: an earlier version only checked how the output's name ended, and got in the
+// way of MetaGrid's scripts.
+driver.makeDetectionUnit().detectPortPair(midiInput, midiOutput)
+    .expectInputNameEquals(PORT)
+    .expectOutputNameEquals(PORT);
 
-// Mapping page
-var page = driver.mMapping.makePage('DSBridge');
-var trackSel = page.mHostAccess.mTrackSelection;
+// A script needs a surface with at least one element; nothing is sent to it or bound.
+driver.mSurface.makeKnob(0, 0, 1, 1);
 
-// Bind knob to volume so page stays active
-page.makeValueBinding(dummyKnob.mSurfaceValue, trackSel.mMixerChannel.mValue.mVolume);
+var page = driver.mMapping.makePage('DS Bridge');
 
-// Track name callback
-trackSel.mMixerChannel.mValue.mOnTitleChange = function(activeDevice, objectTitle, valueTitle) {
-    var name = String(objectTitle || '');
-    if (!name) return;
-    sendSysEx(activeDevice, name);
+page.mHostAccess.mTrackSelection.mMixerChannel.mOnTitleChange = function (activeDevice, activeMapping, name) {
+    if (name) sendName(activeDevice, String(name));
 };
 
-function sendSysEx(activeDevice, name) {
-    // SysEx: F0 7D [7-bit ASCII bytes, max 64] F7
-    var bytes = [0xF0, 0x7D];
-    for (var i = 0; i < name.length && i < 64; i++) {
-        bytes.push(name.charCodeAt(i) & 0x7F);
+// F0 7D "track:" + the name, percent-encoded F7. SysEx carries 7-bit bytes only; encoded, Cyrillic
+// and accented names get through too.
+function sendName(activeDevice, name) {
+    var text;
+    try {
+        text = 'track:' + encodeURIComponent(name.slice(0, 120));
+    } catch (e) {
+        return; // a name cut in the middle of an emoji
     }
+    var bytes = [0xF0, 0x7D];
+    for (var i = 0; i < text.length; i++) bytes.push(text.charCodeAt(i));
     bytes.push(0xF7);
     midiOutput.sendMidi(activeDevice, bytes);
 }
