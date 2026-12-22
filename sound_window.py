@@ -75,7 +75,7 @@ class _SoundList(NSView):
         self.ctl.click(y, event.clickCount() >= 2)
 
     def drawRect_(self, dirty):
-        w, pad = self.bounds().size.width, dw.PAD
+        w, pad = self.bounds().size.width, dw.PAD + 2     # text fields draw 2 points in
         second, third = NSColor.secondaryLabelColor(), NSColor.tertiaryLabelColor()
         for i, ((kind, it), y) in enumerate(zip(self.ctl.items, self.ctl.tops)):
             if not NSIntersectsRect(dirty, NSMakeRect(0, y, w, HEIGHTS[kind])):
