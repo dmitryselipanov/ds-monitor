@@ -94,6 +94,31 @@ class SoundWindowTests(unittest.TestCase):
         self.assertIn("couldn't refresh: no network", str(self.ctl.foot.stringValue()))
         self.shot("offline")
 
+    def test_opens_with_the_track_selected_in_cubase(self):
+        text = lambda: str(self.ctl.search.stringValue())
+        sw.show(track="PRIM Vln Sus 7", visible=False)
+        self.assertEqual(text(), "PRIM Vln Sus")
+        self.assertEqual(self.ctl.row()["cue"]["id"], "d1")
+        self.type("cello")
+        sw.show(track="PRIM Vln Sus 7", visible=False)                # same selection: last search
+        self.assertEqual(text(), "cello")
+        sw.show(track="Propheeet", visible=False)
+        self.assertEqual(text(), "Propheeet")
+        sw.show(visible=False)
+        self.assertEqual(text(), "Propheeet")
+
+    def test_a_click_outside_closes_it(self):
+        with mock.patch.object(sw, "NSEvent") as ev:
+            self.ctl.watch_clicks()
+            self.ctl.watch_clicks()                                   # opened again: one watcher
+            add = ev.addGlobalMonitorForEventsMatchingMask_handler_
+            self.assertEqual(add.call_count, 1)
+            self.ctl.panel.orderFrontRegardless()
+            add.call_args[0][1](None)
+            self.assertFalse(self.ctl.panel.isVisible())
+            ev.removeMonitor_.assert_called_once()
+            self.assertIsNone(self.ctl.outside)
+
     def test_nothing_loaded_yet(self):
         self.store.sounds, self.store.error = None, "timed out"
         self.ctl.update()

@@ -1,7 +1,7 @@
 """The Find a Sound window: type part of a track's name, see which cues play it. A small panel
 over Cubase, opened by its shortcut, the menu or MetaGrid. The cursor stays in the search box:
 ↑ ↓ move through the cues, Return (or a double click) opens the chosen one on the Sounds page of
-DS Scoring, Esc or the shortcut again closes. The panel takes the keys without making DS Monitor
+DS Scoring; Esc, the shortcut again or a click outside closes. The panel takes the keys without making DS Monitor
 the active app, so closing it leaves you in Cubase. Main thread only. Data: sound_find.py.
 """
 
@@ -9,7 +9,7 @@ import bisect
 import threading
 
 import objc
-from AppKit import (NSBezierPath, NSColor, NSFont, NSFontAttributeName,
+from AppKit import (NSBezierPath, NSColor, NSEvent, NSFont, NSFontAttributeName,
                     NSForegroundColorAttributeName, NSMakeRect, NSMutableParagraphStyle, NSPanel,
                     NSParagraphStyleAttributeName, NSRectFill, NSScreen, NSScrollView, NSView,
                     NSVisualEffectView, NSWorkspace)
@@ -24,6 +24,7 @@ NONACTIVATING = 1 << 7            # NSWindowStyleMaskNonactivatingPanel
 W, H = 460, 460
 TOP, FOOT = 76, 30                # the search box and status above the list, the coverage below
 HEIGHTS = {"film": 30, "track": 28, "cue": 22, "more": 28}
+MOUSE_DOWNS = 1 << 1 | 1 << 3 | 1 << 25      # left, right and other button down
 FRAME_NAME = "DSFindASound"       # the remembered position (tests leave it alone)
 PLACEHOLDER = "Track, instrument or cue"
 
@@ -115,15 +116,33 @@ class _SoundController(NSObject):
         self.chosen = None            # index in items of the chosen cue line
         self.name = self.cpr = None   # what Cubase has open
         self.film = self.cue = None   # its ids in DS Scoring
+        self.track = None             # the selected track last searched for
+        self.outside = None           # watches for clicks in other apps while the window is open
         return self
 
     @objc.python_method
-    def opened(self, name, cpr):
+    def opened(self, name, cpr, track=None):
         self.name, self.cpr = name, cpr
-        store.load()
+        sounds = store.load()
+        if track and track != self.track:       # another track selected since: search for it
+            self.track = track
+            self.search.setStringValue_(sounds.query_for(track) if sounds else track)
         self.update()
         if store.stale():
             threading.Thread(target=self._refresh, daemon=True).start()
+
+    @objc.python_method
+    def watch_clicks(self):
+        """Close on a click in another app: Cubase stays the active app while the window has the
+        keys, so its own windows don't take them back when clicked. The click still lands there."""
+        if self.outside is None:
+            self.outside = NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
+                MOUSE_DOWNS, lambda event: self.panel.close())
+
+    def windowWillClose_(self, note):
+        if self.outside is not None:
+            NSEvent.removeMonitor_(self.outside)
+            self.outside = None
 
     @objc.python_method
     def _refresh(self):
@@ -301,25 +320,27 @@ def _build():
     _state["panel"], _state["ctl"] = panel, ctl
 
 
-def show(name=None, cpr=None, visible=True):
-    """Open it (name, cpr: the project Cubase shows, whose film comes first). The last search is
-    still there, selected, so typing replaces it."""
+def show(name=None, cpr=None, track=None, visible=True):
+    """Open it (name, cpr: the project Cubase shows, whose film comes first; track: the track
+    selected there). A newly selected track is searched for; otherwise the last search is still
+    there. Either way it's selected, so typing replaces it."""
     if _state["panel"] is None:
         _build()
     panel, ctl = _state["panel"], _state["ctl"]
-    ctl.opened(name, cpr)
+    ctl.opened(name, cpr, track)
     if visible:
         panel.makeKeyAndOrderFront_(None)
         panel.orderFrontRegardless()
+        ctl.watch_clicks()
     panel.makeFirstResponder_(ctl.search)
     ctl.search.selectText_(None)
     return ctl
 
 
-def toggle(name=None, cpr=None):
+def toggle(name=None, cpr=None, track=None):
     """The shortcut: open it, or close it if it's the window being typed in."""
     p = _state["panel"]
     if p is not None and p.isVisible() and p.isKeyWindow():
         p.close()
     else:
-        show(name, cpr)
+        show(name, cpr, track)

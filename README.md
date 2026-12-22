@@ -54,8 +54,17 @@ window says so in orange: export again for an up-to-date list. Command line:
 the cursor in its search box. Type part of a track's name, an instrument or a cue (`propheeet`,
 `vln sus`, `1m13 pad`; every word must match) and it lists each matching track with the cues it
 plays in and for how long, the open film first, then the others. ↑ ↓ choose a cue; Return or a
-double click opens it on the Sounds page of DS Scoring. Esc, or the shortcut again, closes it and
-you're back in Cubase. The last search stays, selected, so typing replaces it.
+double click opens it on the Sounds page of DS Scoring. Esc, the shortcut again or a click outside
+closes it and you're back in Cubase. The last search stays, selected, so typing replaces it.
+
+**The selected track.** Select a track in Cubase and press the shortcut: the window opens with that
+track already searched for (without its copy number or "(D)" when no cue has the full name).
+If the selection hasn't changed since last time, the last search is still there. The name comes from
+`cubase_track_bridge.js`, a Cubase MIDI Remote script, over the IAC bus **DS Bridge**, and stays on
+this Mac. To install it, copy it to `~/Documents/Steinberg/Cubase/MIDI Remote/Driver
+Scripts/Local/DSScoring/TrackBridge/DSScoring_TrackBridge.js`, then reload the scripts in Cubase's
+MIDI Remote Manager (or restart Cubase). The log says `[bridge] Cubase sends the selected track`
+the first time a name arrives. Without it the window works as before.
 
 The data is DS Scoring's (Sounds › In cues), read through the Worker's `/monitor-sounds` with
 `DS_MONITOR_SECRET` each time the window opens. A copy in `~/Library/Caches/ds-monitor/sounds.json`

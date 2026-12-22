@@ -26,6 +26,8 @@ GAP = 3               # rests shorter than this still count as playing (as in DS
 
 CUE_NO = re.compile(r"^(\d{1,3}m(?:\d{1,3}[a-z]?|[a-z]))(?=$|[\s_.-])", re.I)
 
+COPY = re.compile(r"\s*(?:\([^()]*\)|\s\d+)$")       # " 2" or "(D)" at the end of a name
+
 
 def fold(s) -> str:
     return str(s or "").casefold().replace("ё", "е")
@@ -128,6 +130,18 @@ class Sounds:
             films[-1]["tracks"].append({"track": track, "tag": ", ".join(tags), "rows": rows})
         return {"films": films, "tracks": len(groups), "cues": len(cues),
                 "more": max(0, len(groups) - SHOWN)}
+
+    def query_for(self, track: str) -> str:
+        """What to search for a track selected in Cubase: its name, or, when no cue has that, the
+        name without a copy's number or marks ("PRIM Vln Sus 2", "Cello 1 (D)")."""
+        name = " ".join(track.split())
+        short = name
+        while short and not self.search(short)["tracks"]:
+            cut = COPY.sub("", short)
+            if cut == short:
+                return name
+            short = cut
+        return short or name
 
     def coverage(self, film: str | None = None) -> str:
         """"33 Days: 30 of 43 cues searched" (the others have no track XML imported)."""
