@@ -80,15 +80,19 @@ class FakeCubase:
                 elif t["name"] in hide:
                     t["hidden"] = True
                 elif t["name"] in p.get("show_names", ()) or \
-                        (self.reveal and t["path"] and t["path"][-1] in p.get("show_names", ())):
+                        (self.reveal and set(t["path"] or ()) & set(p.get("show_names", ()))):
                     t["hidden"] = False
+            if inactive:                                # a folder with nothing left to show goes too
+                self.hidden_folders |= {f for f in self.folders if any(
+                    t["path"] and t["path"][:len(f)] == f for t in self.tracks) and all(
+                    t["hidden"] for t in self.tracks if t["path"] and t["path"][:len(f)] == f)}
             for f in list(self.hidden_folders):
                 if f[-1] in p.get("show_names", ()):
                     self.hidden_folders.discard(f)
         elif name == cc.SELECT and p.get("select_shows") is not None:
             shows = set(p["select_shows"])              # the Select preset showing tracks
             for t in self.tracks:
-                if t["name"] in shows or (self.reveal and t["path"] and t["path"][-1] in shows):
+                if t["name"] in shows or (self.reveal and set(t["path"] or ()) & shows):
                     t["hidden"] = False
             for f in list(self.hidden_folders):
                 if f[-1] in shows:
@@ -466,6 +470,51 @@ class HiddenWhenSavedTests(unittest.TestCase):
         self.assertFalse([n for n in shown if n[:2].isdigit()], shown)   # no channels
         self.assertIn("WW", shown)
         self.assertNotIn("Flute 1", shown)
+
+
+class SharedFolderNameTests(unittest.TestCase):
+    """1m09: WW, BRASS and STRINGS each have an ENSEMBLE folder, only WW's in use. Showing the
+    closed ones by name brought back every disabled track in WW's, which was open."""
+
+    def setUp(self):
+        ens, albions = ("WW", "ENSEMBLE"), ("WW", "ENSEMBLE", "SF ALBIONS WW")
+        bass = ("SYNTHETICS/DESIGN", "SYNTH BASS")
+        folders = [("WW",), ens, albions, ("WW", "BWW"), ("BRASS",), ("BRASS", "ENSEMBLE"), ("STRINGS",),
+                   ("STRINGS", "ENSEMBLE"), ("STRINGS", "S+A PRIM"), bass[:1], bass]
+        off = [("Iceni Ww Low Longs", albions), ("Uist Ww Hi Longs T", albions), ("Flute 1", ("WW", "BWW")),
+               ("A1 Brass", ("BRASS", "ENSEMBLE")), ("VII Str Ens Pizz", ("STRINGS", "ENSEMBLE"))]
+        used = [("Tundra Ww High Longs", albions), ("PRIM Vln Sus", ("STRINGS", "S+A PRIM"))]
+        self.ui = FakeCubase(folders, used + off + [("12k_SYNTH BASS DRY", bass)], ["Ziggy Anger Manager"], screen=40)
+        for t in self.ui.tracks:
+            t["disabled"] = (t["name"], t["path"]) in off
+        self.project = {"folders": [{"path": f} for f in folders],
+                        "tracks": [dict(t, at=i, data=not t["disabled"]) for i, t in enumerate(self.ui.tracks)]}
+        self.moves = [{"name": "Ziggy Anger Manager", "dest": bass, "why": "", "at": 99}]
+
+    def run_sort(self):
+        with mock.patch.object(cc, "write_presets", self.ui.write_presets):
+            return folder_sort.sort(self.ui, self.moves, cmd=self.ui, project=self.project,
+                                    open_after=folder_sort.folder_plan.used_folders(self.project, self.moves))
+
+    def test_ends_with_disabled_tracks_hidden_and_only_folders_in_use_open(self):
+        out = self.run_sort()
+        self.assertEqual((out["moved"], out["stopped"]), (["Ziggy Anger Manager"], ""))
+        rows = self.ui._all_rows()
+        self.assertEqual([r["name"] for r in rows if not r["folder"]],
+                         ["PRIM Vln Sus", "Ziggy Anger Manager", "Tundra Ww High Longs"])
+        names = [r["name"] for r in rows if r["folder"]]
+        self.assertIn("BRASS", names)                    # all disabled: in view, closed
+        self.assertIn("BWW", names)
+        self.assertFalse(self.ui.folders[("BRASS",)])
+        self.assertFalse(self.ui.folders[("WW", "BWW")])
+
+    def test_says_so_when_disabled_tracks_stay_on_screen(self):
+        real = self.ui.run
+        def run(name, wait=0):
+            if not (name == cc.SHOW and self.ui.presets.get("hide_inactive")):   # never acted on
+                real(name, wait)
+        self.ui.run = run
+        self.assertIn("Disabled tracks still shown", self.run_sort()["stopped"])
 
 
 class OpenOnScreenTests(unittest.TestCase):

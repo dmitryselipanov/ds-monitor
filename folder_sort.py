@@ -312,17 +312,23 @@ def channels_on_screen(rs: list[dict]) -> list[str]:
     return [r["name"] for r in rs if not r["folder"] and folder_plan.SECTION.match(r["name"])]
 
 
-def finish(ui, cmd, hidden, paths, check=(), note=lambda text: None, folders=()) -> str:
+def disabled_on_screen(rs: list[dict], disabled) -> list[str]:
+    """Rows shown that are disabled tracks (`disabled`: match keys): the end view hides them."""
+    return [r["name"] for r in rs if not r["folder"] and track_list.match_key(r["name"]) in disabled]
+
+
+def finish(ui, cmd, hidden, paths, check=(), note=lambda text: None, folders=(), disabled=()) -> str:
     """The view every sort ends with, whatever happened before: what was hidden for a folder's
     turn shown again, everything folded, `paths` (and their parents) open, disabled tracks,
-    group and FX channels hidden (exactly Dmitry's Hide_Unhide disabled tracks preset), and
+    group and FX channels hidden (cubase_commands.hide_inactive_filter), and
     every folder (`folders`: names) shown again, closed unless open above: Cubase's "disabled"
     filter also takes a folder whose tracks are all disabled (4m42: WW).
     Cubase reads a preset file when its command arrives, so a file rewritten while commands
     are still queued gives the wrong result (4m42 on 1,846 tracks: the channels stayed). So the
     last four steps come from ONE write (Fold All, Open, Show = hide inactive, Select = show
     the folders) and are only re-sent, never rewritten, when the check fails: `check` folders
-    must read open and no group/FX channel may be on screen. Returns a problem, or ""."""
+    must read open and no group/FX channel or disabled track (`disabled`: match keys) may be on
+    screen. Returns a problem, or ""."""
     names = sorted({part for p in paths for part in p})
 
     def look(fn, default=None):
@@ -367,13 +373,15 @@ def finish(ui, cmd, hidden, paths, check=(), note=lambda text: None, folders=())
         if rs is None:                   # can't read the screen (stopped): trust the commands
             return ""
         shut, chans = closed_on_screen(rs, check), channels_on_screen(rs)
-        if not shut and not chans:
+        off = disabled_on_screen(rs, disabled)
+        if not shut and not chans and not off:
             return ""
         problem = " ".join(filter(None, [
             "Left closed: " + ", ".join(" › ".join(p) for p in shut) + "." if shut else "",
-            f"Group/FX channels still shown ({', '.join(chans[:3])}…)." if chans else ""]))
+            f"Group/FX channels still shown ({', '.join(chans[:3])}…)." if chans else "",
+            f"Disabled tracks still shown ({', '.join(off[:3])}…)." if off else ""]))
         note(f"{problem} Setting the view again, slower." if slow < 3 else problem)
-    return problem + " Run Sort again or set the view by hand."
+    return problem + " Set the view by hand."
 
 
 def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None,
@@ -383,8 +391,8 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
     screen). project (folder_plan.read): with it, tracks land above the folder's group/FX
     channels (the folder is opened with its own visible instruments and all but its first
     channel hidden for the moment). open_after: folders (paths) to leave open at the end,
-    with those the tracks went to; None (no XML export, so which folders hold data is
-    unknown): the folders open on screen when the sort starts. Returns {"moved": [names], "left": [(name, why)],
+    with those the tracks went to; None (unknown): the folders open on screen when the sort
+    starts. Returns {"moved": [names], "left": [(name, why)],
     "stopped": ""}."""
     out = {"moved": [], "left": [], "stopped": ""}
     hidden: set[str] = set()             # loose tracks hidden for a folder's turn
@@ -640,12 +648,19 @@ def sort(ui, moves: list[dict], only_one=False, note=lambda text: None, cmd=None
             # folders shown again (WW: all disabled, so the hide preset takes the folder too),
             # only those that end closed: showing an open one brings back what's hidden inside
             # it (4m42: PERC's channels). Closed, what comes back inside stays out of sight.
+            # Presets know folders by name only, so a name an open folder has too is left out
+            # (1m09: ENSEMBLE of BRASS brought back every disabled track in WW's).
+            opened = {p[-1] for p in check}
             every = [f["path"][-1] for f in (project or {}).get("folders", [])
-                     if f["path"] not in check and (len(f["path"]) == 1 or f["path"][:-1] in check)]
+                     if f["path"][-1] not in opened
+                     and (len(f["path"]) == 1 or f["path"][:-1] in check)]
             # checked open afterwards: only where tracks went (they hold one at least). A folder
             # open with everything in it hidden reads as closed on screen: no false alarm.
             went_to = {dest_of[n] for n in out["moved"] if n in dest_of}
-            problem = finish(ui, cmd, hidden, check, went_to, note, folders=every)
+            key = track_list.match_key
+            disabled = {key(t["name"]) for t in tracks if t.get("disabled")} - \
+                       {key(t["name"]) for t in tracks if not t.get("disabled")}
+            problem = finish(ui, cmd, hidden, check, went_to, note, folders=every, disabled=disabled)
             if problem:
                 out["stopped"] = (out["stopped"] + " " if out["stopped"] else "") + problem
     return out
@@ -668,18 +683,9 @@ def run(cpr, only_one=False, note=lambda text: None, moves=None) -> dict:
             cmd = cubase_commands.Commands()
         except Exception as e:
             note(f"Without folding: {e}")
-    open_after = None                    # unknown: sort() keeps the folders open on screen
     try:
-        import tracks_with_data
-        rep = tracks_with_data.report(cpr)
-        if rep["export"] is not None:
-            open_after = folder_plan.data_folders(project, rep["rows"])
-        else:
-            note("No XML export yet: the folders open now stay open")
-    except Exception as e:
-        note(f"Folders with data unknown ({e}): the folders open now stay open")
-    try:
-        return sort(ui, moves, only_one, note, cmd, project=project, open_after=open_after)
+        return sort(ui, moves, only_one, note, cmd, project=project,
+                    open_after=folder_plan.used_folders(project, moves))
     finally:
         ui.close()
         if cmd:

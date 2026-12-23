@@ -107,7 +107,8 @@ GROUP_MEDIA, FX_MEDIA = 11, 12      # media types of group / FX channels (Dmitry
 
 def hide_inactive_filter():
     """( disabled OR group channel OR FX channel ) AND a track: Dmitry's "Hide_Unhide disabled
-    tracks" preset's filter, rebuilt byte for byte (test_ple_binary)."""
+    tracks" preset's filter as it was until 2026-12-21, rebuilt byte for byte (test_ple_binary).
+    Theirs hides disabled tracks only since then; Sort's ending hides the channels too."""
     mt = lambda v: B.condition("leMediaTypeTarget", 200, B.Obj("LeMediaTypeValue", ("u32", v)),
                                (0, 255, 0))
     return [B.token(LEFT), B.flags_are(8), B.token(OR), mt(GROUP_MEDIA), B.token(OR), mt(FX_MEDIA),

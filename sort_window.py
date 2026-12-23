@@ -22,6 +22,7 @@ from pick_model import Picker
 WIDTH = 520
 SHOW_W = 230                # the In use | Everything switch
 _open = []
+_done: dict = {}            # (path, mtime) of a save → "at" of the tracks sorted since it
 log = lambda msg: None      # monitor.py sets this to its log()
 
 
@@ -50,13 +51,15 @@ def without(moves: list[dict], off: set[int], moved: set[int]) -> tuple[list[dic
     return [moves[i] for i in keep], {k for k, i in enumerate(keep) if i in off}
 
 
-def subtitle(moves: list[dict], everything: bool) -> str:
-    """The line under the cue's name, after when it was saved."""
+def subtitle(moves: list[dict], everything: bool, done=0) -> str:
+    """The line under the cue's name, after when it was saved. done: tracks sorted since."""
     n, both = len(to_sort(moves, everything)), len(to_sort(moves, True))
     if n:
         return "untick what should stay"
     if both:
-        return f"no track in use to sort, {both} unused under Everything"
+        return f"no {'more tracks' if done else 'track'} in use to sort, {both} unused under Everything"
+    if done:
+        return "everything is sorted"
     return "no loose tracks with a folder to go to"
 
 
@@ -68,7 +71,7 @@ class _SortController(NSObject):
         self.moves = moves
         self.everything = False         # the switch: unused tracks listed too
         self.off = set()                # moves unticked by hand, kept when the switch is flipped
-        self.moved = set()              # moves done by a Sort since the list was read
+        self.save = None                # (path, mtime) of the save the list is from
         self.show = None                # the switch itself
         self.index = []                 # moves index per tickable row
         self.boxes, self.labels, self.tops, self.heads, self.sections = [], [], [], [], []
@@ -95,12 +98,16 @@ class _SortController(NSObject):
         if self.running:
             sender.setSelectedSegment_(int(self.everything))
             return
+        # after this click: the tab is rebuilt
+        callAfter(show, self.cpr, self.moves, True, sender.selectedSegment() == 1, self.unticked(),
+                  self.dirty)
+
+    @objc.python_method
+    def unticked(self):
         off = set(self.off)
         for k, on in enumerate(self.picker.on):
             (off.discard if on else off.add)(self.index[k])
-        moves, off = without(self.moves, off, self.moved)
-        # after this click: the tab is rebuilt
-        callAfter(show, self.cpr, moves, True, sender.selectedSegment() == 1, off, self.dirty)
+        return off
 
     # the list's mouse and keys: the same as the Tracks with Data panel
     @objc.python_method
@@ -211,15 +218,19 @@ class _SortController(NSObject):
         meant = {self.moves[i]["name"] for k, i in enumerate(self.index) if self.picker.on[k]}
         left = {n: why for n, why in r["left"] if n in meant and why != "unticked"}
         moved = set(r["moved"])
+        # the moved tracks leave the list: the saved file still has them where they were, so
+        # they'd be offered (and sorted) again until the next save
+        done = {self.moves[i]["at"] for k, i in enumerate(self.index)
+                if self.picker.on[k] and self.moves[i]["name"] in moved and self.moves[i]["name"] not in left}
+        if done:
+            _done.setdefault(self.save, set()).update(done)
+            show(self.cpr, self.moves, True, self.everything, self.unticked(), self.dirty)
+            self = _open[0][1]              # the tab was rebuilt
         for k, i in enumerate(self.index):
-            name, label = self.moves[i]["name"], self.labels[k]
-            if name in left and name not in moved:
-                label.setTextColor_(NSColor.systemOrangeColor())
-                label.setToolTip_(left[name])
-            elif name in moved and self.picker.on[k]:
-                label.setTextColor_(NSColor.secondaryLabelColor())
-                label.setToolTip_("Moved")
-                self.moved.add(i)
+            name = self.moves[i]["name"]
+            if name in left:
+                self.labels[k].setTextColor_(NSColor.systemOrangeColor())
+                self.labels[k].setToolTip_(left[name])
         text = f"Moved {len(r['moved'])} in {r.get('secs', 0):.0f} s"
         if left:
             text += f" · {len(left)} not (orange)"
@@ -227,7 +238,7 @@ class _SortController(NSObject):
             text = f"Stopped, {text}. {r['stopped']}"
         self.status.setTextColor_(NSColor.systemOrangeColor() if r["stopped"] or left
                                   else NSColor.secondaryLabelColor())
-        self.status.setStringValue_(text)
+        self.status.setStringValue_(text + (f" · {UNSAVED}" if done and not r["stopped"] else ""))
         self.status.setToolTip_("\n".join([text] + [f"{n}: {w}" for n, w in left.items()]))
         log(f"[sort] {text}" + "".join(f"; {n}: {w}" for n, w in left.items()))
         self._count()
@@ -427,18 +438,29 @@ def close_all():
     organise_window.close()
 
 
+UNSAVED = "save in Cubase before you Rescan"
+
+
 def show(cpr: Path, moves: list[dict], select=True, everything=False, off=(), dirty=False):
     """The Sort tab of the Routing and Sort panel (organise_window) for the open project's
     saved file `cpr` and its plan. everything: list the unused tracks too (it opens on the ones
-    in use); off: moves (indexes) to leave unticked; dirty: outputs fixed since the save."""
+    in use); off: moves (indexes) to leave unticked; dirty: outputs fixed since the save.
+    Tracks sorted since that save are left out: the file still has them in their old place."""
     import organise_window as ow
+    try:
+        save = (str(cpr), cpr.stat().st_mtime_ns)
+    except OSError:
+        save = (str(cpr), None)
+    sorted_ = _done.get(save, set())
+    moved = {i for i, m in enumerate(moves) if m.get("at") in sorted_}
+    moves, off = without(moves, set(off), moved)
     n = len(to_sort(moves, everything))
     doc_h = sum(dw.HEADING + dw.HEAD_GAP + dw.ROW * len(i) for _, i in groups(moves, everything)) + 20
     needed = dw.TOP + doc_h + 66
     _open.clear()
     panel, bg, w, h = ow.host(ow.SORT, cpr.stem, needed if moves else 200)
     ctl = _SortController.alloc().initWithMoves_(moves)
-    ctl.cpr, ctl.everything, ctl.off = cpr, everything, set(off)
+    ctl.cpr, ctl.everything, ctl.off, ctl.save = cpr, everything, set(off), save
 
     title = dw._text(cpr.stem, NSMakeRect(dw.PAD, h - 58, w - 2 * dw.PAD - SHOW_W - 8, 24), size=18,
                      weight=dw.NSFontWeightBold)
@@ -464,7 +486,7 @@ def show(cpr: Path, moves: list[dict], select=True, everything=False, off=(), di
     seg.setAutoresizingMask_(dw.NSViewMinXMargin | dw.NSViewMinYMargin)
     bg.addSubview_(seg)
     ctl.show = seg
-    sub = dw._text(f"{saved} · {subtitle(moves, everything)}",
+    sub = dw._text(f"{saved} · {subtitle(moves, everything, len(moved))}",
                    NSMakeRect(dw.PAD, h - 80, w - 2 * dw.PAD, 16), size=12,
                    color=NSColor.secondaryLabelColor())
     sub.setAutoresizingMask_(dw.NSViewWidthSizable | dw.NSViewMinYMargin)
@@ -483,7 +505,8 @@ def show(cpr: Path, moves: list[dict], select=True, everything=False, off=(), di
     again.setAutoresizingMask_(dw.NSViewMinXMargin)
     again.setToolTip_("Read the saved project again (after Fix Outputs: save in Cubase first)")
     bg.addSubview_(again)
-    status = dw._text("Ends with the folders with data open, disabled tracks and channels hidden",
+    status = dw._text(f"{len(moved)} sorted since the last save: {UNSAVED}" if moved else
+                      "Ends with only the folders in use open, disabled tracks and channels hidden",
                       NSMakeRect(dw.PAD, 46, w - 2 * dw.PAD, 16), size=11,
                       color=NSColor.tertiaryLabelColor())
     status.setAutoresizingMask_(dw.NSViewWidthSizable)

@@ -31,7 +31,11 @@ class PanelModelTests(unittest.TestCase):
         self.assertIn("untick", subtitle(empty, True))
         self.assertIn("no loose tracks", subtitle([], False))
 
-    def test_moved_tracks_leave_the_list_when_it_is_switched(self):
+    def test_subtitle_after_a_sort(self):
+        self.assertEqual(subtitle([], False, done=6), "everything is sorted")
+        self.assertIn("no more tracks in use", subtitle([dict(MOVES[0], data=False)], False, done=6))
+
+    def test_moved_tracks_leave_the_list(self):
         left, off = without(MOVES, off={3}, moved={0, 1})
         self.assertEqual([m["name"] for m in left], ["Gtr", "Propheeet", "Propheeet"])
         self.assertEqual(off, {1})
