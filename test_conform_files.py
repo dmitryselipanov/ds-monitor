@@ -256,6 +256,8 @@ class HeldTests(Case):
                            ("1m07 Night Drive 01.14.18.20 notes.txt", "not a WAV or MIDI")):
             with self.subTest(name):
                 p = self.folder / name
+                if p.exists():
+                    self.skipTest("this disk ignores case, so the two files can't exist side by side")
                 p.write_bytes(cubase_bwf(self.samples))
                 self.assertHeld(text)
                 p.unlink()
