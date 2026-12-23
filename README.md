@@ -278,6 +278,32 @@ no episode folder is left alone (the log says so). Cubase backups (`-01.cpr`) an
 count. It goes through the Worker's `/monitor-cue-event` with `DS_MONITOR_SECRET`, the same secret
 the mixdown publisher uses, so nothing new needs setting up.
 
+**Stems exported → Mixing.** DS Scoring does this one itself: once a cue's Dropbox `Mix/Prep`
+folder holds its `00_2MIX.wav` and no file has arrived for 2 minutes, the cue moves to **Mixing**
+(checked every 5 minutes). After you set a cue back, only a newly exported `00_2MIX` moves it again.
+
+## Folder colors by stage
+
+Each cue's folder in `PROJECTS` carries a Finder tag with its DS Scoring stage, in the same color:
+
+| Stage | Finder |
+|---|---|
+| Spotting | gray |
+| Writing | blue |
+| Composed | yellow |
+| Orchestrated | red |
+| Recorded | purple |
+| Mixing | orange |
+| Delivered | green |
+
+DS Monitor asks DS Scoring once a minute (`/monitor-stages`, with `DS_MONITOR_SECRET`) and changes
+only the folders that differ, so colors catch up after the Mac was off. The director's status is
+never shown. Your own tags stay; only these seven stage tags are added or replaced, and one removed
+by hand comes back within half an hour. Omitted cues have no stage tag. Completed and cancelled
+projects are left alone. A project's folder is found by its Cubase folder name or title in DS
+Scoring, spelled the same. Turn it off with `"cue_folder_colors": false` in
+`~/.ds-monitor-config.json`.
+
 ## Video previews to Dropbox
 
 In Cubase's **Export Video** dialog, set **File Path** to a folder named
