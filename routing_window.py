@@ -10,7 +10,8 @@ import threading
 
 import objc
 from AppKit import (NSApp, NSButton, NSColor, NSFont, NSMakeRect, NSPanel, NSPasteboard,
-                    NSPopUpButton, NSScreen, NSScrollView, NSView, NSVisualEffectView)
+                    NSPopUpButton, NSScreen, NSScrollView, NSSegmentedControl, NSView,
+                    NSVisualEffectView)
 import bisect
 
 from data_window import (KEY_A, KEY_DOWN, KEY_END, KEY_HOME, KEY_PAGE_DOWN, KEY_PAGE_UP, KEY_SPACE,
@@ -44,6 +45,7 @@ SUGGEST_W = 220     # right-hand column: the output it should get (text, or a me
 CHECK_W = 24        # the tick box in front of a fixable row
 MIN_FIX_W = 600     # narrowest the window can be with the Fix Outputs column
 PICK = "Pick a group…"
+SHOW_W = 210        # the In use | Everything switch
 SET_TICKED = "Group for ticked rows…"
 
 _open = []          # panels and their controllers, kept so they aren't garbage-collected
@@ -62,7 +64,16 @@ class _RoutingController(NSObject):
         self.dragging = False
         self.button = self.status = self.panel = None
         self.running, self.log = False, (lambda s: None)
+        self.flip = None           # shows the other side of the switch
+        self.everything = False
         return self
+
+    def switchTracks_(self, sender):
+        """In use | Everything: the same check, listed again."""
+        if self.running or not self.flip:
+            sender.setSelectedSegment_(int(self.everything))
+            return
+        callAfter(self.flip, sender.selectedSegment() == 1)      # after this click: the tab is rebuilt
 
     def copyList_(self, sender):
         pb = NSPasteboard.generalPasteboard()
@@ -453,11 +464,16 @@ def _list_view(groups, w, fix_of=None, ctl=None):
 
 
 def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, recheck=None,
-         fixes: list[dict] | None = None, log=None, select=True, wrong_folder: int = 0):
+         fixes: list[dict] | None = None, log=None, select=True, wrong_folder: int = 0,
+         every: tuple | None = None, everything=False):
     """Fill the Routing tab of the Routing and Sort panel for `project` (organise_window).
     recheck: called by Check Again. fixes: routing_fix.fixes_for(issues …), in the same order,
-    for the Fix Outputs column. select: bring the tab to the front."""
+    for the Fix Outputs column. select: bring the tab to the front. every: (issues, fixes) with the
+    empty and disabled tracks too, for the In use | Everything switch (it opens on In use)."""
     import organise_window as ow
+    used = (issues, fixes)
+    if everything and every:
+        issues, fixes = every
     groups = grouped(issues)
     note_h = (16 * (1 + len(note) // 66) + 2) if note else 0
     head_h = TOP + (note_h + 4 if note_h else 0)
@@ -476,7 +492,9 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
     by_issue = {id(i): f for i, f in zip(issues, fixes or [])}
     fix_of = (lambda r: by_issue.get(id(r))) if fixes else None
 
-    title = _text(project, NSMakeRect(PAD, h - 58, w - 2 * PAD - 80, 24), size=18, weight=NSFontWeightBold)
+    seg_w = SHOW_W + 8 if every else 0
+    title = _text(project, NSMakeRect(PAD, h - 58, w - 2 * PAD - 80 - seg_w, 24), size=18,
+                  weight=NSFontWeightBold)
     title.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)
     bg.addSubview_(title)
     n = len(issues)
@@ -498,6 +516,25 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
     copy.setFrame_(NSMakeRect(w - PAD - 70, h - 56, 70, 22))
     copy.setAutoresizingMask_(NSViewMinXMargin | NSViewMinYMargin)
     bg.addSubview_(copy)
+
+    if every:
+        seg = NSSegmentedControl.alloc().initWithFrame_(
+            NSMakeRect(w - PAD - 70 - seg_w, h - 58, SHOW_W, 24))
+        seg.setSegmentCount_(2)
+        for i, (label, tip, count) in enumerate((
+                ("In use", "Only enabled tracks that hold MIDI or audio", len(used[0])),
+                ("Everything", "Empty and disabled tracks too", len(every[0])))):
+            seg.setLabel_forSegment_(f"{label}  {count}", i)
+            seg.setWidth_forSegment_(SHOW_W / 2 - 3, i)
+            seg.cell().setToolTip_forSegment_(tip, i)
+        seg.setSelectedSegment_(int(everything))
+        seg.setTarget_(ctl)
+        seg.setAction_("switchTracks:")
+        seg.setAutoresizingMask_(NSViewMinXMargin | NSViewMinYMargin)
+        bg.addSubview_(seg)
+        ctl.everything = everything
+        ctl.flip = lambda on: show(project, used[0], note, secs, recheck, used[1], log, True,
+                                   wrong_folder, every, on)
 
     top = TOP
     if note:
@@ -552,7 +589,9 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         scroll.setDocumentView_(_list_view(groups, w, fix_of, ctl))
         bg.addSubview_(scroll)
     else:
-        ok = _text("No issues in tracks added or changed since the template.",
+        more = len(every[0]) if every else 0
+        ok = _text("No issues in tracks added or changed since the template."
+                   + (f" {more} on unused tracks, under Everything." if more else ""),
                    NSMakeRect(PAD, h - top - 20, w - 2 * PAD, 16), size=12,
                    color=NSColor.secondaryLabelColor())
         ok.setAutoresizingMask_(NSViewWidthSizable | NSViewMinYMargin)

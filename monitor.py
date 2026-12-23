@@ -621,7 +621,8 @@ def check_routing_now():
     """Menu item: compare the last saved project's routing with the template and report slips in
     tracks added or re-routed since. Save in Cubase (Cmd+S) first: it reads the file on disk.
     The result opens in its own window (and as a notification, when macOS allows them)."""
-    from cpr_routing import routing_records, template_records, project_issues, describe, short, enabled_tracks, only_enabled
+    from cpr_routing import routing_records, template_records, project_issues, describe, short
+    import folder_plan
     t0 = time.time()
     _routing("checking")
     project = newest_project()
@@ -642,15 +643,12 @@ def check_routing_now():
         t1 = time.time(); tmpl = template_records(template); t_tmpl = time.time() - t1
         t1 = time.time(); data = project.read_bytes(); t_read = time.time() - t1
         t1 = time.time(); proj = routing_records(data); t_parse = time.time() - t1
-        issues = project_issues(proj, tmpl)
-        # disabled tracks aren't checked: only those enabled at the latest export of this cue
-        enabled, export = enabled_tracks(project)
-        if enabled is not None:
-            issues, skipped = only_enabled(issues, enabled)
-            log(f"[routing] enabled tracks from {export.name}; skipped (disabled or added since): {', '.join(skipped) or 'none'}")
-        else:
-            skipped = []
-            log("[routing] no XML export next to the project yet: disabled tracks can't be told apart")
+        every = project_issues(proj, tmpl)
+        # by default only tracks in use (enabled, with MIDI or audio), as the saved project has them
+        issues = project_issues(folder_plan.used_records(folder_plan.read(data)["tracks"], proj), tmpl)
+        names = {i["track"] for i in issues}
+        skipped = [i["track"] for i in every if i["track"] not in names]
+        log(f"[routing] not in use, only under Everything: {', '.join(skipped) or 'none'}")
     except Exception as e:
         log(f"[routing] check failed: {e}")
         _routing("error", project.stem, [f"Couldn't read the project's routing: {e}"[:120]])
@@ -661,7 +659,6 @@ def check_routing_now():
         f"(find {t_find:.1f}s, template {t_tmpl:.1f}s, read {len(data) / 1e6:.0f} MB {t_read:.1f}s, parse {t_parse:.1f}s)")
     for i in issues:
         log(f"[routing] {project.stem}: {describe(i)}")
-    _routing("issues" if issues else "ok", project.stem, [short(i) for i in issues], secs)
     log(f"[routing] {project.stem}: " + (f"{len(issues)} routing issue{'s' if len(issues) != 1 else ''}"
                                          if issues else "routing OK"))
     routing_state["issues"] = issues
@@ -670,14 +667,16 @@ def check_routing_now():
         from cpr_routing import group_names
         from routing_fix import cue_history, fixes_for
         history = cue_history(project)            # where these names go in the film's other cues
-        routing_state["fixes"] = fixes_for(issues, tmpl, group_names(data).values(), history)
+        groups = list(group_names(data).values())
+        routing_state["fixes"] = fixes_for(issues, tmpl, groups, history)
+        routing_state["every"] = (every, fixes_for(every, tmpl, groups, history))
     except Exception as e:
         log(f"[routing] suggestions failed: {e}")
         routing_state["fixes"] = None
-    if enabled is None:
-        routing_state["note"] = "No XML export next to this project yet, so disabled tracks are included."
-    else:
-        routing_state["note"] = ""
+        routing_state["every"] = (every, None)
+    routing_state["note"] = ""
+    # last: the panel opens as soon as the status changes
+    _routing("issues" if issues else "ok", project.stem, [short(i) for i in issues], secs)
     if issues:
         names = ", ".join(i["track"] for i in issues[:4]) + (" …" if len(issues) > 4 else "")
         notify("DS Monitor", f"{project.stem}: {len(issues)} routing issue{'s' if len(issues) != 1 else ''}", names)
@@ -1982,12 +1981,12 @@ class DSMonitorApp(rumps.App):
             if _same_file(r.get("cpr"), cpr) and r["status"] in ("ok", "issues"):
                 routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
                                     recheck=lambda: self.check_routing(None),
-                                    fixes=r.get("fixes"), log=log, select=False,
+                                    fixes=r.get("fixes"), log=log, select=False, every=r.get("every"),
                                     wrong_folder=sum(1 for m in folder_plan.to_sort(moves) if m.get("src")))
             else:
                 routing_window.placeholder(cpr.stem, recheck=lambda: self.check_routing(None))
             organise_window.select("Sort" if any(m["dest"] for m in moves) else "Routing")
-            log(f"[sort] panel for {cpr.name}: {len(folder_plan.to_sort(moves))} with data to sort")
+            log(f"[sort] panel for {cpr.name}: {len(folder_plan.to_sort(moves))} in use to sort")
         except Exception as e:
             log(f"[sort] failed: {e}")
             rumps.alert("Sort into Folders", f"Couldn't plan the sort: {e}")
@@ -2102,11 +2101,12 @@ class DSMonitorApp(rumps.App):
                         log(f"[sort] {cpr.name}: {folder_plan.summary(moves)}")
                     except Exception as e:
                         log(f"[sort] no Sort tab for {cpr.name}: {e}")
-                to_sort = folder_plan.to_sort(moves or [])      # with data: what the Sort tab opens on
+                to_sort = folder_plan.to_sort(moves or [])      # in use: what the Sort tab opens on
                 wrong = sum(1 for m in to_sort if m.get("src"))
                 routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
                                     recheck=lambda: self.check_routing(None),
-                                    fixes=r.get("fixes"), log=log, select=False, wrong_folder=wrong)
+                                    fixes=r.get("fixes"), log=log, select=False, wrong_folder=wrong,
+                                    every=r.get("every"))
                 if moves is not None:
                     sort_window.log = log
                     sort_window.show(cpr, moves, select=False)

@@ -82,13 +82,16 @@ def wav_file_problem(path: Path) -> str | None:
 
 
 def file_is_open(path: Path) -> bool:
-    """True while any process (Cubase while exporting) still has the file open."""
+    """True while any process (Cubase while exporting) still has the file open. The Claude app's
+    virtual machine doesn't count: it keeps files of a folder shared with it open long after
+    reading them (1m09's export, 2026-12-22: 20 tries, never slimmed)."""
     try:
         result = subprocess.run(
-            ["/usr/sbin/lsof", "-t", "--", str(path)],
+            ["/usr/sbin/lsof", "+c", "0", "-F", "pc", "--", str(path)],
             capture_output=True, timeout=20,
         )
-        return result.returncode == 0 and bool(result.stdout.strip())
+        who = [l[1:] for l in result.stdout.decode("utf-8", "replace").splitlines() if l[:1] == "c"]
+        return any(not n.startswith("com.apple.Virtu") for n in who)
     except (OSError, subprocess.TimeoutExpired):
         return True  # Unable to verify: keep waiting.
 
