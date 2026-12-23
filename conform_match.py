@@ -16,6 +16,7 @@ Needs ffmpeg and numpy. The matching works on arrays, so it can be tested withou
 
 from __future__ import annotations
 
+import functools
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -34,10 +35,10 @@ SAME = 0.45                      # frame distance below this: the same frame (ty
 FLAT = 3.0                       # contrast (0–255) under which a frame has nothing to compare
 MIN_INFORMATIVE = 48             # frames with something in them that a cue needs
 MIN_MARGIN = 0.12                # how much better than the next best place in the film
-STEP = 0.04                      # a neighbouring offset counts as worse on a frame from here
+STEP = 0.01                      # a neighbouring offset counts as worse on a frame from here
 WINDOW, HOP = 3.0, 1.5           # seconds
 SOUND_OK = 0.6                   # correlation of a window that counts as the same sound
-SOUND_TOLERANCE = 0.35           # frames between sound and picture; half a frame would be a guess
+SOUND_TOLERANCE = 0.1            # frames between sound and picture (real cuts agree within 0.001)
 MAX_SOUND_LAG = 3.0              # frames a WAV may sit off its own video
 
 
@@ -63,53 +64,63 @@ class Film:
         return len(self.thumbs)
 
 
-def video_times(ffmpeg: str, path: Path, rate: str) -> tuple[int, Fraction]:
-    """(frames, time of the first one). Refuses a file whose frames aren't evenly spaced at `rate`."""
-    run = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-map", "0:v:0", "-c", "copy",
-                          "-f", "framecrc", "-"], capture_output=True, stdin=subprocess.DEVNULL)
-    if run.returncode:
-        raise MatchError(f"{path.name}: ffmpeg can't read the video")
-    tb, pts = None, []
-    for line in run.stdout.decode("ascii", "replace").splitlines():
-        if line.startswith("#tb 0:"):
-            tb = Fraction(line.split(":", 1)[1].strip())
-        elif line[:1] == "0":
-            pts.append(int(line.split(",")[2]))
-    if not tb or len(pts) < 2:
-        raise MatchError(f"{path.name}: no video frames")
-    pts.sort()
-    step = 1 / RATES[rate][1] / tb
-    for i, p in enumerate(pts):
-        if abs(p - pts[0] - i * step) > 1:
-            raise MatchError(f"{path.name}: isn't {rate} fps all the way through "
-                             f"(first uneven frame: {i})")
-    return len(pts), pts[0] * tb
+def check_times(times: list[Fraction], rate: str, name: str) -> Fraction:
+    """The time of the first frame. Refuses frames that aren't evenly spaced at exactly `rate`."""
+    if not times:
+        raise MatchError(f"{name}: no video frames could be read")
+    frame = 1 / RATES[rate][1]
+    for i, t in enumerate(times):
+        if abs(t - times[0] - i * frame) > frame / 20:
+            raise MatchError(f"{name}: isn't {rate} fps all the way through (first uneven frame: {i})")
+    return times[0]
+
+
+@functools.lru_cache
+def every_frame(ffmpeg: str) -> tuple[str, ...]:
+    """The option that passes each frame through once, whatever this ffmpeg calls it."""
+    for option in (("-fps_mode", "passthrough"), ("-vsync", "0")):
+        if subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=16x16:d=0.1", *option,
+                           "-f", "null", "-"], capture_output=True, stdin=subprocess.DEVNULL).returncode == 0:
+            return option
+    raise MatchError("this version of ffmpeg isn't supported")
 
 
 def read_film(ffmpeg: str, path: Path, rate: str, cache: Path, progress=lambda done, total: None) -> Film:
-    """Decode every frame to a small grey picture. The count must match the file's own."""
-    count, first = video_times(ffmpeg, path, rate)
-    thumbs = np.lib.format.open_memmap(cache, mode="w+", dtype=np.uint8, shape=(count, TH, TW))
-    proc = subprocess.Popen([ffmpeg, "-v", "error", "-i", str(path), "-map", "0:v:0", "-vsync", "0",
-                             "-vf", f"scale={TW}:{TH}:flags=area,format=gray", "-f", "rawvideo", "-"],
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    """Decode every frame to a small grey picture, with its time (the frames a player would show)."""
+    head = subprocess.run([ffmpeg, "-hide_banner", "-i", str(path)], capture_output=True,
+                          stdin=subprocess.DEVNULL).stderr
+    m = re.search(rb"Duration: (\d+):(\d+):(\d+)", head)
+    total = int((int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) + 1) * RATES[rate][1]) if m else 1
+    times_file = cache.with_suffix(".times")
+    small = f"scale={TW}:{TH}:flags=area,format=gray"
+    option = every_frame(ffmpeg)
     size, n = TW * TH, 0
-    try:
-        while block := proc.stdout.read(size * 256):
-            if len(block) % size:
-                raise MatchError(f"{path.name}: the video stops in the middle of a frame")
-            got = np.frombuffer(block, np.uint8).reshape(-1, TH, TW)
-            if n + len(got) > count:
-                raise MatchError(f"{path.name}: more frames than the file says")
-            thumbs[n:n + len(got)] = got
-            n += len(got)
-            progress(n, count)
-        if proc.wait() or n != count:
-            raise MatchError(f"{path.name}: only {n} of {count} frames could be read")
-    finally:
-        proc.kill()
-        proc.stdout.close()
-        proc.wait()
+    with open(cache, "wb") as raw, subprocess.Popen(
+            [ffmpeg, "-y", "-v", "error", "-i", str(path), "-filter_complex", f"[0:v:0]{small},split[a][b]",
+             "-map", "[a]", *option, "-f", "rawvideo", "-", "-map", "[b]", *option, "-f", "framecrc",
+             str(times_file)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL) as proc:
+        try:
+            while block := proc.stdout.read(size * 256):
+                raw.write(block)
+                n += len(block)
+                progress(min(n // size, total), total)
+            code = proc.wait()
+        finally:
+            proc.kill()
+    if code or n % size or not n:
+        raise MatchError(f"{path.name}: ffmpeg couldn't read the whole video")
+    tb, times = None, []
+    for line in times_file.read_text().splitlines():
+        if line.startswith("#tb 0:"):
+            tb = Fraction(line.split(":", 1)[1].strip())
+        elif line[:1] == "0":
+            times.append(int(line.split(",")[2]) * tb)
+    times_file.unlink()
+    if len(times) != n // size:
+        raise MatchError(f"{path.name}: the number of frames isn't certain")
+    first = check_times(times, rate, path.name)
+    thumbs = np.memmap(cache, np.uint8, "r", shape=(len(times), TH, TW))
     return Film(path, thumbs, first, embedded_tc=embedded_timecode(ffmpeg, path))
 
 
@@ -123,7 +134,7 @@ def embedded_timecode(ffmpeg: str, path: Path) -> str | None:
 def read_sound(ffmpeg: str, path: Path, start_at: Fraction | None = None) -> np.ndarray | None:
     """8 kHz mono, or None if there is no sound. For a video, silence is added or cut at the
     start so that sample 0 is its first frame (start_at)."""
-    align = ["-af", f"aresample=async=1:first_pts=0"] if start_at is not None else []
+    align = ["-af", "aresample=async=1:first_pts=0"] if start_at is not None else []
     run = subprocess.run([ffmpeg, "-v", "error", "-i", str(path), "-map", "0:a:0?", *align, "-ac", "1",
                           "-ar", str(SR), "-f", "f32le", "-"], capture_output=True, stdin=subprocess.DEVNULL)
     if not run.stdout:
@@ -140,7 +151,7 @@ def grab_frame(ffmpeg: str, film: Film, index: int, rate: str, width: int = 960)
     if not 0 <= index < film.count:
         raise MatchError("frame outside the film")
     frame = 1 / RATES[rate][1]
-    at = max(Fraction(0), index * frame - frame / 2)        # -ss counts from the file's first frame
+    at = film.first + index * frame - frame / 2
     seek = ["-ss", f"{float(at):.6f}"] if index else []
     run = subprocess.run([ffmpeg, "-v", "error", *seek, "-i", str(film.path), "-map", "0:v:0",
                           "-frames:v", "1", "-vf", f"scale={TW}:{TH}:flags=area,format=gray",
@@ -247,7 +258,12 @@ def search_picture(old: Picture, new: Picture, a: int, b: int, n: int = 48) -> t
     for k, p in enumerate(at):
         total += score[offsets[0] + p:offsets[-1] + p + 1, k]
     total /= len(at)
-    best = int(total.argmax())
+    # In a slow scene many neighbouring offsets score alike: compare the best few hundred in detail.
+    fine = probes(old, a, b, 96)
+    close = np.flatnonzero(total >= total.max() - 0.1)
+    close = close[np.argsort(-total[close])[:400]]
+    detail = [np.minimum(np.abs(new.desc[fine + offsets[i]] - old.desc[fine]).mean(1), 1.0).mean() for i in close]
+    best = int(close[int(np.argmin(detail))])
     away = np.abs(np.arange(len(total)) - best) > 36
     return int(offsets[best]), float(total[best]), float(total[away].max()) if away.any() else 0.0
 
@@ -379,7 +395,7 @@ def match_sound(old: np.ndarray, index: SoundIndex, a: float, b: float, rate: st
     votes = [sum(n for o2, _, n in found if abs(o2 - o) < spf / 2) for o, _, _ in found]
     base = found[int(np.argmax(votes))][0]
     elsewhere = sum(abs(o - base) >= spf / 2 for o, _, _ in found)
-    fine_old, length, reach = emphasise(old), int(WINDOW * SR), int(spf * 0.75)
+    fine_old, length, reach = emphasise(old), int(WINDOW * SR), int(spf * 3.5)
     offs, total = [], 0
     for at in range(s, e - length + 1, int(HOP * SR)):
         total += 1
@@ -399,8 +415,8 @@ def match_sound(old: np.ndarray, index: SoundIndex, a: float, b: float, rate: st
 class Result:
     offset: int | None = None            # whole frames from old position to new, by picture
     kind: str = "held"                   # "moved", "shots", "length", "held"
-    reasons: list[str] = field(default_factory=list)      # why it's held; empty = passed
-    releasable: bool = False
+    hard: list[str] = field(default_factory=list)        # held, and nothing but a new match helps
+    soft: list[str] = field(default_factory=list)        # held, but a person may decide
     matched: int = 0
     frames: int = 0
     margin: float = 0.0
@@ -408,6 +424,17 @@ class Result:
     changed: list[tuple[int, int]] = field(default_factory=list)   # frames into the cue
     sound: SoundMatch | None = None
     sound_vs_picture: float | None = None
+
+    lost: str | None = None              # why the exact frame isn't certain from the picture alone
+
+    @property
+    def reasons(self) -> list[str]:
+        """Why it's held; empty = passed."""
+        return self.hard + self.soft
+
+    @property
+    def releasable(self) -> bool:
+        return bool(self.soft) and not self.hard
 
     @property
     def ok(self) -> bool:
@@ -428,12 +455,14 @@ def match_cue(old: Film, op: Picture, new: Film, np_: Picture, index: SoundIndex
               a: int, b: int, rate: str) -> Result:
     """Where old frames a..b sit in the new film."""
     r = Result(frames=b - a)
-    if a < 0 or b > old.count or b - a < 24:
-        r.reasons.append("the cue doesn't lie inside this old cut")
+    if a < 0 or a > old.count - 24 or b - a < 24:
+        r.hard.append("the cue doesn't lie inside this old cut")
         return r
+    past_end, b = b > old.count, min(b, old.count)       # music can ring on after the last picture
+    r.frames = b - a
     hit = search_picture(op, np_, a, b)
     if hit is None:
-        r.reasons.append("almost nothing visible in the picture to compare")
+        r.hard.append("almost nothing visible in the picture to compare")
         return r
     d, score, other = hit
     r.margin = score - other
@@ -448,7 +477,7 @@ def match_cue(old: Film, op: Picture, new: Film, np_: Picture, index: SoundIndex
         r.typical = float(np.median(dist[seen]))
     r.matched = int((same & seen).sum())
     if r.matched < max(MIN_INFORMATIVE, 0.25 * seen.sum()):
-        r.reasons.append("this picture isn't in the new cut")
+        r.hard.append("this picture isn't in the new cut")
         return r
     r.offset = d
     # Frames without contrast must at least be as dark or bright as before.
@@ -460,26 +489,28 @@ def match_cue(old: Film, op: Picture, new: Film, np_: Picture, index: SoundIndex
     changed = np.where(seen, ~same, ~flat_ok) | ~np.isfinite(dist)
     r.changed = runs(changed)
 
-    hard = []
+    hard, soft = r.hard, r.soft
     if r.margin < MIN_MARGIN:
         hard.append("the same picture appears more than once in the new cut")
-    lost = _one_frame_test(near, k, seen & same)
-    if lost:
-        hard.append(lost)
-    soft = []
-    if r.changed:
-        moved = _other_offsets(op, np_, a, b, d, r.changed)
-        if moved:
-            r.kind = "length"
-            hard.append("the length changed inside the cue: " + "; ".join(moved))
-        else:
-            r.kind = "shots"
-            soft.append("the picture changed inside the cue at " +
-                        ", ".join(f"{_clock(s, rate)} ({_long(e - s, rate)})" for s, e in r.changed[:6]) +
-                        (f" and {len(r.changed) - 6} more places" if len(r.changed) > 6 else ""))
-        edge = 48
-        if r.changed[0][0] == 0 and r.changed[0][1] >= edge:
-            soft.append("the opening picture is different")
+    if past_end:
+        soft.append("the cue runs on past the end of the old cut")
+    r.lost = _one_frame_test(near, k, seen & same)
+    # Stretches that sit at another offset. If the cue is in sync on both sides of one, a shot was
+    # changed; if it never comes back (or never was), the cue's length changed.
+    exact = same & seen & (dist <= np.min(np.stack(list(near.values())), axis=0) + 0.02)
+    slips = _slips(near, k, seen) + _other_offsets(op, np_, a, b, d, r.changed)
+    lasting = [x for x in sorted(slips) if exact[:x[0]].sum() < 24 or exact[x[1]:].sum() < 24]
+    if lasting:
+        r.kind = "length"
+        hard.append("the length changed inside the cue: " + "; ".join(
+            f"{by:+d} frame{'s' if abs(by) != 1 else ''} around {_clock(s, rate)}" for s, _, by in lasting[:3]))
+    elif r.changed or slips:
+        r.kind = "shots"
+        places = runs(np.isin(np.arange(b - a), [i for s, e in [x[:2] for x in slips] + r.changed
+                                                 for i in range(s, e)]))
+        soft.append("the picture changed inside the cue at " +
+                    ", ".join(f"{_clock(s, rate)} ({_long(e - s, rate)})" for s, e in places[:6]) +
+                    (f" and {len(places) - 6} more places" if len(places) > 6 else ""))
     else:
         r.kind = "moved"
     if index is None or old.sound is None:
@@ -490,17 +521,45 @@ def match_cue(old: Film, op: Picture, new: Film, np_: Picture, index: SoundIndex
             soft.append("not enough matching sound to check the picture against")
         else:
             r.sound_vs_picture = s.offset - (d + new.lag - old.lag)
-            if abs(r.sound_vs_picture) > SOUND_TOLERANCE:
-                hard.append(f"sound and picture disagree by {r.sound_vs_picture:+.2f} frames")
-            elif s.elsewhere:
+            if s.elsewhere:
                 hard.append("part of the sound is found at a different place in the new cut")
-            elif s.spread > SOUND_TOLERANCE:
+            if s.spread > SOUND_TOLERANCE:
                 hard.append(f"the sound shifts by up to {s.spread:.2f} frames inside the cue")
-    r.reasons = hard + soft
-    r.releasable = bool(r.reasons) and not hard
-    if hard and r.kind != "length":
-        r.kind = "held"
+    if old.lag_known and new.lag_known:
+        judge_sound(r)
     return r
+
+
+def judge_sound(r: Result, lag: float = 0.0) -> None:
+    """The last word on a match: do sound and picture give the same frame?"""
+    if r.offset is None:
+        return
+    if r.sound_vs_picture is not None and abs(r.sound_vs_picture - lag) > SOUND_TOLERANCE:
+        r.hard.append(f"sound and picture disagree by {r.sound_vs_picture - lag:+.2f} frames")
+    if r.lost:
+        # The sound can still settle it for a person to decide; on its own it isn't enough to pass.
+        (r.hard if r.sound_vs_picture is None else r.soft).append(r.lost)
+    if r.hard and r.kind != "length":
+        r.kind = "held"
+
+
+def judge_reel(results: list[Result]) -> float | None:
+    """For an old cut whose video has no sound of its own (match_cue left the comparison open).
+
+    The WAV may then sit a constant part of a frame off the picture. That can't be measured on
+    its own, but it is the same for every cue, so three or more cues must agree on it to a
+    twentieth of a frame. Returns it, or None (and holds every cue) if they don't."""
+    found = [r.sound_vs_picture for r in results if r.sound_vs_picture is not None and not r.hard]
+    mid = float(np.median(found)) if found else 0.0
+    if sum(abs(x - mid) < 0.05 for x in found) < 3 or abs(mid) > 0.75:
+        for r in results:
+            if r.offset is not None:
+                r.soft.append("the old video has no sound, so its WAV can't be lined up with the picture")
+                judge_sound(r, r.sound_vs_picture or 0.0)
+        return None
+    for r in results:
+        judge_sound(r, mid)
+    return mid
 
 
 def _one_frame_test(near: dict[int, np.ndarray], k: int, use: np.ndarray) -> str | None:
@@ -510,13 +569,34 @@ def _one_frame_test(near: dict[int, np.ndarray], k: int, use: np.ndarray) -> str
             return "the exact frame isn't certain"
         gap = np.minimum(near[k + step][use], 1.5) - near[k][use]
         worse, better = int((gap > STEP).sum()), int((gap < -STEP).sum())
-        if worse < 5 or better * 10 > worse:
+        if worse < 24 or better * 5 > worse:
             return "too little movement or cuts to be sure of the exact frame"
     return None
 
 
+def _slips(near: dict[int, np.ndarray], k: int, seen: np.ndarray) -> list[tuple[int, int, int]]:
+    """[(first frame, end, frames off)]: seconds of the cue that plainly fit a frame or more to
+    the side, which is how a small trim shows."""
+    out: list[tuple[int, int, int]] = []
+    for i in range(0, len(seen) - 11, 12):
+        part = np.flatnonzero(seen[i:i + 24]) + i
+        if len(part) < 12:
+            continue
+        here = float(np.median(near[k][part]))
+        for step in sorted(near, key=lambda o: abs(o - k)):
+            there = float(np.median(near[step][part]))
+            if (step != k and there < min(SAME, 0.7 * here)
+                    and np.mean(near[k][part] - near[step][part] > STEP) > 0.75):
+                if out and out[-1][2] == step - k and i <= out[-1][1]:
+                    out[-1] = (out[-1][0], int(part[-1]) + 1, step - k)
+                else:
+                    out.append((i, int(part[-1]) + 1, step - k))
+                break
+    return out
+
+
 def _other_offsets(op: Picture, np_: Picture, a: int, b: int, d: int,
-                   changed: list[tuple[int, int]]) -> list[str]:
+                   changed: list[tuple[int, int]]) -> list[tuple[int, int, int]]:
     """Changed stretches of the cue that are in the new film at another offset nearby."""
     out = []
     for s, e in changed:
@@ -525,15 +605,15 @@ def _other_offsets(op: Picture, np_: Picture, a: int, b: int, d: int,
             if q - p < 16:
                 continue
             hit = search_picture(op, np_, a + p, a + q, 12)
-            if not hit or hit[1] < 0.8 or hit[0] == d:
+            if not hit or hit[1] < 0.8:
                 continue
             best = min(range(hit[0] - 3, hit[0] + 4),
                        key=lambda o: np.minimum(distance(op, np_, a + p, a + q, o), 1).mean())
-            if (distance(op, np_, a + p, a + q, best) < SAME).mean() > 0.8 and abs(best - d) > 0:
-                out.append((a + p, best - d))
-                break
-    # A shot that merely turns up far away was replaced, not shifted with the cue.
-    return [f"{o:+d} frames from {_clock(p - a, '24')} on" for p, o in out if abs(o) <= 2 * (b - a)][:3]
+            # A shot that merely turns up far away was replaced, not shifted with the cue.
+            if (best != d and abs(best - d) <= 2 * (b - a)
+                    and (distance(op, np_, a + p, a + q, best) < SAME).mean() > 0.8):
+                out.append((p, q, best - d))
+    return out
 
 
 def _clock(frames: int, rate: str) -> str:
