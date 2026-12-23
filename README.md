@@ -389,6 +389,8 @@ install numpy`) and ffmpeg.
    cue list (from DS Scoring, or a CSV with Cue, Title, In, Out) and the stems folder (`Mix/Prep`).
 2. **Timecode.** Three frames of every film are shown and you type their burnt-in timecode. All
    three must give one start, and agree with a timecode in the file if it has one.
+   For the new cut you also type where the finished film starts, because an export's burnt-in
+   numbers can start at another hour. The two may differ only by whole hours.
 3. **Cues.** Every frame of a cue is compared with the new cut, at the best offset found anywhere in
    it and at the frames either side. The sound is searched through the whole film separately. Both
    must give the same frame. The span checked runs to the out time or the end of the stems,

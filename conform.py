@@ -6,7 +6,8 @@ Runs a page on this Mac only (127.0.0.1, with a one-time key in its address) tha
 five steps, each of which has to pass before the next opens:
 
     1  Files      old cuts, new cut, cue list, stems folder
-    2  Timecode   type the burnt-in timecode under three frames of every film
+    2  Timecode   type the burnt-in timecode under three frames of every film, and the timecode
+                  the finished film starts at
     3  Match      each cue is found in the new cut by picture and by sound, separately
     4  Approve    old and new first and last frames side by side, one cue at a time
     5  Copies     re-stamped copies in a new folder, each one reopened and checked, plus a report
@@ -71,7 +72,9 @@ class Cut:
     film: object = None                  # conform_match.Film
     picture: object = None
     readings: dict[int, str] = field(default_factory=dict)     # frame index → typed timecode
-    start: int | None = None
+    burnt: int | None = None             # where the burnt-in numbers start
+    final: str = ""                      # new cut only: where the finished film starts, typed
+    start: int | None = None             # what the cues are counted from
     problem: str = ""
 
     def places(self) -> list[int]:
@@ -189,7 +192,7 @@ class Job:
         cut = self.cut(i)
         if index not in cut.places():
             raise Problem("unknown frame")
-        cut.start, cut.problem = None, ""
+        cut.burnt, cut.start, cut.problem = None, None, ""
         self._forget_matches()
         if text.strip():
             cut.readings[index] = text.strip()
@@ -215,12 +218,41 @@ class Job:
             cut.problem = (f"the file itself says it starts at {embedded}, "
                            f"the burnt-in numbers say {cf.format_tc(start, self.rate)}")
         else:
-            cut.start = start
+            cut.burnt = start
+            if cut is self.new:
+                self._count_from_final()
+            else:
+                cut.start = start
         spans = sorted((c.start, c.start + c.film.count, c.video.name) for c in self.old if c.start is not None)
         for a, b in zip(spans, spans[1:]):
             if b[0] < a[1]:
                 cut.start = None
                 cut.problem = f"{a[2]} and {b[2]} would overlap"
+
+    def final_start(self, text: str) -> None:
+        """Where the finished film starts. Always asked: an export's burnt-in numbers can start at
+        another hour than the film that finishing and the dub stage work to."""
+        if self.step < 2:
+            raise Problem("read the films first")
+        self._forget_matches()
+        self.new.final, self.new.problem = text.strip(), ""
+        self._count_from_final()
+
+    def _count_from_final(self) -> None:
+        cut = self.new
+        cut.start = None
+        if cut.burnt is None or not cut.final:
+            return
+        try:
+            final = cf.parse_tc(cut.final, self.rate)
+        except ValueError as e:
+            cut.problem = str(e)
+            return
+        if (final - cut.burnt) % cf.parse_tc("01:00:00:00", self.rate):
+            cut.problem = (f"the burnt-in numbers start at {cf.format_tc(cut.burnt, self.rate)}, which isn't a whole "
+                           f"number of hours from {cut.final}")
+            return
+        cut.start = final
 
     def _forget_matches(self) -> None:
         self.step = min(self.step, 2)
@@ -232,7 +264,7 @@ class Job:
     def match(self) -> None:
         import conform_match as cm
         if self.step < 2 or any(c.start is None for c in [*self.old, self.new]):
-            raise Problem("every film needs its three timecodes first")
+            raise Problem("every film needs its three timecodes, and the new cut the start of the finished film")
         self._forget_matches()
         folders = [p for p in sorted(self.stems_root.iterdir()) if p.is_dir() and not p.name.startswith(".")]
         used = set()
@@ -385,6 +417,7 @@ class Job:
         def cut(i, c):
             return {"i": i, "video": c.video.name, "new": c is self.new, "problem": c.problem,
                     "start": None if c.start is None else cf.format_tc(c.start, self.rate),
+                    "burnt": None if c.burnt is None else cf.format_tc(c.burnt, self.rate), "final": c.final,
                     "places": [{"index": n, "tc": c.readings.get(n, "")} for n in c.places()]}
 
         def cue(c):
@@ -418,6 +451,9 @@ def write_report(job: Job, out: Path, todo: list[Cue]) -> None:
     for c in [*job.old, job.new]:
         lines.append(f"  {cf.format_tc(c.start, job.rate)}  {c.video}{'   NEW CUT' if c is job.new else ''}")
         lines.append("               " + ", ".join(f"frame {n} reads {t}" for n, t in sorted(c.readings.items())))
+        if c.burnt != c.start:
+            lines.append(f"               The burnt-in numbers start at {cf.format_tc(c.burnt, job.rate)}. The start "
+                         f"typed for the finished film is {cf.format_tc(c.start, job.rate)}, and the copies use that.")
     lines += ["", "COPIED"] + ([] if ok else ["  none"])
     for c in ok:
         m = c.match
@@ -601,6 +637,8 @@ class Server:
                          b["stems"], str(b.get("rate") or "23.976"))
             elif path == "/timecode":
                 job.read_timecode(int(b["film"]), int(b["index"]), str(b["tc"]))
+            elif path == "/final-start":
+                job.final_start(str(b["tc"]))
             elif path == "/match":
                 self.run("Matching", job.match)
             elif path == "/approve":
