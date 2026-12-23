@@ -197,17 +197,21 @@ folder, each folder they come from):
   and needs a key command.
 
 **The ending, always the same** (also after Stop or an error): what was hidden for a turn is
-shown again; every folder folded; open again: the folders holding tracks with data (the cue's
-XML export, as in Tracks with Data), or, when the cue has no export yet, the folders that were
-open when Sort started, plus every folder tracks went to, with their parents. Disabled tracks
-and group and FX channels are hidden (exactly Dmitry's Hide_Unhide disabled tracks preset,
-rebuilt byte for byte; his presets are in `fixtures/ple`). Then the folders that stay closed
+shown again; every folder folded; open again: the folders holding tracks in use (enabled, with
+MIDI or audio, read from the saved project), plus every folder tracks went to, with their
+parents. Disabled tracks
+and group and FX channels are hidden (the filter comes from Dmitry's presets in
+`fixtures/ple`). Then the folders that stay closed
 are shown again (Cubase's disabled filter also takes a folder whose tracks are all disabled,
-4m42: WW); open folders are never shown by name, since that would bring their channels back.
+4m42: WW); open folders are never shown by name, since that would bring back what is hidden inside.
+Presets know folders by name only: a closed folder that shares its name with an open one (1m09:
+ENSEMBLE in WW, BRASS and STRINGS) isn't shown again, so if all its tracks are disabled it stays
+hidden; if it has enabled tracks it opens with its namesake. After a sort the panel drops the
+moved tracks until the project is saved again.
 These four steps (Fold All, Open, Show = hide inactive, Select = show those folders) come from
 one preset write: Cubase reads a preset when its command arrives, and a file rewritten while
 commands were still queued gave the wrong view on 1,846 tracks. The result is read on screen
-(folders tracks went to must be open, no group/FX channel shown) and the same commands are
+(folders tracks went to must be open, no group/FX channel or disabled track shown) and the same commands are
 re-sent, slower, up to three times; if it's still wrong the result says so. Dmitry's view
 macros show everything again.
 

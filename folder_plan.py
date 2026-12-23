@@ -164,21 +164,12 @@ def section_folders(project: dict) -> dict[str, tuple]:
     return {k: c.most_common(1)[0][0] for k, c in home.items()}
 
 
-def data_folders(project: dict, rows: list[dict]) -> set[tuple]:
-    """Folders holding tracks with data (tracks_with_data rows: name, group). A name found in
-    several folders (Zebra) counts only in the one its output section points to."""
-    section = section_folders(project)
-    out = set()
-    for r in rows:
-        paths = {t["path"] for t in project["tracks"]
-                 if t["name"] == r["name"] and t["path"] and not t["hidden"]}
-        if len(paths) > 1:
-            m = SECTION.match(r.get("group") or "")
-            home = section.get(m.group(1) + m.group(2)) if m else None
-            paths = {p for p in paths if home and p[:len(home)] == home}
-        if len(paths) == 1:
-            out |= paths
-    return out
+def used_folders(project: dict, moves: list[dict] = ()) -> set[tuple]:
+    """Folders holding tracks in use, without the tracks `moves` takes out of them."""
+    leaving = {m["at"] for m in moves if m["dest"]}
+    return {t["path"] for t in project["tracks"]
+            if t["path"] and in_use(t) and not t["hidden"] and t["at"] not in leaving
+            and not SECTION.match(t["name"])}
 
 
 def plan(project: dict, where: dict | None = None) -> list[dict]:

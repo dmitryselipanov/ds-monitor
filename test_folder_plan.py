@@ -2,7 +2,7 @@ import unittest
 
 import struct
 
-from folder_plan import DISABLED, _events, plan, read, summary, to_sort, used_records
+from folder_plan import DISABLED, _events, plan, read, summary, to_sort, used_folders, used_records
 
 FOLDERS = [("SYNTHETICS & DESIGN",), ("SYNTHETICS & DESIGN", "SYNTH BASS"),
            ("SYNTHETICS & DESIGN", "SYNTH PAD & LEAD"), ("STRINGS",), ("STRINGS", "SSS"),
@@ -168,6 +168,16 @@ class DataTests(unittest.TestCase):
         p = project([("Used", "12l_SYNTH PADS LOW DRY"), ("Used (D)", "12l_SYNTH PADS LOW DRY")])
         p["tracks"][-1]["disabled"] = True
         self.assertEqual([m["name"] for m in to_sort(plan(p))], ["Used"])
+
+    def test_folders_in_use_leave_out_the_tracks_moving_away(self):
+        p = project([])
+        for t in p["tracks"]:
+            t.update(data=t["name"] in ("Sine Bass", "SSS Vlns I Legato"), hidden=False)
+        bass, sss = ("SYNTHETICS & DESIGN", "SYNTH BASS"), ("STRINGS", "SSS")
+        self.assertEqual(used_folders(p), {bass, sss})
+        at = next(t["at"] for t in p["tracks"] if t["name"] == "Sine Bass")
+        self.assertEqual(used_folders(p, [{"at": at, "dest": sss}]), {sss})
+        self.assertEqual(used_folders(p, [{"at": at, "dest": None}]), {bass, sss})      # stays
 
     def test_routing_of_the_tracks_in_use(self):
         t = lambda name, group, data=True, disabled=False: {
