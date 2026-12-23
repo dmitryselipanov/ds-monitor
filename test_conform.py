@@ -86,9 +86,10 @@ class WholeJobTests(unittest.TestCase):
         self.job.cues = [self.job._cue(r) for r in self.rows()]
         self.job.step = 2
         for cut in (*self.job.old, self.job.new):
-            cut.readings, cut.start, cut.problem = {}, None, ""
+            cut.readings, cut.burnt, cut.final, cut.start, cut.problem = {}, None, "", None, ""
 
-    def confirm(self, old=START, new=cf.parse_tc("00:59:50:00", RATE)):
+    def confirm(self, old=START, new=cf.parse_tc("00:59:50:00", RATE), final=None):
+        self.job.final_start(cf.format_tc(new if final is None else final, RATE))
         for i, start in ((0, old), (1, new)):
             for index in self.job.cut(i).places():
                 self.job.read_timecode(i, index, cf.format_tc(start + index, RATE))
@@ -149,6 +150,31 @@ class WholeJobTests(unittest.TestCase):
         for bad in ("01:00:00:24", "nonsense"):
             self.job.read_timecode(1, places[1], bad)
             self.assertIsNone(cut.start)
+
+    def test_burnt_in_numbers_an_hour_below_the_finished_film(self):
+        self.confirm(new=0, final=START)
+        self.assertEqual(self.job.new.start, START)
+        self.job.match()
+        self.assertEqual(self.job.new_in(self.job.cue("1m01")), START + 101 + 24)
+        self.job.approve("1m01", 3)
+        out = self.job.write(str(self.tmp))
+        name = f"1m01 Night Drive {cf.format_tc(START + 125, RATE, '.')} Piano.wav"
+        copy = out / "1m01 Night Drive" / name
+        self.assertEqual(bwf_check.check_stamp(name, bwf_check.parse_wav(copy.read_bytes()), RATE).status, "PASS")
+        report = (out / "Report.txt").read_text()
+        self.assertIn("burnt-in numbers start at 00:00:00:00", report)
+        self.assertIn("01:00:00:00", report)
+
+    def test_start_of_the_finished_film_is_always_asked(self):
+        self.confirm()
+        for text in ("", "01:00:00:01", "01:00:00:24", "1 hour"):
+            self.job.final_start(text)
+            self.assertIsNone(self.job.new.start, text)
+            with self.assertRaises(conform.Problem):
+                self.job.match()
+        self.assertTrue(self.job.new.problem)
+        self.job.final_start("00:59:50:00")
+        self.assertEqual(self.job.new.start, self.job.new.burnt)
 
     def test_wrong_hour_for_the_old_cut(self):
         self.confirm(old=cf.parse_tc("02:00:00:00", RATE))

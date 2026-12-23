@@ -141,7 +141,12 @@ function drawTimecode() {
         f.append(el('input', {className: 'tc', value: p.tc, placeholder: '00:00:00:00', 'aria-label': `Burnt-in timecode, frame ${p.index} of ${c.video}`,
           onchange: e => act('/timecode', {film: c.i, index: p.index, tc: e.target.value})}));
         return f;
-      })))),
+      })),
+      c.new && el('div', {className: 'row'}, el('span', {}, 'What timecode does the finished film start at? Ask whoever delivers the picture.'),
+        el('input', {className: 'tc', value: c.final, placeholder: '01:00:00:00', 'aria-label': 'Start of the finished film',
+          onchange: e => act('/final-start', {tc: e.target.value})})),
+      c.new && c.start && c.start !== c.burnt && el('p', {className: 'wait'},
+        `The burnt-in numbers start at ${c.burnt}. The copies will count from ${c.start} instead.`))),
     el('button', {className: 'main', disabled: state.cuts.some(c => !c.start), onclick: () => act('/match', {})}, 'Find the cues in the new cut'));
 }
 function cueCard(c) {
