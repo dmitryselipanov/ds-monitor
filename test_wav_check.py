@@ -3,6 +3,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from wav_check import read_finished_wav, wav_file_problem, wav_header_problem
@@ -102,6 +103,21 @@ class ReadFinishedWavTests(unittest.TestCase):
                                        timeout=0.5, is_open=lambda p: False)
         self.assertIsNone(result)
         self.assertIn("gave up", logs[-1])
+
+
+class OpenFileTests(unittest.TestCase):
+    def ask(self, out):
+        import subprocess
+        import wav_check
+        with mock.patch.object(wav_check.subprocess, "run",
+                               return_value=subprocess.CompletedProcess([], 0 if out else 1, out)):
+            return wav_check.file_is_open(Path("x.xml"))
+
+    def test_cubase_counts_the_claude_apps_virtual_machine_does_not(self):
+        vm = b"p36536\nccom.apple.Virtualization.VirtualMachine\nf12\n"
+        self.assertFalse(self.ask(b""))
+        self.assertFalse(self.ask(vm))
+        self.assertTrue(self.ask(vm + b"p80\ncCubase 15\nf9\n"))
 
 
 if __name__ == "__main__":

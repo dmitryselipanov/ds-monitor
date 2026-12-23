@@ -2,7 +2,7 @@ import unittest
 
 import struct
 
-from folder_plan import _events, plan, read, summary, to_sort
+from folder_plan import DISABLED, _events, plan, read, summary, to_sort, used_records
 
 FOLDERS = [("SYNTHETICS & DESIGN",), ("SYNTHETICS & DESIGN", "SYNTH BASS"),
            ("SYNTHETICS & DESIGN", "SYNTH PAD & LEAD"), ("STRINGS",), ("STRINGS", "SSS"),
@@ -63,6 +63,14 @@ class PlanTests(unittest.TestCase):
                               ("Zebra", "12l_SYNTH PADS LOW DRY")]))   # Zebra is in two folders
         self.assertEqual(dests(moves), [("SSS Vlns I Legato", "STRINGS › SSS"),
                                         ("Zebra", "SYNTHETICS & DESIGN › SYNTH PAD & LEAD")])
+
+    def test_loose_tracks_above_the_last_folder_count(self):
+        """1m09: Input/Output is the last folder, below the loose tracks (Ziggy Anger Manager)."""
+        p = project([("Ziggy Anger Manager", "12k_SYNTH BASS DRY")])
+        for i, f in enumerate(p["folders"]):
+            f["at"] = 0.5
+        p["folders"][-1].update(at=90, end=99)
+        self.assertEqual(dests(plan(p)), [("Ziggy Anger Manager", "SYNTHETICS & DESIGN › SYNTH BASS")])
 
     def test_only_tracks_after_the_folders_count(self):
         names = [m["name"] for m in plan(project([("Pad", "12l_SYNTH PADS LOW DRY")]))]
@@ -137,11 +145,14 @@ class DataTests(unittest.TestCase):
             rest = U(len(n)) + n + body
             return b"\x80\x00\x00\xbf" + U(len(rest)) + rest
         empty, full = event_list(0, self.MUSICAL), event_list(2, self.LINEAR)
+        off = DISABLED + b"\0" * 7 + b"\1"
+        on = DISABLED + b"\0" * 8
         out = b"OutputBusValue\0\0\2\0\6\0\0\0\1\0\0\0\6Value\0\0\1" + b"\0" * 8
         b = b"head" + row("Pad", empty) + out + row("Cello", empty) + row("Cello", full) + out \
-            + row("Pad", full) + out
-        self.assertEqual([(t["name"], t["data"]) for t in read(b)["tracks"]],
-                         [("Pad", False), ("Cello", True), ("Pad", True)])
+            + row("Pad", full) + off + out + row("Bass", full) + on + out
+        self.assertEqual([(t["name"], t["data"], t["disabled"]) for t in read(b)["tracks"]],
+                         [("Pad", False, False), ("Cello", True, False), ("Pad", True, True),
+                          ("Bass", True, False)])
 
     def test_plan_carries_it_and_to_sort_leaves_the_empty_ones_out(self):
         p = project([("Used", "12l_SYNTH PADS LOW DRY"), ("Unused", "12l_SYNTH PADS LOW DRY"),
@@ -151,7 +162,22 @@ class DataTests(unittest.TestCase):
         moves = plan(p)
         self.assertEqual([m["name"] for m in to_sort(moves)], ["Used"])
         self.assertEqual([m["name"] for m in to_sort(moves, everything=True)], ["Used", "Unused"])
-        self.assertEqual(summary(moves), "2 loose, 0 in the wrong folder, 1 of them empty")
+        self.assertEqual(summary(moves), "2 loose, 0 in the wrong folder, 1 of them not in use")
+
+    def test_disabled_tracks_are_not_in_use(self):
+        p = project([("Used", "12l_SYNTH PADS LOW DRY"), ("Used (D)", "12l_SYNTH PADS LOW DRY")])
+        p["tracks"][-1]["disabled"] = True
+        self.assertEqual([m["name"] for m in to_sort(plan(p))], ["Used"])
+
+    def test_routing_of_the_tracks_in_use(self):
+        t = lambda name, group, data=True, disabled=False: {
+            "name": name, "group": group, "data": data, "disabled": disabled, "stereo": group is None}
+        tracks = [t("Cello (D)", "07j"), t("Cello (D)", "07g", disabled=True), t("Pad", None, data=False),
+                  t("Saw", None), t("Two", "12a"), t("Two", "12b")]
+        records = {"Cello (D)": ["07j", "07g"], "Pad": [None], "Saw": [None], "Two": ["12a", "12b"],
+                   "Not a row": ["12c"]}
+        self.assertEqual(used_records(tracks, records), {
+            "Cello (D)": ["07j"], "Saw": [None], "Two": ["12a", "12b"], "Not a row": ["12c"]})
 
 
 if __name__ == "__main__":

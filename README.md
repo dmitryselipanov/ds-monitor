@@ -131,16 +131,20 @@ doesn't save (the remote predates CC 6), it says so: save by hand, then Rescan.
 
 ## Sort into Folders (after importing tracks)
 
-**With data | Everything** (2026-12-22): the Sort tab always opens on the out-of-place tracks
-that hold MIDI or audio; **Everything** also lists the empty ones (imported, never used), marked
-"empty". Each side shows its count; the tab's label and the Routing tab's "wrong folder" line
-count tracks with data. Rescan keeps the side you're on. Whether a track holds anything is read
-from the saved `.cpr` itself, no XML export needed: a track's event list starts with how many
-parts and regions it has (`folder_plan._events`; muted ones and other track versions count).
-Checked against the exports of the 33 Days cues: 990 of 993 tracks with parts agree, the other 3 are in
-two cues whose `.cpr` and `.xml` were saved at different times. When the count can't be read, the track is offered. When several
-loose tracks share a name and only some of them move (three PRIM Oboe, one used), the right one
-is picked by its place in the list; if they aren't all on screen, none is touched.
+**In use | Everything** (2026-12-23), on both tabs: they open on the tracks in use, enabled and
+holding MIDI or audio; **Everything** adds the rest, marked "empty" or "disabled" in Sort. Each
+side shows its count; the tab labels count tracks in use. Rescan keeps the side you're on. All of
+it is read from the saved `.cpr`, no XML export needed (`folder_plan.py`): a track's event list
+starts with how many parts and regions it has (`_events`; muted ones and other track versions
+count), and the attribute `noit` (stored backwards) is 1 on a disabled track, 0 or absent
+otherwise. Checked on 33 Days cues against their exports and a screenshot (1m09: MIDI 01, Ziggy
+Saw and Kontakt 8 03 greyed out). For Routing, where only some copies of a name are in use, only
+their outputs count (`used_records`). When several loose tracks share a name and only some of
+them move (three PRIM Oboe, one used), the right one is picked by its place in the list; if they
+aren't all on screen, none is touched.
+
+Loose tracks are looked for everywhere outside the folders, also above the last one: 1m09 keeps
+Input/Output at the very bottom, and Sort used to see nothing above it.
 
 Imported tracks land below the template's folders. When you're done working on them
 (deleting, renaming, re-routing), **save**, then menu bar → **Sort into Folders…**. DS
@@ -405,10 +409,9 @@ To check *before* exporting, save in Cubase (Cmd+S) and choose **Check Routing**
 DS Monitor menu. It compares the saved project with the template (default
 `~/Library/Preferences/Cubase 15/Project Templates/Orchestral_v16 Colors.cpr`, or
 `"routing_template"` in `~/.ds-monitor-config.json`) and reports slips only in tracks added
-or re-routed since the template, including tracks now going straight to Stereo Out. Disabled
-tracks are skipped: the `.cpr` has no readable "disabled" flag, so it checks only the tracks that
-were in the cue's newest XML export next to the project (Cubase never exports disabled tracks).
-Tracks enabled since that export are checked at the next export. The result
+or re-routed since the template, including tracks now going straight to Stereo Out. It opens on
+the tracks in use (enabled, holding MIDI or audio), read from the saved project itself;
+**Everything** adds slips on empty and disabled ones. The result
 shows in the menu under Check Routing (OK, or each issue on its own line) and in the log with
 how long each step took; a Mac notification too when macOS allows them. The template's routing is cached in
 `~/Library/Caches/ds-monitor/template-routing.json` until the template file changes.

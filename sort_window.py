@@ -1,8 +1,8 @@
 """The Sort into Folders panel: the loose tracks of the open project under the folders they'd
 go to, all ticked. Untick what should stay (click, drag, shift-click, a heading for its
 folder, or the keys of the Tracks with Data panel), then Sort. Tracks with no folder are
-listed at the end, without a box. "With data | Everything" at the top: only the tracks that
-hold MIDI or audio (how it always opens), or the empty ones too (imported and never used).
+listed at the end, without a box. "In use | Everything" at the top: only enabled tracks
+that hold MIDI or audio (how it always opens), or the empty and disabled ones too.
 Main thread only, except the sorting itself.
 """
 
@@ -16,21 +16,21 @@ from Foundation import NSObject
 from PyObjCTools.AppHelper import callAfter
 
 import data_window as dw
-from folder_plan import to_sort
+from folder_plan import in_use, to_sort, unused
 from pick_model import Picker
 
 WIDTH = 520
-SHOW_W = 230                # the With data | Everything switch
+SHOW_W = 230                # the In use | Everything switch
 _open = []
 log = lambda msg: None      # monitor.py sets this to its log()
 
 
 def groups(moves: list[dict], everything=True) -> list[tuple[tuple | None, list[int]]]:
     """(folder path, indexes into moves) per folder, in the order folders first appear;
-    the tracks with no folder last, under None. everything=False: only tracks with data."""
+    the tracks with no folder last, under None. everything=False: only tracks in use."""
     out: dict = {}
     for i, m in enumerate(moves):
-        if not everything and not m.get("data", True):
+        if not everything and not in_use(m):
             continue
         out.setdefault(m["dest"], []).append(i)
     stay = out.pop(None, None)
@@ -56,7 +56,7 @@ def subtitle(moves: list[dict], everything: bool) -> str:
     if n:
         return "untick what should stay"
     if both:
-        return f"nothing with data to sort, {both} empty track{'s' if both != 1 else ''} under Everything"
+        return f"no track in use to sort, {both} unused under Everything"
     return "no loose tracks with a folder to go to"
 
 
@@ -66,7 +66,7 @@ class _SortController(NSObject):
         if self is None:
             return None
         self.moves = moves
-        self.everything = False         # the switch: empty tracks listed too
+        self.everything = False         # the switch: unused tracks listed too
         self.off = set()                # moves unticked by hand, kept when the switch is flipped
         self.moved = set()              # moves done by a Sort since the list was read
         self.show = None                # the switch itself
@@ -91,7 +91,7 @@ class _SortController(NSObject):
                                     "Save & Rescan to sort them too")
 
     def switchTracks_(self, sender):
-        """With data | Everything: the same plan, listed again."""
+        """In use | Everything: the same plan, listed again."""
         if self.running:
             sender.setSelectedSegment_(int(self.everything))
             return
@@ -404,8 +404,8 @@ def _list_view(moves, w, ctl):
                         size=13, weight=dw.NSFontWeightMedium, color=None if dest else secondary)
         name.setAutoresizingMask_(dw.NSViewWidthSizable)
         text = f"{m['group']}  ·  from {m['src'][-1]}" if m.get("src") else (m["group"] or m["why"])
-        if not m.get("data", True):
-            text = "empty  ·  " + text
+        if unused(m):
+            text = f"{unused(m)}  ·  {text}"
         info = dw._text(text, NSMakeRect(w - dw.PAD - gw, y + 5, gw, 16), size=11,
                         color=tertiary, right=True)
         info.setAutoresizingMask_(dw.NSViewMinXMargin)
@@ -429,8 +429,8 @@ def close_all():
 
 def show(cpr: Path, moves: list[dict], select=True, everything=False, off=(), dirty=False):
     """The Sort tab of the Routing and Sort panel (organise_window) for the open project's
-    saved file `cpr` and its plan. everything: list the empty tracks too (it opens on the ones
-    with data); off: moves (indexes) to leave unticked; dirty: outputs fixed since the save."""
+    saved file `cpr` and its plan. everything: list the unused tracks too (it opens on the ones
+    in use); off: moves (indexes) to leave unticked; dirty: outputs fixed since the save."""
     import organise_window as ow
     n = len(to_sort(moves, everything))
     doc_h = sum(dw.HEADING + dw.HEAD_GAP + dw.ROW * len(i) for _, i in groups(moves, everything)) + 20
@@ -452,8 +452,8 @@ def show(cpr: Path, moves: list[dict], select=True, everything=False, off=(), di
     seg = NSSegmentedControl.alloc().initWithFrame_(NSMakeRect(w - dw.PAD - SHOW_W, h - 58, SHOW_W, 24))
     seg.setSegmentCount_(2)
     for i, (label, tip) in enumerate((
-            ("With data", "Only tracks that hold MIDI or audio"),
-            ("Everything", "Every track out of place, the empty ones too"))):
+            ("In use", "Only enabled tracks that hold MIDI or audio"),
+            ("Everything", "Every track out of place, empty and disabled ones too"))):
         count = len(to_sort(moves, bool(i)))
         seg.setLabel_forSegment_(f"{label}  {count}", i)
         seg.setWidth_forSegment_(SHOW_W / 2 - 3, i)

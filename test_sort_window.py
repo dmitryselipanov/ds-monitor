@@ -27,7 +27,7 @@ class PanelModelTests(unittest.TestCase):
 
     def test_subtitle_says_when_only_empty_tracks_are_left(self):
         empty = [dict(m, data=False) for m in MOVES]
-        self.assertIn("4 empty tracks under Everything", subtitle(empty, False))
+        self.assertIn("4 unused under Everything", subtitle(empty, False))
         self.assertIn("untick", subtitle(empty, True))
         self.assertIn("no loose tracks", subtitle([], False))
 

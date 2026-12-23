@@ -1,4 +1,4 @@
-"""The Sort tab's With data | Everything switch, on the real AppKit views (Mac only). The panel
+"""The Sort tab's In use | Everything switch, on the real AppKit views (Mac only). The panel
 is never shown. DS_SHOT=/some/folder saves pictures of it."""
 import os
 import unittest
@@ -56,8 +56,8 @@ class SwitchTests(unittest.TestCase):
             rep.representationUsingType_properties_(4, {}).writeToFile_atomically_(
                 os.path.join(os.environ["DS_SHOT"], name), True)
 
-    def test_opens_on_tracks_with_data(self):
-        self.shot("with-data.png")
+    def test_opens_on_tracks_in_use(self):
+        self.shot("in-use.png")
         self.assertEqual(self.names(), ["Propheeet Pad Low", "Cello"])
         self.assertEqual(str(self.ctl.button.title()), "Sort 2")
         self.assertEqual(str(ow._state["seg"].labelForSegment_(1)), "Sort  2")
@@ -70,6 +70,20 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(self.ctl.picker.on, [True, True, True, False])
         self.switch(0)
         self.assertEqual(self.ctl.picker.on, [True, False])
+
+    def test_routing_switch(self):
+        import routing_window as rw
+        issue = lambda n: {"track": n, "kind": "none", "groups": [], "also": []}
+        used, idle = issue("Piano Hit"), issue("Detuned Mid Pad")
+        with mock.patch.object(rw, "callAfter", lambda f, *a: f(*a)):
+            rw.show("1m09 Behind The Glass V1.1", [used], fixes=None, every=([idle, used], None))
+            self.shot("routing-in-use.png")
+            self.assertEqual(str(ow._state["seg"].labelForSegment_(0)), "Routing  1")
+            rw._open[0][1].flip(True)
+            self.shot("routing-everything.png")
+            self.assertEqual(rw._open[0][1].n_issues, 2)
+            rw._open[0][1].flip(False)
+            self.assertEqual(rw._open[0][1].n_issues, 1)
 
 
 if __name__ == "__main__":

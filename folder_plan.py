@@ -53,6 +53,15 @@ def _hidden(b: bytes, at: int, limit: int) -> bool:
     return k >= 0 and int.from_bytes(b[k + 6:k + 14], "big") == 1
 
 
+DISABLED = b"noit\x00\x01"     # a track attribute, = 1 when the track is disabled, 0 or absent when not
+
+
+def _disabled(b: bytes, at: int, limit: int) -> bool:
+    """`at`: where the track's last version ends (its attributes follow); limit: the next track."""
+    k = b.find(DISABLED, at, limit)
+    return k >= 0 and int.from_bytes(b[k + 6:k + 14], "big") == 1
+
+
 def _after_object(b: bytes, at: int) -> int:
     """Where the archive object (or 4-byte pointer to one) at `at` ends. An object is written in
     full once (a class seen before: its ref, its size; a new class: its name, after its parents')
@@ -87,7 +96,8 @@ def _events(b: bytes, at: int, end: int) -> int | None:
 
 
 def read(b: bytes) -> dict:
-    """{"folders": [{"path", "at"}], "tracks": [{"name", "path", "at", "group", "hidden", "data"}]},
+    """{"folders": [{"path", "at"}], "tracks": [{"name", "path", "at", "group", "hidden", "data",
+    "disabled"}]},
     both in track-list order. path = folder names outermost first; group = the numbered group the
     track's output ends in, or None; data = it holds MIDI parts or audio regions, in any of its
     versions (muted ones count; also True when the file can't be read there)."""
@@ -114,10 +124,10 @@ def read(b: bytes) -> dict:
         prev = tracks[-1] if tracks else None
         # another version of the track just read: same name, nothing of a channel in between
         if prev and prev["name"] == name and between(marks, prev["last"], s) is None:
-            prev["last"] = s
+            prev["last"], prev["end"] = s, e
             prev["data"] = prev["data"] or data
             continue
-        tracks.append({"name": name, "path": path(s), "at": s, "last": s, "data": data,
+        tracks.append({"name": name, "path": path(s), "at": s, "last": s, "end": e, "data": data,
                        "hidden": _hidden(b, name_end[s], starts[k + 1])})
     for i, t in enumerate(tracks):
         nxt = tracks[i + 1]["at"] if i + 1 < len(tracks) else len(b)
@@ -129,7 +139,8 @@ def read(b: bytes) -> dict:
             if not g and uid in stereo and uid not in groups:
                 t["stereo"] = True
         t["group"] = g
-        del t["last"]
+        t["disabled"] = _disabled(b, t["end"], nxt)
+        del t["last"], t["end"]
     return {"folders": [{"path": path(s) + (n,), "at": s, "end": e} for s, e, n in folders],
             "tracks": tracks}
 
@@ -172,16 +183,16 @@ def data_folders(project: dict, rows: list[dict]) -> set[tuple]:
 
 def plan(project: dict, where: dict | None = None) -> list[dict]:
     """The loose tracks below the folders, in list order, each with "dest" (a folder path, or
-    None to leave it), "why", "src" None and "data" (it holds MIDI or audio). With `where` (template_where: {name: the folders
+    None to leave it), "why", "src" None, "data" (it holds MIDI or audio) and "disabled". With `where` (template_where: {name: the folders
     the template keeps it in}): also tracks inside a folder whose output belongs to another
     top folder (a new piano track made in PERC, sent to 06a_PIANO DRY), "src" = their folder.
     A track where the template keeps one of that name is never one of them."""
     folders, tracks = project["folders"], project["tracks"]
     if not folders:
         return []
-    # imported tracks come after the last folder (Cue, Video, Dx … sit earlier in the file,
-    # though they're shown at the top)
-    after = max(f["end"] for f in folders)
+    # every track outside the folders, wherever it sits: 1m09 keeps its Input/Output folder at
+    # the very end, below the loose tracks. (Cue, Video, Dx … are left out by name.)
+    after = min(f["at"] for f in folders)
     section = section_folders(project)
     family = {}
     for nn in {k[:2] for k in section}:
@@ -220,7 +231,7 @@ def plan(project: dict, where: dict | None = None) -> list[dict]:
             if p[:len(dest)] == dest and len(p) > len(dest):
                 dest, why = p, f"{g}, like the template's {t['name']}"
         out.append({"name": t["name"], "at": t["at"], "group": g, "dest": dest, "why": why,
-                    "src": None, "data": t.get("data", True)})
+                    "src": None, "data": t.get("data", True), "disabled": t.get("disabled", False)})
     return out
 
 
@@ -243,7 +254,7 @@ def _misfiled(t, section, family, where) -> dict | None:
     if src[0] == dest[0]:
         return None                      # same top folder (family): a library folder of it
     return {"name": name, "at": t["at"], "group": g, "dest": dest, "src": src,
-            "data": t.get("data", True), "why": f"{g}, now in {' › '.join(src)}"}
+            "data": t.get("data", True), "disabled": t.get("disabled", False), "why": f"{g}, now in {' › '.join(src)}"}
 
 
 _ready: dict = {}        # (path, mtime) → plan, worked out ahead (DS Monitor does it on save)
@@ -299,17 +310,47 @@ def _template():
         return None                      # no template: loose tracks only
 
 
+def in_use(t: dict) -> bool:
+    """A track (or its move) that is enabled and holds MIDI or audio."""
+    return t.get("data", True) and not t.get("disabled")
+
+
+def unused(t: dict) -> str:
+    """Why a track isn't in use ("disabled", "empty"), or ""."""
+    return "disabled" if t.get("disabled") else "" if t.get("data", True) else "empty"
+
+
 def to_sort(moves: list[dict], everything=False) -> list[dict]:
-    """The tracks with a folder to go to: those that hold MIDI or audio, or everything."""
-    return [m for m in moves if m["dest"] and (everything or m.get("data", True))]
+    """The tracks with a folder to go to: those in use, or everything."""
+    return [m for m in moves if m["dest"] and (everything or in_use(m))]
+
+
+def used_records(tracks: list[dict], records: dict[str, list]) -> dict[str, list]:
+    """The project's routing (cpr_routing.routing_records) with only the tracks in use: names
+    with none are left out, and where only some copies of a name are, only their outputs count
+    (a disabled Cello (D) going elsewhere doesn't make the used one a slip)."""
+    copies: dict[str, list] = {}
+    for t in tracks:
+        copies.setdefault(t["name"].strip(), []).append(t)
+    out = {}
+    for name, outs in records.items():
+        every = copies.get(name.strip(), [])
+        used = [t for t in every if in_use(t)]
+        if every and not used:
+            continue
+        if len(used) < len(every):
+            mine = [t["group"] for t in used if t["group"] or t.get("stereo")]
+            outs = list(dict.fromkeys(mine)) or outs
+        out[name] = outs
+    return out
 
 
 def summary(moves: list[dict]) -> str:
-    """"5 loose, 2 in the wrong folder, 3 of them empty" (only tracks with somewhere to go)."""
+    """"5 loose, 2 in the wrong folder, 3 of them not in use" (only tracks with somewhere to go)."""
     loose = sum(1 for m in moves if m["dest"] and not m.get("src"))
     wrong = sum(1 for m in moves if m["dest"] and m.get("src"))
-    empty = loose + wrong - len(to_sort(moves))
-    return f"{loose} loose, {wrong} in the wrong folder" + (f", {empty} of them empty" if empty else "")
+    idle = loose + wrong - len(to_sort(moves))
+    return f"{loose} loose, {wrong} in the wrong folder" + (f", {idle} of them not in use" if idle else "")
 
 
 def plan_for(cpr: Path) -> list[dict]:
@@ -337,7 +378,7 @@ def prepare(cpr: Path):
 def describe(moves: list[dict]) -> str:
     w = max((len(m["name"]) for m in moves), default=0)
     return "\n".join(f"{m['name']:<{w}}  → {' › '.join(m['dest']) if m['dest'] else 'stays'}"
-                     f"   ({m['why']}{'' if m.get('data', True) else ', empty'})" for m in moves) + f"\n{summary(moves)}"
+                     f"   ({m['why']}{', ' + unused(m) if unused(m) else ''})" for m in moves) + f"\n{summary(moves)}"
 
 
 def _open_cpr() -> Path | None:
