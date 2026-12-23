@@ -1798,6 +1798,7 @@ class DSMonitorApp(rumps.App):
         self.routing_item = rumps.MenuItem("Check Routing", callback=self.check_routing)
         self.data_item = rumps.MenuItem("Tracks with Data…", callback=self.tracks_with_data)
         self.sound_item = rumps.MenuItem("Find a Sound…", callback=self.find_sound)
+        self.conform_item = rumps.MenuItem("Conform to New Cut…", callback=self.conform_to_new_cut)
         self.sort_item = rumps.MenuItem("Sort into Folders…", callback=self.sort_folders)
         self.palette_item = rumps.MenuItem("Show Palette", callback=lambda _: self.run_action("palette"))
         self.auto_item = rumps.MenuItem("Open Tracks with Data on Import Tracks", callback=self.toggle_auto)
@@ -1816,6 +1817,19 @@ class DSMonitorApp(rumps.App):
         self._last_status = "idle"
         self._routing_version = 0
         self._started = False
+
+    def conform_to_new_cut(self, _):
+        """The conform tool is its own program with a page in the browser, so a long match never
+        slows DS Monitor, and restarting DS Monitor doesn't interrupt it."""
+        import subprocess
+        import conform
+        lacking = conform.missing()
+        if lacking:
+            rumps.alert("Conform to New Cut", lacking)
+            return
+        with open(LOG_PATH, "a") as out:
+            subprocess.Popen([sys.executable, str(Path(conform.__file__))], stdin=subprocess.DEVNULL,
+                             stdout=out, stderr=out, start_new_session=True)
 
     # ── actions: menu, shortcuts, MetaGrid (trigger.py) and the palette all come here ──
     def run_action(self, action):
@@ -2201,6 +2215,7 @@ class DSMonitorApp(rumps.App):
                                      (self.data_item, "checklist", "data"),
                                      (self.sound_item, "waveform.badge.magnifyingglass", "sound"),
                                      (self.routing_item, "arrow.triangle.branch", "routing"),
+                                     (self.conform_item, "film", "conform"),
                                      (self.palette_item, "rectangle.on.rectangle", "palette")):
             items.append(self._decorate(item, symbol, keys.get(action)))
         items.append(None)

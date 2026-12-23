@@ -379,6 +379,45 @@ them is set wrong. Drop-frame timecode is a WARN (only non-drop is checked).
 Check files by hand: `python3 bwf_check.py "/path/to/Mixdown"` (`--fps 25`
 sets the fallback for files without iXML).
 
+## Conform to New Cut (a new picture cut, without exporting again)
+
+Menu › **Conform to New Cut…** opens a page (`conform.py`, on this Mac only) that finds each cue in
+a new cut and makes copies of its stems with the new start time. Needs numpy (`python3 -m pip
+install numpy`) and ffmpeg.
+
+1. **Files.** The old cuts the music was written to, the new cut, each with its no-music WAV, the
+   cue list (from DS Scoring, or a CSV with Cue, Title, In, Out) and the stems folder (`Mix/Prep`).
+2. **Timecode.** Three frames of every film are shown and you type their burnt-in timecode. All
+   three must give one start, and agree with a timecode in the file if it has one.
+3. **Cues.** Every frame of a cue is compared with the new cut, at the best offset found anywhere in
+   it and at the frames either side. The sound is searched through the whole film separately. Both
+   must give the same frame. The span checked runs to the out time or the end of the stems,
+   whichever is later.
+4. **Approve.** Old and new first and last frames side by side. You type how many WAVs you exported.
+5. **Copies** go in a new folder with `Report.txt` and `Files.csv`. After you've checked some in
+   Cubase, a button gives DS Scoring the new times (only where its old times are still the same).
+
+**Held** cues say why and can't be approved: length changed inside the cue, sound and picture
+disagree, same scene twice, cues out of order, a missing `00_2MIX`, mixed versions, different
+lengths, a file without a stamp, a stamp that isn't the filename's timecode. **Your decision**: the
+start is certain but shots were changed inside, or there was too little sound to compare; approve by
+typing the new timecode.
+
+A missing stem can't be seen from the folder alone, which is why the page asks for the number.
+
+**What changes in a file** (`conform_files.py`): a copy starts as Cubase's file byte for byte. Only
+bext `TimeReference`, iXML `BWF_TIME_REFERENCE_HIGH/LOW`, iXML `MediaStartTime` and the timecode in
+the filename are overwritten. File size, chunk order and chunk sizes stay the same; if the new
+seconds have more or fewer digits, the tabs in front of that line take the difference. Expected:
+48 kHz / 24-bit WAV with bext and iXML (Insert Broadcast Wave Chunk and Insert iXML Chunk on).
+RF64, drop-frame, or an old time anywhere else in the headers is refused.
+
+Then every copy is reopened: compared byte by byte with the original, audio hash, `bwf_check.py`,
+the iXML parsed as XML, and read by ffmpeg and macOS (`afinfo`). A cue's folder appears only if all
+its files pass. Not tested in Pro Tools.
+
+Matching is in `conform_match.py`. Tests: `test_conform*.py` (made-up films, wrong inputs included).
+
 ## Cubase XML exports: slimmed automatically
 
 Export each cue version as a **full** track XML: select all tracks, then
@@ -508,6 +547,7 @@ python monitor.py
 - `organise_window.py` — the Routing and Sort panel (`routing_window.py`, `sort_window.py` fill its tabs)
 - `cubase_commands.py`, `ple_binary.py` — Cubase commands over MIDI (Generic Remote + PLE presets)
 - `activity.py`, `palette_window.py`, `shortcuts.py`, `settings_window.py`, `trigger.py` — menu activity, palette, shortcuts, MetaGrid trigger
+- `conform.py`, `conform_page.html`, `conform_match.py`, `conform_files.py` — Conform to New Cut
 - `requirements.txt` — Python dependencies
 
 ## Configuration

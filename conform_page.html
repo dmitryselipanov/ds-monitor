@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Conform to New Cut</title>
+<style>
+:root{--bg:#141416;--s1:#1b1b1f;--s2:#232328;--line:#34343b;--tx:#e8e8ec;--t2:#a5a5b0;--ok:#63c58a;--wait:#e6a34a;--bad:#e8736b;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 -apple-system,system-ui,sans-serif}
+main{max-width:1160px;margin:0 auto;padding:28px 24px 90px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:34px 0 4px}
+p{margin:4px 0 12px;color:var(--t2);max-width:75ch}
+.mono,input.tc{font-family:ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+button{font:inherit;color:var(--tx);background:var(--s2);border:1px solid var(--line);border-radius:7px;padding:6px 13px;cursor:pointer}
+button:hover:not(:disabled){border-color:#5a5a66}button:disabled{opacity:.4;cursor:default}
+button.main{background:var(--tx);color:#141416;border-color:var(--tx);font-weight:600}
+:focus-visible{outline:2px solid #8ab4ff;outline-offset:2px}
+input{font:inherit;color:var(--tx);background:var(--s1);border:1px solid var(--line);border-radius:7px;padding:6px 9px;min-width:0}
+input.tc{width:16ch}input.n{width:7ch}
+.row{display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap}.row input.path{flex:1 1 260px}
+.row label{flex:0 0 130px;color:var(--t2)}
+.card{background:var(--s1);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:10px 0}
+.head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.head b{font-size:15px}.head .end{margin-left:auto}
+.pics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:10px 0}.pics.three{grid-template-columns:repeat(3,1fr)}
+figure{margin:0}figure img{width:100%;display:block;border-radius:4px;background:#000;min-height:60px;cursor:zoom-in}
+figcaption{font-size:12px;color:var(--t2);margin-top:3px}
+.ok{color:var(--ok)}.wait{color:var(--wait)}.bad{color:var(--bad)}
+ul{margin:6px 0;padding-left:18px}details{margin:6px 0;color:var(--t2)}
+#bar{position:fixed;left:0;right:0;bottom:0;background:var(--s2);border-top:1px solid var(--line);padding:11px 24px}
+#bar:empty{display:none}
+dialog{background:#000;border:0;padding:0;max-width:96vw}dialog img{max-width:96vw;max-height:94vh;display:block}
+@media(max-width:760px){.pics,.pics.three{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>Conform to New Cut</h1>
+<p>Finds each cue in the new cut and makes re-stamped copies of its stems. Your files are only read, never changed.</p>
+<section id="files"></section>
+<section id="timecode"></section>
+<section id="cues"></section>
+<section id="copies"></section>
+</main>
+<div id="bar" role="status" aria-live="polite"></div>
+<dialog id="zoom"><img alt="Frame, full size"></dialog>
+<script>
+const key = new URLSearchParams(location.search).get('key');
+const $ = id => document.getElementById(id);
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k in e) e[k] = v; else e.setAttribute(k, v);
+  }
+  e.append(...kids.filter(k => k !== null && k !== undefined && k !== false));
+  return e;
+}
+async function call(path, body) {
+  const r = await fetch(path + (path.includes('?') ? '&' : '?') + 'key=' + encodeURIComponent(key),
+    body === undefined ? {} : {method: 'POST', body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error);
+  return d;
+}
+let state = null, shown = '', message = '';
+const form = {project: '', project_id: '', old: [['', '']], new: ['', ''], stems: '', cues: [], rate: '23.976', out: ''};
+const typed = {};           // what's in the approval fields, kept while the page redraws
+
+async function act(path, body) {
+  message = '';
+  try { state = await call(path, body); } catch (e) { message = e.message; }
+  draw();
+}
+function pick(label, kind, value, set) {
+  const input = el('input', {className: 'path', value, 'aria-label': label, spellcheck: false, onchange: e => set(e.target.value.trim())});
+  return el('div', {className: 'row'}, el('label', {}, label), input, el('button', {onclick: async () => {
+    try { const r = await call('/choose', {kind, prompt: label}); if (r.path) { set(r.path); drawFiles(); } }
+    catch (e) { message = e.message; bar(); }
+  }}, 'Choose…'));
+}
+function drawFiles() {
+  const pairs = form.old.map((pair, i) => el('div', {className: 'card'},
+    pick('Old cut ' + (i + 1), 'file', pair[0], v => pair[0] = v),
+    pick('Its sound (WAV)', 'file', pair[1], v => pair[1] = v),
+    form.old.length > 1 && el('button', {onclick: () => { form.old.splice(i, 1); drawFiles(); }}, 'Remove')));
+  $('files').replaceChildren(
+    el('h2', {}, '1. Files'),
+    el('p', {}, 'The old cuts are the ones the music was written to. For sound, use the versions without music. Every film needs burnt-in timecode.'),
+    el('div', {className: 'row'}, el('label', {}, 'Cue list'),
+      el('input', {value: form.project, placeholder: 'Project name', 'aria-label': 'Project name', onchange: e => form.project = e.target.value.trim()}),
+      el('button', {onclick: async () => {
+        message = '';
+        try {
+          const r = await call('/scoring-cues', {project: form.project});
+          Object.assign(form, {cues: r.cues, project_id: r.project_id, stems: r.stems || form.stems, rate: r.frame_rate || form.rate});
+        } catch (e) { message = e.message; }
+        drawFiles(); bar();
+      }}, 'Get from DS Scoring'),
+      el('button', {onclick: async () => {
+        message = '';
+        try {
+          const f = await call('/choose', {kind: 'file', prompt: 'Cue list (CSV)'});
+          if (f.path) { form.cues = (await call('/csv-cues', {path: f.path})).cues; form.project_id = ''; }
+        } catch (e) { message = e.message; }
+        drawFiles(); bar();
+      }}, 'Use a CSV…'),
+      el('span', {className: form.cues.length ? 'ok' : ''}, form.cues.length ? form.cues.length + ' cues' : 'none yet'),
+      el('span', {}, form.rate + ' fps')),
+    ...pairs,
+    el('button', {onclick: () => { form.old.push(['', '']); drawFiles(); }}, 'Add another old cut'),
+    el('div', {className: 'card'}, pick('New cut', 'file', form.new[0], v => form.new[0] = v),
+      pick('Its sound (WAV)', 'file', form.new[1], v => form.new[1] = v)),
+    pick('Stems folder', 'folder', form.stems, v => form.stems = v),
+    el('button', {className: 'main', onclick: () => {
+      if (state.step > 1 && !confirmAgain) { confirmAgain = true; message = 'This starts over. Press Read the films again to go on.'; bar(); return; }
+      confirmAgain = false; act('/setup', form);
+    }}, 'Read the films'));
+}
+let confirmAgain = false;
+const frame = (film, index) => `/frame?film=${film}&index=${index}&key=${encodeURIComponent(key)}`;
+function picture(film, index, text) {
+  const src = frame(film, index);
+  return el('figure', {}, el('img', {src, alt: text, loading: 'lazy', tabIndex: 0,
+    onclick: () => { $('zoom').firstChild.src = src; $('zoom').showModal(); },
+    onkeydown: e => { if (e.key === 'Enter') e.target.click(); },
+    onerror: e => e.target.replaceWith(el('p', {className: 'bad'}, "This frame couldn't be shown. Don't approve without it."))}),
+    el('figcaption', {}, text));
+}
+$('zoom').addEventListener('click', () => $('zoom').close());
+
+function drawTimecode() {
+  if (state.step < 2) return $('timecode').replaceChildren();
+  $('timecode').replaceChildren(
+    el('h2', {}, '2. Timecode'),
+    el('p', {}, 'Type the timecode burnt into each picture. All three have to fit one start, exactly. Click a picture to enlarge it.'),
+    ...state.cuts.map(c => el('div', {className: 'card'},
+      el('div', {className: 'head'}, el('b', {}, (c.new ? 'New cut: ' : '') + c.video),
+        el('span', {className: 'end mono ' + (c.start ? 'ok' : c.problem ? 'bad' : '')}, c.start ? 'starts at ' + c.start : c.problem || 'not confirmed yet')),
+      el('div', {className: 'pics three'}, ...c.places.map(p => {
+        const f = picture(c.i, p.index, 'Frame ' + p.index);
+        f.append(el('input', {className: 'tc', value: p.tc, placeholder: '00:00:00:00', 'aria-label': `Burnt-in timecode, frame ${p.index} of ${c.video}`,
+          onchange: e => act('/timecode', {film: c.i, index: p.index, tc: e.target.value})}));
+        return f;
+      })))),
+    el('button', {className: 'main', disabled: state.cuts.some(c => !c.start), onclick: () => act('/match', {})}, 'Find the cues in the new cut'));
+}
+function cueCard(c) {
+  const t = typed[c.number] || (typed[c.number] = {stems: '', tc: '', seen: false});
+  const ready = !c.held.length, open = (ready || c.releasable) && !c.written;
+  const status = c.written ? ['copied and checked', 'ok'] : c.failed ? ['not copied', 'bad'] : c.approved ? ['approved', 'ok']
+    : ready ? ['both checks agree', 'ok'] : c.releasable ? ['your decision', 'wait'] : ['held', 'bad'];
+  const kids = [el('div', {className: 'head'}, el('b', {}, `${c.number} ${c.title}`),
+    el('span', {className: 'mono'}, c.new ? `${c.old} to ${c.new}` : c.old), el('span', {className: 'end ' + status[1]}, status[0]))];
+  if (c.failed) kids.push(el('ul', {}, el('li', {className: 'bad'}, c.failed)));
+  if (c.held.length) kids.push(el('ul', {}, ...c.held.map(h => el('li', {}, h))));
+  if (c.scoring) kids.push(el('div', {}, 'DS Scoring: ' + c.scoring));
+  if (c.frames && (open || c.approved)) {
+    kids.push(el('div', {className: 'pics'}, ...c.frames.map(([film, i], n) =>
+      picture(film, i, ['First frame, old', 'First frame, new', 'Last frame, old', 'Last frame, new'][n]))));
+  }
+  if (c.names.length) kids.push(el('details', {}, el('summary', {}, `${c.files} WAV files in the folder`), el('ul', {}, ...c.names.map(n => el('li', {}, n)))));
+  if (c.approved && !c.written) kids.push(el('button', {onclick: () => act('/withdraw', {cue: c.number})}, 'Take back approval'));
+  else if (open) {
+    kids.push(el('div', {className: 'row'},
+      el('span', {}, 'How many WAVs did you export for this cue, with the 00_2MIX?'),
+      el('input', {className: 'n', inputMode: 'numeric', value: t.stems, 'aria-label': 'Number of stems for ' + c.number, oninput: e => t.stems = e.target.value}),
+      !ready && el('span', {}, 'Type the new timecode to approve it anyway:'),
+      !ready && el('input', {className: 'tc', value: t.tc, 'aria-label': 'New timecode for ' + c.number, oninput: e => t.tc = e.target.value}),
+      el('button', {onclick: () => act('/approve', {cue: c.number, stems: parseInt(t.stems, 10) || 0, typed: t.tc})}, ready ? 'The frames match, approve' : 'Approve it anyway')));
+  }
+  return el('div', {className: 'card'}, ...kids);
+}
+function drawCues() {
+  if (state.step < 4) return $('cues').replaceChildren();
+  const rank = c => !c.held.length ? 0 : c.releasable ? 1 : 2;
+  const n = [0, 1, 2].map(r => state.cues.filter(c => rank(c) === r).length);
+  $('cues').replaceChildren(el('h2', {}, '3. Cues'),
+    el('p', {}, `${n[0]} where picture and sound agree, ${n[1]} for you to decide, ${n[2]} held. Compare the old and new frames of each cue before approving it.`),
+    ...[...state.cues].sort((a, b) => rank(a) - rank(b)).map(cueCard));
+}
+function drawCopies() {
+  if (state.step < 4) return $('copies').replaceChildren();
+  const waiting = state.cues.filter(c => c.approved && !c.written).length, done = state.cues.filter(c => c.written).length;
+  $('copies').replaceChildren(el('h2', {}, '4. Copies'),
+    el('p', {}, 'Copies go in a new folder with a report. Choose a place outside Dropbox.'),
+    pick('Put it in', 'folder', form.out, v => { form.out = v; drawCopies(); }),
+    el('button', {className: 'main', disabled: !waiting || !form.out, onclick: () => act('/write', {folder: form.out})}, `Make copies of ${waiting} cue${waiting === 1 ? '' : 's'}`),
+    state.out && el('div', {className: 'card'}, el('div', {}, 'Last folder: ' + state.out), el('p', {}, state.note),
+      el('p', {}, 'Check a few of the copies in Cubase before you send them or update DS Scoring.'),
+      el('button', {disabled: !done, onclick: () => act('/scoring', {})}, `Put the new times of ${done} copied cue${done === 1 ? '' : 's'} in DS Scoring`)));
+}
+function bar() {
+  const text = state && state.busy ? state.busy + '…' : message || (state && state.error) || '';
+  $('bar').textContent = text;
+  $('bar').className = state && !state.busy && text ? 'bad' : '';
+}
+function draw() {
+  if (!state) return;
+  const now = JSON.stringify({...state, busy: !!state.busy, error: ''});
+  if (now !== shown) {
+    shown = now;
+    drawTimecode(); drawCues(); drawCopies();
+    for (const e of document.querySelectorAll('button, input')) if (state.busy) e.disabled = true;
+    if (!state.busy) drawFiles();
+  }
+  bar();
+}
+async function poll() {
+  try { state = await call('/state'); if (!form.project && state.project) form.project = state.project; draw(); }
+  catch (e) { message = 'This page lost its connection. Open Conform to New Cut again from DS Monitor.'; state && (state.busy = ''); bar(); }
+  setTimeout(poll, state && state.busy ? 700 : 4000);
+}
+poll();
+</script>
+</body>
+</html>
