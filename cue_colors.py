@@ -311,6 +311,9 @@ class CueColors:
                         stage = LOCAL_ROOTS.get(c.name.lower())
                         if stage and c.is_dir() and not c.is_symlink():
                             changed += self._colour(c, stage, PLAIN_TAGS, f"{d.name}/")
+                except Exception as e:
+                    problem = f"{d.name}: {e}"
+                try:
                     for folder, number, episode in cue_folders(d):
                         cue = cue_for_folder(folder.name, number, episode, project.get("cues") or [])
                         if cue:
