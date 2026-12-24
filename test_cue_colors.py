@@ -143,7 +143,7 @@ class Dropbox(Base):
 
     def test_empty_folders_keep_their_look_and_filled_ones_get_the_stage(self):
         base = "Film Scoring/33 Days/"
-        want = {"Scoring": "Composed\n4", "Orchestration/Prep": "Orchestrated\n6", "Orchestration/Deliveries": "Orchestrated\n6",
+        want = {"Scoring": "Mixing\n7", "Orchestration/Prep": "Orchestrated\n6", "Orchestration/Deliveries": "Orchestrated\n6",
                 "Rec Prep": "Recorded\n3", "Mix/Prep": "Mixing\n7", "Mix/Deliveries": "Mixing\n7", "Delivery": "Delivered\n2"}
         self.assertEqual(set(want), {k[0] for k in cc.KINDS})
         full = {k: self.make(f"{base}{k}/1m02 City Pulse") for k in want}
@@ -239,6 +239,21 @@ class Dropbox(Base):
         self.now += cc.REPORT_RETRY
         c.check()
         self.assertEqual(len(self.reports), 1)
+
+    def test_scoring_follows_the_stage_like_the_cubase_folder(self):
+        d = self.make("Film Scoring/33 Days/Scoring/1m02 City Pulse")
+        (d / "1m02 City Pulse V1.1.wav").write_bytes(b"x")
+        self.tags[d], self.labels[d] = ["Red\n6"], 6  # DS Blueprint's label
+        self.cues = [cue("1m02", "City Pulse", "st_spot")]
+        c = self.dropbox()
+        self.assertEqual(self.settle(c), (0, 1))
+        self.assertEqual((self.tags[d], self.labels[d]), ([], 0))
+        for stage in ("st_writ", "st_comp", "st_orch", "st_rec", "st_mix", "st_del", "st_writ"):
+            self.cues = [cue("1m02", "City Pulse", stage)]
+            name, colour = cc.TAGS[stage]
+            self.assertEqual((c.check(), self.tags[d], self.labels[d]), (1, [f"{name}\n{colour}"], colour))
+        self.cues = [cue("1m02", "City Pulse", "st_spot")]
+        self.assertEqual((c.check(), self.tags[d], self.labels[d]), (1, [], 0))
 
     def test_emptied_or_omitted_loses_the_colour(self):
         d = self.make("Film Scoring/33 Days/Delivery/1m02 City Pulse")

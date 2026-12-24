@@ -307,18 +307,18 @@ Scoring, spelled the same. Turn it off with `"cue_folder_colors": false` in
 ### Dropbox cue folders
 
 In a project's Dropbox folder a color means the files are there. An empty cue folder keeps the look
-it has; once files are in and nothing has changed for 30 seconds, it gets its stage's color:
+it has; once files are in and nothing has changed for 30 seconds, it gets its color:
 
 | Folder | Color when filled |
 |---|---|
-| `Scoring` | blue (Composed) |
+| `Scoring` | the cue's current stage, same as its folder in `PROJECTS` |
 | `Orchestration/Prep`, `Orchestration/Deliveries` | red (Orchestrated) |
 | `Rec Prep` | purple (Recorded) |
 | `Mix/Prep`, `Mix/Deliveries` | orange (Mixing) |
 | `Delivery` | green (Delivered) |
 
-- `Mix/Prep` also needs the `00_2MIX` file, and there and in `Scoring` the cue must have reached
-  the stage in DS Scoring. A cue you send back loses the color until the new files are in.
+- `Mix/Prep` also needs the `00_2MIX` file, and the cue must have reached Mixing in DS Scoring.
+  A cue you send back loses the color until the new files are in.
 - Hidden and empty files, `Prev Versions`, `peaks` and files named after another cue don't count.
 - The color replaces the one DS Blueprint gives a new folder. Your other tags stay.
 - Online-only files are never opened, so nothing is downloaded.
