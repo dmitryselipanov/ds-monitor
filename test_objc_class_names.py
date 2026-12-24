@@ -14,7 +14,7 @@ class ClassNameTests(unittest.TestCase):
         for f in Path(__file__).parent.glob("*.py"):
             if f.name.startswith("test_"):
                 continue
-            for m in re.finditer(r"^class (\w+)\((NS\w+|_Flipped|_TrackList|_FixList)\)", f.read_text(), re.M):
+            for m in re.finditer(r"^class (\w+)\((NS\w+|_Flipped|_TrackList|_FixList|dw\._TrackSearch)\)", f.read_text(), re.M):
                 names[m.group(1)] += 1
                 where.setdefault(m.group(1), []).append(f.name)
         dup = {n: where[n] for n, c in names.items() if c > 1}

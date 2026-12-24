@@ -62,6 +62,22 @@ class SoundWindowTests(unittest.TestCase):
         self.assertEqual(str(self.ctl.status.stringValue()), "Not in any cue searched")
         self.shot("none")
 
+    def test_import_takes_the_chosen_cue_but_not_the_open_one(self):
+        self.assertTrue(self.ctl.importer.isHidden())
+        self.type("propheeet")
+        with mock.patch.object(sw, "on_import") as go:
+            self.assertFalse(self.ctl.importer.isEnabled())           # 1m13 is open now
+            self.ctl.import_chosen()
+            go.assert_not_called()
+            self.key("moveDown:")
+            self.assertTrue(self.ctl.importer.isEnabled())
+            self.shot("import")
+            event = AppKit.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                AppKit.NSEventTypeKeyDown, (0, 0), 1 << 20, 0, self.ctl.panel.windowNumber(), None, "\r", "\r", False, 36)
+            self.assertTrue(self.ctl.search.performKeyEquivalent_(event))
+        row = go.call_args[0][0]
+        self.assertEqual((row["track"], row["cue"]["id"]), ("Propheeet", "d9"))
+
     def test_keys_choose_a_cue_and_return_opens_it(self):
         self.type("propheeet")
         self.assertEqual(self.ctl.row()["cue"]["id"], "h1")

@@ -66,6 +66,13 @@ Scripts/Local/DSScoring/TrackBridge/DSScoring_TrackBridge.js`, then reload the s
 MIDI Remote Manager (or restart Cubase). The log says `[bridge] Cubase sends the selected track`
 the first time a name arrives. Without it the window works as before.
 
+**Import it into the open project.** With a cue chosen, ⌘Return (or Import) finds that cue's `.cpr`
+in the watched folders (the version DS Scoring has as current, else the newest file), opens Cubase's
+Import Tracks from Project on it and ticks the track in Import Options. OK is left to you, so nothing
+is imported by itself; Cancel leaves the project as it was. The track comes with what it plays in that
+cue. It uses the command's own key from Key Commands. If the file chooser can't be driven, the path is
+put on the clipboard and a notification says what to press. Code: `sound_import.py`.
+
 The data is DS Scoring's (Sounds › In cues), read through the Worker's `/monitor-sounds` with
 `DS_MONITOR_SECRET` each time the window opens. A copy in `~/Library/Caches/ds-monitor/sounds.json`
 makes it searchable at once, and offline. Only cues whose full track XML has been imported can be

@@ -1818,6 +1818,7 @@ class DSMonitorApp(rumps.App):
         self._auto = True
         self._import_events = []
         self._auto_panel = None
+        self._sound_import = None       # (.cpr, track, give up at): Find a Sound's, ticked once Cubase lists it
         self._hotkeys = None
         self._cpr_cache = {}            # project name → saved .cpr (Spotlight is slow-ish)
         self._cpr_tried = {}            # project name → when Spotlight last found nothing
@@ -2036,6 +2037,7 @@ class DSMonitorApp(rumps.App):
         try:
             import sound_window
             sound_window.log = log
+            sound_window.on_import = self.import_sound
             try:
                 import folder_sort
                 name = folder_sort.open_project_name()
@@ -2045,6 +2047,55 @@ class DSMonitorApp(rumps.App):
         except Exception as e:
             log(f"[sounds] failed: {e}")
             rumps.alert("Find a Sound", f"Couldn't open the window: {e}")
+
+    def import_sound(self, row):
+        """Find a Sound's Import: Cubase's Import Tracks from Project opened on the cue's .cpr
+        (sound_import.py); handle_imports then ticks the track. Dmitry presses OK."""
+        import sound_find
+        import sound_import
+        import sound_window
+        sound_import.log = log
+        track, cue = row["track"], row["cue"]
+        name = f"{cue.get('cue_number') or ''} {cue.get('title') or ''}".strip()
+        sounds = sound_window.store.sounds
+        film = sounds.projects[cue["project_id"]] if sounds else {}
+
+        def work():
+            path = None
+            try:
+                import folder_sort
+                import shortcuts
+                here = folder_sort.open_project_name()
+                if not here:
+                    raise sound_import.Stop("Open the Cubase project to import into first.")
+                path, note = sound_import.cue_file(cue, film, ALL_WATCH_DIRS, sounds.cues if sounds else ())
+                if sound_find.norm(path.stem) == sound_find.norm(here):
+                    raise sound_import.Stop(f"{name} is the project that's open.")
+                log(f"[sounds] import {track} from {path}" + (f" ({note})" if note else ""))
+                self._sound_import = (path, track, time.time() + 180)
+                sound_import.open_import(sound_import.Keys(), path,
+                                         sound_import.import_key(shortcuts.cubase_keys()))
+                if note:
+                    notify("Find a Sound", name, note[0].upper() + note[1:])
+            except Exception as e:
+                manual = getattr(e, "manual", False) and path is not None
+                log(f"[sounds] import: {e}")
+                if manual:                       # the chooser is open: Dmitry can finish it
+                    import subprocess
+                    subprocess.run(["/usr/bin/pbcopy"], input=str(path).encode(), timeout=5,
+                                   env={**os.environ, "LANG": "en_US.UTF-8"})
+                    notify("Find a Sound", str(e), "The path is copied: press ⇧⌘G, ⌘V, Return, then Open.")
+                else:
+                    self._sound_import = None
+                    notify("Find a Sound", f"Couldn't import {track}", str(e))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _awaiting_sound(self) -> bool:
+        w = self._sound_import
+        if w and time.time() > w[2]:
+            w = self._sound_import = None
+        return bool(w)
 
     def toggle_auto(self, _):
         self._auto = not self._auto
@@ -2067,7 +2118,7 @@ class DSMonitorApp(rumps.App):
             callAfter = None
         while True:
             time.sleep(w.interval())
-            if not self._auto:
+            if not (self._auto or self._awaiting_sound() or w.dialog):
                 continue
             try:
                 evs = w.poll(lambda p: report(Path(p)))
@@ -2103,6 +2154,14 @@ class DSMonitorApp(rumps.App):
                     f = p.frame()
                     log(f"[data] panel shown: visible={bool(p.isVisible())} "
                         f"at x={f.origin.x:.0f} y={f.origin.y:.0f} w={f.size.width:.0f} h={f.size.height:.0f}")
+                    if self._awaiting_sound():
+                        import sound_import
+                        want, track, _until = self._sound_import
+                        self._sound_import = None
+                        if sound_import.same_file(want, path):
+                            next(c for q, c in data_window._open if q == p).tick([track])
+                        else:
+                            log(f"[sounds] another project was picked: {track} not ticked")
             except Exception as e:
                 log(f"[data] automatic panel failed: {e}")
 
