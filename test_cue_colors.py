@@ -23,7 +23,7 @@ class Colors(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {"DS_MONITOR_SECRET": "s"})
         patch.start()
         self.addCleanup(patch.stop)
-        self.tags, self.logs, self.reads, self.now = {}, [], [], 1000.0
+        self.tags, self.labels, self.logs, self.reads, self.now = {}, {}, [], [], 1000.0
         self.cues = []
 
     def make(self, path):
@@ -37,7 +37,9 @@ class Colors(unittest.TestCase):
             return list(self.tags.get(p, []))
         return cc.CueColors([self.root], self.logs.append,
                             fetch=fetch or (lambda s: [{"title": title, "cubase_folder_name": "", "cues": self.cues}]),
-                            read=read, write=lambda p, t: self.tags.__setitem__(p, t), clock=lambda: self.now)
+                            read=read, write=lambda p, t: self.tags.__setitem__(p, t), 
+                            read_label=lambda p: self.labels.get(p, 0), write_label=self.labels.__setitem__,
+                            clock=lambda: self.now)
 
     def test_follows_the_stage_and_keeps_other_tags(self):
         a = self.make("33 Days/Film Score/1m02 City Pulse")
@@ -53,6 +55,16 @@ class Colors(unittest.TestCase):
         self.cues[0]["omit"] = True
         c.check()
         self.assertEqual(self.tags[a], ["Red\n6", "Ask Dave\n0"])
+
+    def test_label_colour_is_set_with_the_tag_and_repaired_when_missing(self):
+        a = self.make("33 Days/1m02 City Pulse")
+        self.tags[a] = ["Red\n6", "Mixing\n7"]  # tagged before labels were written
+        self.cues = [cue("1m02", "City Pulse", "st_mix")]
+        c = self.colors()
+        self.assertEqual((c.check(), self.labels[a], c.check()), (1, 7, 0))
+        self.cues[0]["omit"] = True
+        c.check()
+        self.assertEqual((self.tags[a], self.labels[a]), (["Red\n6"], 6))
 
     def test_unchanged_folders_are_read_again_only_every_half_hour(self):
         a = self.make("33 Days/1m01 Opening")
@@ -101,6 +113,25 @@ class Xattr(unittest.TestCase):
             self.assertEqual(cc.read_tags(Path("/x")), [])
         with self.run_with(1, err="Operation not permitted"), self.assertRaises(OSError):
             cc.read_tags(Path("/x"))
+
+    def test_label_keeps_the_rest_of_the_finder_info(self):
+        store = {"v": bytes(8) + b"\x40\x04" + b"\x01" * 22}
+
+        def fake(*a):
+            if a[0] == "-px":
+                return types.SimpleNamespace(returncode=0 if store["v"] else 1, stdout=(store["v"] or b"").hex(" "),
+                                             stderr="No such xattr: x")
+            store["v"] = bytes.fromhex(a[2]) if a[0] == "-wx" else None
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        with mock.patch.object(cc, "_xattr", side_effect=fake):
+            cc.write_label(Path("/x"), 7)
+            self.assertEqual(store["v"], bytes(8) + b"\x40\x0e" + b"\x01" * 22)
+            self.assertEqual(cc.read_label(Path("/x")), 7)
+            store["v"] = None
+            cc.write_label(Path("/x"), 4)
+            self.assertEqual(store["v"], bytes(9) + b"\x08" + bytes(22))
+            cc.write_label(Path("/x"), 0)
+            self.assertIsNone(store["v"])
 
 
 if __name__ == "__main__":
