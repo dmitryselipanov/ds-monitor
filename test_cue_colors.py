@@ -110,6 +110,10 @@ class Colors(Base):
         self.assertEqual(self.colors().check(), 0)
 
 
+def wav(size=20, header=None):
+    return b"RIFF" + (size - 8 if header is None else header).to_bytes(4, "little") + b"WAVE" + bytes(size - 12)
+
+
 class Dropbox(Base):
     def dropbox(self, answers=()):
         self.reports, self.moved, answers = [], [], iter(answers)
@@ -185,7 +189,7 @@ class Dropbox(Base):
     def test_finished_export_is_reported_until_dropbox_has_it(self):
         d = self.make("Film Scoring/33 Days/Mix/Prep/EP01/1m06 E\u0301l")
         (d / "V1.1").mkdir()
-        (d / "V1.1/00_2MIX.wav").write_bytes(b"xx")
+        (d / "V1.1/00_2MIX.wav").write_bytes(wav(20))
         self.cues = [cue("1m06", "El", "st_comp"), cue("1m07", "Caught", "st_comp")]
         c = self.dropbox([{"moved": False, "waiting": 1}, OSError("offline"), {"moved": True}])
         c.check()
@@ -198,12 +202,12 @@ class Dropbox(Base):
             self.now += wait
         self.assertEqual(counts, [1, 1, 2, 3, 3])
         self.assertEqual(self.reports[0], {"project_id": "p1", "folder": "EP01/1m06 \u00c9l",
-                                           "files": [{"path": "V1.1/00_2MIX.wav", "size": 2}]})
+                                           "files": [{"path": "V1.1/00_2MIX.wav", "size": 20}]})
         self.assertEqual(self.moved, ["1m06 E\u0301l"])
 
     def test_only_new_files_or_a_new_stage_are_reported_again(self):
         d = self.make("Film Scoring/33 Days/Mix/Prep/1m06 Doorstep")
-        (d / "00_2MIX.wav").write_bytes(b"x")
+        (d / "00_2MIX.wav").write_bytes(wav())
         self.cues = [cue("1m06", "Doorstep", "st_comp")]
         c = self.dropbox()  # DS Scoring keeps a cue set back by hand
         def later():
@@ -211,10 +215,24 @@ class Dropbox(Base):
             return len(self.reports)
         self.assertEqual(later(), 1)
         self.assertEqual(later(), 1)
-        (d / "00_2MIX.wav").write_bytes(b"xyz")
+        (d / "00_2MIX.wav").write_bytes(wav(24))
         self.assertEqual(later(), 2)
         self.cues[0]["stage"] = "st_mix"
         self.assertEqual(later(), 2)
+
+    def test_a_stalled_export_is_not_reported(self):
+        d = self.make("Film Scoring/33 Days/Mix/Prep/1m06 Doorstep")
+        (d / "00_2MIX.wav").write_bytes(wav())
+        (d / "Flute.wav").write_bytes(wav(header=0))  # still open in Cubase
+        self.cues = [cue("1m06", "Doorstep", "st_comp")]
+        c = self.dropbox()
+        self.settle(c)
+        self.now += 300
+        c.check()
+        self.assertEqual(self.reports, [])
+        (d / "Flute.wav").write_bytes(wav())
+        self.settle(c)
+        self.assertEqual(len(self.reports), 1)
 
     def test_emptied_or_omitted_loses_the_colour(self):
         d = self.make("Film Scoring/33 Days/Delivery/1m02 City Pulse")

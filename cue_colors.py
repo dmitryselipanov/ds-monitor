@@ -352,7 +352,7 @@ KINDS = (
     ("Delivery", "st_del", False, "Orange\n7"),
 )
 STAGE_ORDER = [UNTAGGED, *TAGS]
-SETTLE_SECONDS = 30  # a file being written keeps growing, so a running export never looks still
+SETTLE_SECONDS = 30
 REPORT_RETRY = 15  # while Dropbox is still uploading
 REPORT_GIVE_UP = 30 * 60  # then only the Worker's own 5-minute check is left
 OLD_DIRS = {"prev versions", "peaks"}
@@ -360,7 +360,7 @@ TWO_MIX = re.compile(r"(?:^|[^a-z0-9])00_2mix\.wav$", re.IGNORECASE)  # as in th
 
 
 def cue_files(folder: Path, number: str, numbers: set[str]) -> list[tuple[str, int, float]]:
-    """(path, size, modified) of the files a cue folder holds. Nothing is opened, so
+    """(path, size, modified) of the files a cue folder holds. Nothing is opened here, so
     online-only files stay online. Hidden and empty files, old versions, and files named after
     another cue of the project don't count."""
     found = []
@@ -377,6 +377,24 @@ def cue_files(folder: Path, number: str, numbers: set[str]) -> list[tuple[str, i
             if st.st_size and not other:
                 found.append((e.path, st.st_size, st.st_mtime))
     return sorted(found)
+
+
+def unfinished_wav(path: str) -> bool:
+    """A WAV whose header doesn't yet give the size the file has. Cubase creates every stem when an
+    export starts and closes them all at its end, so files that merely sit still aren't proof.
+    Only the first bytes are read, and never of an online-only file (that would download it)."""
+    if not path.lower().endswith(".wav"):
+        return False
+    st = os.stat(path)
+    if not st.st_blocks:
+        return False
+    with open(path, "rb") as f:
+        head = f.read(12)
+    if head[:4] in (b"RF64", b"BW64"):  # over 4 GB: the size is elsewhere
+        return False
+    if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+        return True
+    return abs(int.from_bytes(head[4:8], "little") + 8 - st.st_size) > 1
 
 
 class DropboxColors(CueColors):
@@ -403,6 +421,8 @@ class DropboxColors(CueColors):
         if last["next"] is None or now < last["next"]:
             return
         last["next"] = now + REPORT_RETRY if now - last["since"] < REPORT_GIVE_UP else None
+        if any(unfinished_wav(path) for path, *_ in files):
+            return
         nfc = lambda p: unicodedata.normalize("NFC", Path(p).as_posix())
         answer = self.report(os.environ.get("DS_MONITOR_SECRET", "").strip(), {
             "project_id": project["id"], "folder": nfc(folder.relative_to(root)),
