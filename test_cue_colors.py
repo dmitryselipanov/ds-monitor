@@ -49,8 +49,8 @@ class Colors(Base):
         self.tags[a] = ["Red\n6", "Ask Dave\n0"]
         self.cues = [cue("1m02", "City Pulse", "st_comp")]
         c = self.colors()
-        self.assertEqual(c.check(), 1)
-        self.assertEqual(self.tags, {a: ["Red\n6", "Ask Dave\n0", "Composed\n4"]})
+        self.assertEqual(c.check(), 2)
+        self.assertEqual(self.tags, {a: ["Red\n6", "Ask Dave\n0", "Composed\n4"], a.parent: ["Composed\n4"]})
         self.cues[0]["stage"] = "st_mix"
         c.check()
         self.assertEqual(self.tags[a], ["Red\n6", "Ask Dave\n0", "Mixing\n7"])
@@ -114,7 +114,27 @@ def wav(size=20, header=None):
     return b"RIFF" + (size - 8 if header is None else header).to_bytes(4, "little") + b"WAVE" + bytes(size - 12)
 
 
+class MainFolders(Base):
+    def test_local(self):
+        film, old = self.make("33 Days/Film Score"), self.make("33 Days/Pitch")
+        self.tags[film], self.labels[film] = ["Red\n6", "Ask Dave\n0"], 6
+        self.cues = []
+        c = self.colors()
+        self.assertEqual((c.check(), self.tags[film], self.labels[film]), (1, ["Ask Dave\n0", "Composed\n4"], 4))
+        self.assertNotIn(old, self.tags)
+        self.now += cc.FULL_SECONDS
+        self.assertEqual(c.check(), 0)
+
+
 class Dropbox(Base):
+    roots = ()  # the main folders have their own test, so these count cue folders only
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(cc, "DROPBOX_ROOTS", self.roots)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def dropbox(self, answers=()):
         self.reports, self.moved, self.writing, answers = [], [], False, iter(answers)
         def report(secret, body):
@@ -141,6 +161,8 @@ class Dropbox(Base):
         self.now += cc.SETTLE_SECONDS
         return first, c.check()
 
+
+class DropboxCues(Dropbox):
     def test_empty_folders_keep_their_look_and_filled_ones_get_the_stage(self):
         base = "Film Scoring/33 Days/"
         want = {"Scoring": "Mixing\n7", "Orchestration/Prep": "Orchestrated\n6", "Orchestration/Deliveries": "Orchestrated\n6",
@@ -268,6 +290,26 @@ class Dropbox(Base):
         self.assertEqual(self.settle(c), (0, 1))
         self.cues[0]["omit"] = True
         self.assertEqual((c.check(), self.tags[d], self.logs[-1]), (1, [], "[colors] Delivery/1m02 City Pulse → no colour"))
+
+
+class DropboxMainFolders(Dropbox):
+    roots = cc.DROPBOX_ROOTS
+
+    def test_main_folders_have_a_fixed_colour_even_when_empty(self):
+        base = "Film Scoring/33 Days/"
+        want = {"Scoring": 4, "Orchestration": 6, "Orchestration/Prep": 6, "Orchestration/Copyist": 6, "Rec Prep": 3,
+                "Mix": 7, "Mix/Prep": 7, "Mix/Deliveries": 7, "Delivery": 2}
+        made = {k: self.make(base + k) for k in want}
+        docs = self.make(base + "Documents")
+        self.labels[made["Mix"]] = 4  # DS Blueprint's old colour, a label without a tag
+        self.tags[made["Scoring"]] = ["Red\n6"]
+        self.cues = []
+        c = self.dropbox()
+        self.assertEqual(c.check(), 9)
+        self.assertEqual({k: self.labels[d] for k, d in made.items()}, want)
+        self.assertEqual(self.tags[made["Scoring"]], ["Composed\n4"])
+        self.assertNotIn(docs, self.tags)
+        self.assertEqual(c.check(), 0)
 
 
 class Feed(unittest.TestCase):

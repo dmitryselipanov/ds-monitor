@@ -304,6 +304,22 @@ projects are left alone. A project's folder is found by its Cubase folder name o
 Scoring, spelled the same. Turn it off with `"cue_folder_colors": false` in
 `~/.ds-monitor-config.json`.
 
+### Main folders
+
+The folders that hold the cue folders always have their stage's color, even when empty:
+
+| Folder | Color |
+|---|---|
+| `Film Score` or `Scoring` in the project's `PROJECTS` folder, `Scoring` in Dropbox | blue (Composed) |
+| `Orchestration` and its `Prep`, `Deliveries` and `Copyist` | red (Orchestrated) |
+| `Rec Prep` | purple (Recorded) |
+| `Mix` and its `Prep` and `Deliveries` | orange (Mixing) |
+| `Delivery` | green (Delivered) |
+
+The color replaces a plain Finder color (Red, Blue…) on these folders; other tags stay. Folders that
+match no stage (`Documents`, `Pitch`, `Pre-Production`, `Video Exports`…) are left alone. The two off
+switches below apply here too.
+
 ### Dropbox cue folders
 
 In a project's Dropbox folder a color means the files are there. An empty cue folder keeps the look
