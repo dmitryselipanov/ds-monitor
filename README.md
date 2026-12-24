@@ -324,8 +324,8 @@ it has; once files are in and nothing has changed for 30 seconds, it gets its st
 - Online-only files are never opened, so nothing is downloaded.
 - Dropbox syncs Finder tags, so people you share a folder with may see these.
 
-When an export in `Mix/Prep` is finished on this Mac (30 quiet seconds, and every WAV's header gives
-its real size, which Cubase writes when it closes the file), DS Monitor also tells DS Scoring
+When an export in `Mix/Prep` is finished on this Mac (30 quiet seconds, no program has a
+file open for writing, and every WAV's header gives its real size), DS Monitor also tells DS Scoring
 (`/monitor-mix-prep`). DS Scoring moves the cue to Mixing as soon as Dropbox holds every one of
 those files at the same size, usually about a minute after the export. Its own 5-minute check stays as a
 backup, for exports from another computer or while DS Monitor is off.

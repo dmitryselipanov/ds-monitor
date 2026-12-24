@@ -116,7 +116,7 @@ def wav(size=20, header=None):
 
 class Dropbox(Base):
     def dropbox(self, answers=()):
-        self.reports, self.moved, answers = [], [], iter(answers)
+        self.reports, self.moved, self.writing, answers = [], [], False, iter(answers)
         def report(secret, body):
             self.reports.append(body)
             a = next(answers, {"moved": False})
@@ -131,7 +131,8 @@ class Dropbox(Base):
             if base == "/Elsewhere":
                 raise FileNotFoundError(base)
             return self.root / base.strip("/")
-        return cc.DropboxColors(self.logs.append, locate=locate, fetch=projects, report=report, on_moved=self.moved.append, read=c.read, write=c.write,
+        return cc.DropboxColors(self.logs.append, locate=locate, fetch=projects, report=report, on_moved=self.moved.append,
+                                writing=lambda paths: self.writing, read=c.read, write=c.write,
                                 read_label=c.read_label, write_label=c.write_label, clock=c.clock)
 
     def settle(self, c):
@@ -231,7 +232,12 @@ class Dropbox(Base):
         c.check()
         self.assertEqual(self.reports, [])
         (d / "Flute.wav").write_bytes(wav())
+        self.writing = True
         self.settle(c)
+        self.assertEqual(self.reports, [])
+        self.writing = False
+        self.now += cc.REPORT_RETRY
+        c.check()
         self.assertEqual(len(self.reports), 1)
 
     def test_emptied_or_omitted_loses_the_colour(self):
@@ -279,6 +285,18 @@ class Feed(unittest.TestCase):
                 now[0] += cc.FULL_SECONDS
                 c.check()
                 self.assertEqual(walk.call_count, 3)
+
+
+class Lsof(unittest.TestCase):
+    def test_only_open_for_writing_counts(self):
+        for code, out, err, want in ((0, "p1\nf9\nar\nn/a.wav\n", "", False), (1, "", "", False),
+                                     (0, "p1\nf9\nar\nn/a.wav\np2\nf3\nau\nn/a.wav\n", "", True), (1, "p2\nf3\naw\nn/a.wav\n", "", True)):
+            r = types.SimpleNamespace(returncode=code, stdout=out, stderr=err)
+            with mock.patch.object(cc.subprocess, "run", return_value=r):
+                self.assertIs(cc.being_written(["/a.wav"]), want)
+        with mock.patch.object(cc.subprocess, "run", return_value=types.SimpleNamespace(returncode=1, stdout="", stderr="no")), \
+                self.assertRaises(OSError):
+            cc.being_written(["/a.wav"])
 
 
 class Xattr(unittest.TestCase):

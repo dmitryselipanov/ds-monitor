@@ -397,14 +397,24 @@ def unfinished_wav(path: str) -> bool:
     return abs(int.from_bytes(head[4:8], "little") + 8 - st.st_size) > 1
 
 
+def being_written(paths: list[str]) -> bool:
+    """Whether a program (Cubase) still has one of these files open for writing. Raises when that
+    can't be found out, so nothing is reported."""
+    r = subprocess.run(["/usr/sbin/lsof", "-w", "-F", "an", "--", *paths], capture_output=True, text=True, timeout=30)
+    if r.returncode not in (0, 1) or (r.stderr.strip() and not r.stdout):
+        raise OSError(f"lsof: {r.stderr.strip()[:200]}")
+    return any(line in ("aw", "au") for line in r.stdout.splitlines())
+
+
 class DropboxColors(CueColors):
     """An empty folder keeps the look it has. A colour goes on once the files have stopped
     changing, and comes off when they are gone, the cue is omitted or it is sent back (KINDS)."""
     switch = "dropbox_folder_colors"
 
-    def __init__(self, log, locate=local_dropbox_project, report=report_export, on_moved=lambda name: None, **kw):
+    def __init__(self, log, locate=local_dropbox_project, report=report_export, on_moved=lambda name: None,
+                 writing=being_written, **kw):
         super().__init__([], log, **kw)
-        self.locate, self.report, self.on_moved = locate, report, on_moved
+        self.locate, self.report, self.on_moved, self.writing = locate, report, on_moved, writing
         self._files: dict[Path, tuple] = {}  # folder → (files, unchanged since)
         self._reports: dict[Path, dict] = {}  # Mix/Prep folder → its last report
 
@@ -421,7 +431,7 @@ class DropboxColors(CueColors):
         if last["next"] is None or now < last["next"]:
             return
         last["next"] = now + REPORT_RETRY if now - last["since"] < REPORT_GIVE_UP else None
-        if any(unfinished_wav(path) for path, *_ in files):
+        if any(unfinished_wav(path) for path, *_ in files) or self.writing([path for path, *_ in files]):
             return
         nfc = lambda p: unicodedata.normalize("NFC", Path(p).as_posix())
         answer = self.report(os.environ.get("DS_MONITOR_SECRET", "").strip(), {
