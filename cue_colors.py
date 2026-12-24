@@ -3,11 +3,11 @@
 Once a minute monitor.py's thread asks the Worker (/monitor-stages) for every running project's
 cues, finds their folders in PROJECTS ({Project}/…/{cue} {title}, episodes in EP01 or R1 folders)
 and sets a Finder tag named after the stage, in the colour DS Scoring shows (DEFAULT_STATUSES in
-ds-scoring's src/app.jsx uses Finder's seven colours, one per stage). The stage always comes from
+ds-scoring's src/app.jsx uses the same ones). The stage always comes from
 DS Scoring: nothing here changes a stage, and the director's status is never shown.
 
-Only the seven stage tags are ever added or taken off; any other tag on the folder stays. An
-omitted cue gets no stage tag. A folder is read again every RECHECK_SECONDS, so a stage tag
+Only stage tags are ever added or taken off; any other tag on the folder stays. A cue in Spotting
+and an omitted one have no stage tag. A folder is read again every RECHECK_SECONDS, so a stage tag
 removed by hand comes back. If DS Scoring can't be reached, the folders keep their colours.
 
 Off switch in ~/.ds-monitor-config.json: "cue_folder_colors": false
@@ -32,15 +32,15 @@ MAX_DEPTH = 4  # {Project}/{Film Score}/{EP01}/{cue}
 
 # DS Scoring stage → (tag name, Finder's colour number)
 TAGS = {
-    "st_spot": ("Spotting", 1),      # gray
-    "st_writ": ("Writing", 4),       # blue
-    "st_comp": ("Composed", 5),      # yellow
+    "st_writ": ("Writing", 1),       # gray
+    "st_comp": ("Composed", 4),      # blue
     "st_orch": ("Orchestrated", 6),  # red
     "st_rec": ("Recorded", 3),       # purple
     "st_mix": ("Mixing", 7),         # orange
     "st_del": ("Delivered", 2),      # green
 }
-OURS = {name for name, _ in TAGS.values()}
+UNTAGGED = "st_spot"  # Spotting has no colour, like an omitted cue
+OURS = {name for name, _ in TAGS.values()} | {"Spotting"}
 TAG_KEY = "com.apple.metadata:_kMDItemUserTags"
 INFO_KEY = "com.apple.FinderInfo"  # 32 bytes; byte 9 holds the label colour in bits 1-3
 
@@ -227,6 +227,8 @@ class CueColors:
         return changed
 
     def _colour(self, folder: Path, stage) -> int:
+        if stage == UNTAGGED:
+            stage = None
         if stage is not None and stage not in TAGS:
             return 0  # a stage this version doesn't know: leave the folder as it is
         inode, now = folder.stat().st_ino, self.clock()
@@ -248,7 +250,7 @@ class CueColors:
         self._done[folder] = (stage, inode, now)
         if not (retag or relabel):
             return 0
-        self.log(f"[colors] {folder.name} → {TAGS[stage][0] if stage else 'no stage (omitted)'}")
+        self.log(f"[colors] {folder.name} → {TAGS[stage][0] if stage else 'no colour'}")
         return 1
 
     def run_forever(self):

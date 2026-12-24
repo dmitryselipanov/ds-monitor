@@ -288,9 +288,9 @@ Each cue's folder in `PROJECTS` carries a Finder tag with its DS Scoring stage, 
 
 | Stage | Finder |
 |---|---|
-| Spotting | gray |
-| Writing | blue |
-| Composed | yellow |
+| Spotting | no color |
+| Writing | gray |
+| Composed | blue |
 | Orchestrated | red |
 | Recorded | purple |
 | Mixing | orange |
@@ -298,8 +298,8 @@ Each cue's folder in `PROJECTS` carries a Finder tag with its DS Scoring stage, 
 
 DS Monitor asks DS Scoring once a minute (`/monitor-stages`, with `DS_MONITOR_SECRET`) and changes
 only the folders that differ, so colors catch up after the Mac was off. The director's status is
-never shown. Your own tags stay; only these seven stage tags are added or replaced, and one removed
-by hand comes back within half an hour. Omitted cues have no stage tag. Completed and cancelled
+never shown. Your own tags stay; only these stage tags are added or replaced, and one removed
+by hand comes back within half an hour. Cues in Spotting and omitted ones have no stage tag. Completed and cancelled
 projects are left alone. A project's folder is found by its Cubase folder name or title in DS
 Scoring, spelled the same. Turn it off with `"cue_folder_colors": false` in
 `~/.ds-monitor-config.json`.

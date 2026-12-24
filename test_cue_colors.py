@@ -48,7 +48,7 @@ class Colors(unittest.TestCase):
         self.cues = [cue("1m02", "City Pulse", "st_comp")]
         c = self.colors()
         self.assertEqual(c.check(), 1)
-        self.assertEqual(self.tags, {a: ["Red\n6", "Ask Dave\n0", "Composed\n5"]})
+        self.assertEqual(self.tags, {a: ["Red\n6", "Ask Dave\n0", "Composed\n4"]})
         self.cues[0]["stage"] = "st_mix"
         c.check()
         self.assertEqual(self.tags[a], ["Red\n6", "Ask Dave\n0", "Mixing\n7"])
@@ -66,6 +66,13 @@ class Colors(unittest.TestCase):
         c.check()
         self.assertEqual((self.tags[a], self.labels[a]), (["Red\n6"], 6))
 
+    def test_spotting_has_no_colour_and_an_old_scheme_is_recoloured(self):
+        a, b = self.make("33 Days/1m01 Opening"), self.make("33 Days/1m02 City Pulse")
+        self.tags, self.labels = {a: ["Spotting\n1"], b: ["Composed\n5"]}, {a: 1, b: 5}
+        self.cues = [cue("1m01", "Opening", "st_spot"), cue("1m02", "City Pulse", "st_comp")]
+        self.assertEqual(self.colors().check(), 2)
+        self.assertEqual((self.tags, self.labels), ({a: [], b: ["Composed\n4"]}, {a: 0, b: 4}))
+
     def test_unchanged_folders_are_read_again_only_every_half_hour(self):
         a = self.make("33 Days/1m01 Opening")
         self.cues = [cue("1m01", "Opening", "st_comp")]
@@ -75,14 +82,14 @@ class Colors(unittest.TestCase):
         self.tags[a] = []  # removed by hand
         self.now += cc.RECHECK_SECONDS
         c.check()
-        self.assertEqual(self.tags[a], ["Composed\n5"])
+        self.assertEqual(self.tags[a], ["Composed\n4"])
 
     def test_shared_numbers_need_the_episode_or_title(self):
         one, two = self.make("Show/EP01/1m01 Open"), self.make("Show/EP02/1m01 Open")
         loose = self.make("Show/1m01 Something")
         self.cues = [cue("1m01", "Open", "st_writ", 1), cue("1m01", "Open", "st_del", 2)]
         self.colors("Show").check()
-        self.assertEqual(self.tags, {one: ["Writing\n4"], two: ["Delivered\n2"]})
+        self.assertEqual(self.tags, {one: ["Writing\n1"], two: ["Delivered\n2"]})
         self.assertNotIn(loose, self.tags)
 
     def test_similar_numbers_and_other_projects_are_left_alone(self):
