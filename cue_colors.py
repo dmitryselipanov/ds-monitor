@@ -297,7 +297,7 @@ class CueColors:
         return problem, changed
 
     def _colour(self, folder: Path, stage, replaces=(), where="") -> int:
-        """replaces: tags the stage's one takes the place of."""
+        """replaces: tags that go when this one is set."""
         if stage == UNTAGGED:
             stage = None
         if stage is not None and stage not in TAGS:
@@ -307,7 +307,7 @@ class CueColors:
         if last and last[:2] == (stage, inode) and 0 <= now - last[2] < RECHECK_SECONDS:
             return 0
         tags = self.read(folder)
-        wanted = with_stage([t for t in tags if not stage or t not in replaces], stage)
+        wanted = with_stage([t for t in tags if t not in replaces], stage)
         retag = sorted(wanted) != sorted(tags)
         if not retag:
             wanted = tags
@@ -339,11 +339,12 @@ class CueColors:
 # Cue folders in a project's Dropbox folder → the stage whose colour they get once files are in,
 # whether the cue must have reached that stage, and the tag DS Blueprint's label for a new folder
 # leaves (colorForFolder in its main.js), which the colour replaces.
-# Files arriving in Scoring and Mix/Prep move the cue by themselves (Composed, Mixing), so there
-# the stage has to agree: a cue sent back for a new mix or export loses the colour until the new
-# files are in, though the old ones are still there.
+# No stage (Scoring): the cue's own stage, the same colour as its folder in PROJECTS.
+# Files arriving in Mix/Prep move the cue to Mixing by themselves, so there the stage has to agree:
+# a cue sent back for a new export loses the colour until the new files are in, though the old ones
+# are still there.
 KINDS = (
-    ("Scoring", "st_comp", True, "Red\n6"),
+    ("Scoring", None, False, "Red\n6"),
     ("Orchestration/Prep", "st_orch", False, "Green\n2"),
     ("Orchestration/Deliveries", "st_orch", False, "Green\n2"),
     ("Rec Prep", "st_rec", False, "Yellow\n5"),
@@ -472,7 +473,7 @@ class DropboxColors(CueColors):
                 continue
             cues = p.get("cues") or []
             numbers = {str(c.get("cue_number") or "").strip().lower() for c in cues}
-            for kind, stage, must_reach, placeholder in KINDS:
+            for kind, kind_stage, must_reach, placeholder in KINDS:
                 try:
                     root = project_dir / kind
                     if not root.is_dir():
@@ -481,6 +482,7 @@ class DropboxColors(CueColors):
                         cue = cue_for_folder(folder.name, number, episode, cues)
                         if not cue or cue.get("stage") not in STAGE_ORDER:
                             continue
+                        stage = kind_stage or cue["stage"]
                         early = STAGE_ORDER.index(cue["stage"]) < STAGE_ORDER.index(stage)
                         off = cue.get("omit") or (must_reach and early)
                         filled = False if off else self._filled(folder, kind, number, numbers)
@@ -491,7 +493,7 @@ class DropboxColors(CueColors):
                             except Exception as e:  # the Worker's own check still finds it
                                 problem = f"couldn't report the export in {folder.name} ({e})"
                         if filled is not None:
-                            changed += self._colour(folder, stage if filled else None, (placeholder,), f"{kind}/")
+                            changed += self._colour(folder, stage if filled else None, (placeholder,) if filled else (), f"{kind}/")
                 except Exception as e:
                     problem = f"Dropbox {p.get('title')}/{kind}: {e}"
         return problem, changed
