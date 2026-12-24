@@ -296,8 +296,8 @@ Each cue's folder in `PROJECTS` carries a Finder tag with its DS Scoring stage, 
 | Mixing | orange |
 | Delivered | green |
 
-DS Monitor asks DS Scoring once a minute (`/monitor-stages`, with `DS_MONITOR_SECRET`) and changes
-only the folders that differ, so colors catch up after the Mac was off. The director's status is
+DS Monitor asks DS Scoring every 10 seconds whether a cue changed (`/monitor-stages?version=1`, with
+`DS_MONITOR_SECRET`), fetches the stages when one did, and changes only the folders that differ, so colors catch up after the Mac was off. The director's status is
 never shown. Your own tags stay; only these stage tags are added or replaced, and one removed
 by hand comes back within half an hour. Cues in Spotting and omitted ones have no stage tag. Completed and cancelled
 projects are left alone. A project's folder is found by its Cubase folder name or title in DS
@@ -307,7 +307,7 @@ Scoring, spelled the same. Turn it off with `"cue_folder_colors": false` in
 ### Dropbox cue folders
 
 In a project's Dropbox folder a color means the files are there. An empty cue folder keeps the look
-it has; once files are in and nothing has changed for 2 minutes, it gets its stage's color:
+it has; once files are in and nothing has changed for 30 seconds, it gets its stage's color:
 
 | Folder | Color when filled |
 |---|---|
@@ -321,10 +321,16 @@ it has; once files are in and nothing has changed for 2 minutes, it gets its sta
   the stage in DS Scoring. A cue you send back loses the color until the new files are in.
 - Hidden and empty files, `Prev Versions`, `peaks` and files named after another cue don't count.
 - The color replaces the one DS Blueprint gives a new folder. Your other tags stay.
-- Only names and sizes are read, so online-only files aren't downloaded.
+- Online-only files are never opened, so nothing is downloaded.
 - Dropbox syncs Finder tags, so people you share a folder with may see these.
 
-Turn off only this part with `"dropbox_folder_colors": false`.
+When an export in `Mix/Prep` is finished on this Mac (30 quiet seconds, no program has a
+file open for writing, and every WAV's header gives its real size), DS Monitor also tells DS Scoring
+(`/monitor-mix-prep`). DS Scoring moves the cue to Mixing as soon as Dropbox holds every one of
+those files at the same size, usually about a minute after the export. Its own 5-minute check stays as a
+backup, for exports from another computer or while DS Monitor is off.
+
+Turn off only this part with `"dropbox_folder_colors": false` (exports then wait for the 5-minute check).
 
 ## Video previews to Dropbox
 
