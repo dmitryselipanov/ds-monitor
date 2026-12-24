@@ -54,7 +54,7 @@ from mixdown_publisher import publish_mixdown, review_folder
 from bwf_check import DEFAULT_RATE, MODES as BWF_MODES, TC_RE, evaluate_mixdown, normalize_rate
 from video_publisher import local_dropbox_project
 from take_importer import TakeImporter, is_takes_path
-from cue_colors import CueColors
+from cue_colors import CueColors, DropboxColors
 
 try:
     import rtmidi
@@ -1756,6 +1756,8 @@ def watch_loop():
     threading.Thread(target=TakeImporter(log, send_telegram).run_forever, daemon=True, name="takes").start()
     # Each cue's Cubase folder in its DS Scoring stage's colour (cue_colors.py), checked every minute.
     threading.Thread(target=CueColors(ALL_WATCH_DIRS_LOCAL, log).run_forever, daemon=True, name="colors").start()
+    # Its own thread: listing Dropbox can be slow.
+    threading.Thread(target=DropboxColors(log).run_forever, daemon=True, name="dropbox-colors").start()
     # Track presets saved in Cubase → tag and file prompt (preset_watch.py, preset_window.py).
     threading.Thread(target=start_preset_watcher, daemon=True, name="presets").start()
     try:
