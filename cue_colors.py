@@ -1,7 +1,7 @@
 """Finder colours on cue folders: each cue's Cubase folder carries its DS Scoring stage as a tag.
 
-Once a minute monitor.py's thread asks the Worker (/monitor-stages) for every running project's
-cues, finds their folders in PROJECTS ({Project}/…/{cue} {title}, episodes in EP01 or R1 folders)
+Every few seconds StageFeed asks the Worker (/monitor-stages) whether any cue changed, and fetches
+every running project's cues when one did. monitor.py's thread then finds their folders in PROJECTS ({Project}/…/{cue} {title}, episodes in EP01 or R1 folders)
 and sets a Finder tag named after the stage, in the colour DS Scoring shows (DEFAULT_STATUSES in
 ds-scoring's src/app.jsx uses the same ones). The stage always comes from
 DS Scoring: nothing here changes a stage, and the director's status is never shown.
@@ -11,7 +11,8 @@ and an omitted one have no stage tag. A folder is read again every RECHECK_SECON
 removed by hand comes back. If DS Scoring can't be reached, the folders keep their colours.
 
 DropboxColors does the same for the cue folders in the projects' Dropbox folders, where a colour
-means the files are there: see KINDS.
+means the files are there: see KINDS. It also reports a finished stem export in Mix/Prep to the
+Worker (/monitor-mix-prep), which moves the cue to Mixing once Dropbox has all the files.
 
 Off switches in ~/.ds-monitor-config.json: "cue_folder_colors": false (everything),
 "dropbox_folder_colors": false (Dropbox only)
@@ -24,15 +25,19 @@ import os
 import plistlib
 import re
 import subprocess
+import threading
 import time
+import unicodedata
 import urllib.request
 from pathlib import Path
 
 from video_publisher import local_dropbox_project
 
 STAGES_URL = "https://ds-note-worker.drumadima.workers.dev/monitor-stages"
+MIX_PREP_URL = "https://ds-note-worker.drumadima.workers.dev/monitor-mix-prep"
 CONFIG_PATH = Path.home() / ".ds-monitor-config.json"
-CHECK_SECONDS = 60
+CHECK_SECONDS = 10
+FULL_SECONDS = 60  # with no change reported, the full list and the PROJECTS folders are still checked this often
 RECHECK_SECONDS = 30 * 60
 MAX_DEPTH = 4  # {Project}/{Film Score}/{EP01}/{cue}
 
@@ -169,13 +174,55 @@ def cue_for_folder(name: str, number: str, episode, cues: list[dict]) -> dict | 
 
 # ── The minute check ───────────────────────────────────────────────────────────
 
-def fetch_stages(secret: str) -> list[dict]:
-    req = urllib.request.Request(STAGES_URL, headers={"Authorization": f"Bearer {secret}", "User-Agent": "ds-monitor"})
+def _worker(url: str, secret: str, body=None):
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers={
+        "Authorization": f"Bearer {secret}", "User-Agent": "ds-monitor", "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=20) as r:
-        projects = json.loads(r.read())["projects"]
+        return json.loads(r.read())
+
+
+def fetch_stages(secret: str) -> list[dict]:
+    projects = _worker(STAGES_URL, secret)["projects"]
     if not isinstance(projects, list):
         raise ValueError("response has no project list")
     return projects
+
+
+def fetch_version(secret: str) -> str | None:
+    """A fingerprint of what fetch_stages returns; None from a Worker that doesn't have it."""
+    return _worker(STAGES_URL + "?version=1", secret).get("version")
+
+
+def report_export(secret: str, body: dict) -> dict:
+    return _worker(MIX_PREP_URL, secret, body)
+
+
+class StageFeed:
+    """The project list, shared by the local and Dropbox checks: one small question per
+    CHECK_SECONDS, and the full list only when the answer changed or after FULL_SECONDS. The same
+    list object comes back while nothing changed."""
+
+    def __init__(self, fetch=fetch_stages, version=fetch_version, clock=time.time):
+        self._fetch, self._version, self.clock = fetch, version, clock
+        self._lock = threading.Lock()
+        self._projects = self._seen = self._asked = self._fetched = None
+
+    def __call__(self, secret: str) -> list[dict]:
+        with self._lock:
+            now = self.clock()
+            if self._projects is not None and 0 <= now - self._asked < CHECK_SECONDS - 1:
+                return self._projects
+            # Read before the list: a change in between is then fetched again, not missed.
+            version = self._version(secret)
+            if self._projects is None or version != self._seen or not 0 <= now - self._fetched < FULL_SECONDS:
+                self._projects, self._fetched = self._fetch(secret), now
+            self._seen, self._asked = version, now
+            return self._projects
+
+    def expire(self):
+        """Something just changed: ask again at the next check."""
+        with self._lock:
+            self._asked = float("-inf")
 
 
 def enabled(key="cue_folder_colors") -> bool:
@@ -196,6 +243,7 @@ class CueColors:
         self.read_label, self.write_label = read_label, write_label
         self._done: dict[Path, tuple] = {}  # folder → (stage, inode, checked at)
         self._error = None
+        self._last = None  # (project list, when) of the last full look at the folders
 
     def _log_once(self, message):
         if message != self._error:
@@ -214,9 +262,18 @@ class CueColors:
         except Exception as e:
             self._log_once(f"couldn't read stages from DS Scoring ({e}) — folder colours stay as they are")
             return 0
+        if not self._due(projects):
+            return 0
         problem, changed = self._check(projects)
         self._log_once(problem)
         return changed
+
+    def _due(self, projects) -> bool:
+        now = self.clock()
+        if self._last and self._last[0] is projects and 0 <= now - self._last[1] < FULL_SECONDS:
+            return False
+        self._last = (projects, now)
+        return True
 
     def _check(self, projects):
         problem, changed = None, 0
@@ -295,13 +352,15 @@ KINDS = (
     ("Delivery", "st_del", False, "Orange\n7"),
 )
 STAGE_ORDER = [UNTAGGED, *TAGS]
-SETTLE_SECONDS = 120
+SETTLE_SECONDS = 30  # a file being written keeps growing, so a running export never looks still
+REPORT_RETRY = 15  # while Dropbox is still uploading
+REPORT_GIVE_UP = 30 * 60  # then only the Worker's own 5-minute check is left
 OLD_DIRS = {"prev versions", "peaks"}
 TWO_MIX = re.compile(r"(?:^|[^a-z0-9])00_2mix\.wav$", re.IGNORECASE)  # as in the Worker's Mix Prep check
 
 
-def cue_files(folder: Path, number: str, numbers: set[str]) -> list[tuple[str, int]]:
-    """(path, size) of the files a cue folder holds. Names and sizes only: nothing is opened, so
+def cue_files(folder: Path, number: str, numbers: set[str]) -> list[tuple[str, int, float]]:
+    """(path, size, modified) of the files a cue folder holds. Nothing is opened, so
     online-only files stay online. Hidden and empty files, old versions, and files named after
     another cue of the project don't count."""
     found = []
@@ -314,9 +373,9 @@ def cue_files(folder: Path, number: str, numbers: set[str]) -> list[tuple[str, i
         elif e.is_file(follow_symlinks=False):
             named = CUE_FOLDER.match(e.name)
             other = named and named.group(1).lower() != number and named.group(1).lower() in numbers
-            size = e.stat(follow_symlinks=False).st_size
-            if size and not other:
-                found.append((e.path, size))
+            st = e.stat(follow_symlinks=False)
+            if st.st_size and not other:
+                found.append((e.path, st.st_size, st.st_mtime))
     return sorted(found)
 
 
@@ -325,10 +384,35 @@ class DropboxColors(CueColors):
     changing, and comes off when they are gone, the cue is omitted or it is sent back (KINDS)."""
     switch = "dropbox_folder_colors"
 
-    def __init__(self, log, locate=local_dropbox_project, **kw):
+    def __init__(self, log, locate=local_dropbox_project, report=report_export, on_moved=lambda name: None, **kw):
         super().__init__([], log, **kw)
-        self.locate = locate
+        self.locate, self.report, self.on_moved = locate, report, on_moved
         self._files: dict[Path, tuple] = {}  # folder → (files, unchanged since)
+        self._reports: dict[Path, dict] = {}  # Mix/Prep folder → its last report
+
+    def _due(self, projects) -> bool:
+        return True  # files come and go without a change in DS Scoring
+
+    def _report(self, project: dict, root: Path, folder: Path, files: list, stage: str) -> None:
+        """Tell the Worker this folder's export is finished. Asked once per set of files and stage
+        (it knows a cue set back by hand, and keeps it there), again while Dropbox is uploading."""
+        now, key = self.clock(), (files, stage)
+        last = self._reports.get(folder)
+        if not last or last["key"] != key:
+            last = self._reports[folder] = {"key": key, "since": now, "next": now}
+        if last["next"] is None or now < last["next"]:
+            return
+        last["next"] = now + REPORT_RETRY if now - last["since"] < REPORT_GIVE_UP else None
+        nfc = lambda p: unicodedata.normalize("NFC", Path(p).as_posix())
+        answer = self.report(os.environ.get("DS_MONITOR_SECRET", "").strip(), {
+            "project_id": project["id"], "folder": nfc(folder.relative_to(root)),
+            "files": [{"path": nfc(Path(path).relative_to(folder)), "size": size} for path, size, _ in files]})
+        if answer.get("waiting"):
+            return
+        last["next"] = None
+        if answer.get("moved"):
+            self.log(f"[stage] {folder.name}: export finished → Mixing")
+            self.on_moved(folder.name)
 
     def _filled(self, folder: Path, kind: str, number: str, numbers: set[str]) -> bool | None:
         """None while files are still arriving, or haven't been watched for long enough."""
@@ -341,7 +425,7 @@ class DropboxColors(CueColors):
             self._files[folder] = seen = (files, now)
         if now - seen[1] < SETTLE_SECONDS:
             return None
-        return kind != "Mix/Prep" or any(TWO_MIX.search(path) for path, _ in files)
+        return kind != "Mix/Prep" or any(TWO_MIX.search(path) for path, *_ in files)
 
     def _check(self, projects):
         problem, changed = None, 0
@@ -370,6 +454,12 @@ class DropboxColors(CueColors):
                         early = STAGE_ORDER.index(cue["stage"]) < STAGE_ORDER.index(stage)
                         off = cue.get("omit") or (must_reach and early)
                         filled = False if off else self._filled(folder, kind, number, numbers)
+                        if kind == "Mix/Prep" and early and not cue.get("omit") and p.get("id") \
+                                and self._filled(folder, kind, number, numbers):
+                            try:
+                                self._report(p, root, folder, self._files[folder][0], cue["stage"])
+                            except Exception as e:  # the Worker's own check still finds it
+                                problem = f"couldn't report the export in {folder.name} ({e})"
                         if filled is not None:
                             changed += self._colour(folder, stage if filled else None, (placeholder,), f"{kind}/")
                 except Exception as e:

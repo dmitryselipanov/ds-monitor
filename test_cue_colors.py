@@ -111,16 +111,23 @@ class Colors(Base):
 
 
 class Dropbox(Base):
-    def dropbox(self):
+    def dropbox(self, answers=()):
+        self.reports, self.moved, answers = [], [], iter(answers)
+        def report(secret, body):
+            self.reports.append(body)
+            a = next(answers, {"moved": False})
+            if isinstance(a, Exception):
+                raise a
+            return a
         c = self.colors()
-        projects = lambda s: [{"title": "33 Days", "dropbox_base_path": "/Film Scoring/33 Days", "cues": self.cues},
+        projects = lambda s: [{"id": "p1", "title": "33 Days", "dropbox_base_path": "/Film Scoring/33 Days", "cues": self.cues},
                               {"title": "LAB", "dropbox_base_path": "", "cues": self.cues},
                               {"title": "Elsewhere", "dropbox_base_path": "/Elsewhere", "cues": self.cues}]
         def locate(base):
             if base == "/Elsewhere":
                 raise FileNotFoundError(base)
             return self.root / base.strip("/")
-        return cc.DropboxColors(self.logs.append, locate=locate, fetch=projects, read=c.read, write=c.write,
+        return cc.DropboxColors(self.logs.append, locate=locate, fetch=projects, report=report, on_moved=self.moved.append, read=c.read, write=c.write,
                                 read_label=c.read_label, write_label=c.write_label, clock=c.clock)
 
     def settle(self, c):
@@ -175,6 +182,40 @@ class Dropbox(Base):
         self.assertEqual(self.dropbox().check(), 1)
         self.assertEqual((self.tags[d], self.labels[d]), ([], 0))
 
+    def test_finished_export_is_reported_until_dropbox_has_it(self):
+        d = self.make("Film Scoring/33 Days/Mix/Prep/EP01/1m06 E\u0301l")
+        (d / "V1.1").mkdir()
+        (d / "V1.1/00_2MIX.wav").write_bytes(b"xx")
+        self.cues = [cue("1m06", "El", "st_comp"), cue("1m07", "Caught", "st_comp")]
+        c = self.dropbox([{"moved": False, "waiting": 1}, OSError("offline"), {"moved": True}])
+        c.check()
+        self.assertEqual(self.reports, [])  # just seen: may still be exporting
+        self.now += cc.SETTLE_SECONDS
+        counts = []
+        for wait in (1, cc.REPORT_RETRY, cc.REPORT_RETRY, cc.REPORT_RETRY, 0):
+            c.check()
+            counts.append(len(self.reports))
+            self.now += wait
+        self.assertEqual(counts, [1, 1, 2, 3, 3])
+        self.assertEqual(self.reports[0], {"project_id": "p1", "folder": "EP01/1m06 \u00c9l",
+                                           "files": [{"path": "V1.1/00_2MIX.wav", "size": 2}]})
+        self.assertEqual(self.moved, ["1m06 E\u0301l"])
+
+    def test_only_new_files_or_a_new_stage_are_reported_again(self):
+        d = self.make("Film Scoring/33 Days/Mix/Prep/1m06 Doorstep")
+        (d / "00_2MIX.wav").write_bytes(b"x")
+        self.cues = [cue("1m06", "Doorstep", "st_comp")]
+        c = self.dropbox()  # DS Scoring keeps a cue set back by hand
+        def later():
+            self.settle(c); self.now += 3600; c.check()
+            return len(self.reports)
+        self.assertEqual(later(), 1)
+        self.assertEqual(later(), 1)
+        (d / "00_2MIX.wav").write_bytes(b"xyz")
+        self.assertEqual(later(), 2)
+        self.cues[0]["stage"] = "st_mix"
+        self.assertEqual(later(), 2)
+
     def test_emptied_or_omitted_loses_the_colour(self):
         d = self.make("Film Scoring/33 Days/Delivery/1m02 City Pulse")
         f = d / "final.wav"
@@ -188,6 +229,38 @@ class Dropbox(Base):
         self.assertEqual(self.settle(c), (0, 1))
         self.cues[0]["omit"] = True
         self.assertEqual((c.check(), self.tags[d], self.logs[-1]), (1, [], "[colors] Delivery/1m02 City Pulse → no colour"))
+
+
+class Feed(unittest.TestCase):
+    def test_fetches_the_list_only_on_a_change_or_each_minute(self):
+        now, version, asked, fetched = [0.0], ["a"], [], []
+        feed = cc.StageFeed(fetch=lambda s: fetched.append(1) or [len(fetched)],
+                            version=lambda s: asked.append(1) or version[0], clock=lambda: now[0])
+        first = feed("s")
+        self.assertIs(feed("s"), first)
+        self.assertEqual((len(asked), len(fetched)), (1, 1))
+        now[0] = cc.CHECK_SECONDS
+        self.assertIs(feed("s"), first)
+        self.assertEqual((len(asked), len(fetched)), (2, 1))
+        feed.expire()
+        version[0] = "b"
+        self.assertIsNot(feed("s"), first)
+        now[0] += cc.FULL_SECONDS
+        feed("s")
+        self.assertEqual(len(fetched), 3)
+
+    def test_unchanged_list_skips_the_local_walk(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"DS_MONITOR_SECRET": "s"}):
+            now, projects = [0.0], [[]]
+            c = cc.CueColors([Path(t)], print, fetch=lambda s: projects[0], clock=lambda: now[0])
+            with mock.patch.object(c, "_check", return_value=(None, 0)) as walk:
+                c.check(); c.check()
+                self.assertEqual(walk.call_count, 1)
+                projects[0] = []
+                c.check()
+                now[0] += cc.FULL_SECONDS
+                c.check()
+                self.assertEqual(walk.call_count, 3)
 
 
 class Xattr(unittest.TestCase):
