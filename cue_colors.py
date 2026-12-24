@@ -14,6 +14,9 @@ DropboxColors does the same for the cue folders in the projects' Dropbox folders
 means the files are there: see KINDS. It also reports a finished stem export in Mix/Prep to the
 Worker (/monitor-mix-prep), which moves the cue to Mixing once Dropbox has all the files.
 
+The folders that hold the cue folders get one fixed colour, their stage's: LOCAL_ROOTS and
+DROPBOX_ROOTS.
+
 Off switches in ~/.ds-monitor-config.json: "cue_folder_colors": false (everything),
 "dropbox_folder_colors": false (Dropbox only)
 """
@@ -52,6 +55,22 @@ TAGS = {
 }
 UNTAGGED = "st_spot"  # Spotting has no colour, like an omitted cue
 OURS = {name for name, _ in TAGS.values()} | {"Spotting"}
+# Finder's own colour tags, as DS Blueprint or a right-click sets them
+PLAIN_TAGS = ("Gray\n1", "Grey\n1", "Green\n2", "Purple\n3", "Blue\n4", "Yellow\n5", "Red\n6", "Orange\n7")
+# Main folders → the stage whose colour they always have, whatever is in them.
+LOCAL_ROOTS = {"film score": "st_comp", "scoring": "st_comp"}  # directly in the project's folder
+DROPBOX_ROOTS = (
+    ("Scoring", "st_comp"),
+    ("Orchestration", "st_orch"),
+    ("Orchestration/Prep", "st_orch"),
+    ("Orchestration/Deliveries", "st_orch"),
+    ("Orchestration/Copyist", "st_orch"),
+    ("Rec Prep", "st_rec"),
+    ("Mix", "st_mix"),
+    ("Mix/Prep", "st_mix"),
+    ("Mix/Deliveries", "st_mix"),
+    ("Delivery", "st_del"),
+)
 TAG_KEY = "com.apple.metadata:_kMDItemUserTags"
 INFO_KEY = "com.apple.FinderInfo"  # 32 bytes; byte 9 holds the label colour in bits 1-3
 
@@ -288,6 +307,13 @@ class CueColors:
                 if not project:
                     continue
                 try:
+                    for c in sorted(d.iterdir()):
+                        stage = LOCAL_ROOTS.get(c.name.lower())
+                        if stage and c.is_dir() and not c.is_symlink():
+                            changed += self._colour(c, stage, PLAIN_TAGS, f"{d.name}/")
+                except Exception as e:
+                    problem = f"{d.name}: {e}"
+                try:
                     for folder, number, episode in cue_folders(d):
                         cue = cue_for_folder(folder.name, number, episode, project.get("cues") or [])
                         if cue:
@@ -471,6 +497,12 @@ class DropboxColors(CueColors):
             except Exception as e:
                 problem = f"Dropbox {p.get('title')}: {e}"
                 continue
+            try:
+                for name, stage in DROPBOX_ROOTS:
+                    if (project_dir / name).is_dir():
+                        changed += self._colour(project_dir / name, stage, PLAIN_TAGS, f"Dropbox {p.get('title')}: ")
+            except Exception as e:
+                problem = f"Dropbox {p.get('title')}: {e}"
             cues = p.get("cues") or []
             numbers = {str(c.get("cue_number") or "").strip().lower() for c in cues}
             for kind, kind_stage, must_reach, placeholder in KINDS:
