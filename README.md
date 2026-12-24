@@ -304,6 +304,28 @@ projects are left alone. A project's folder is found by its Cubase folder name o
 Scoring, spelled the same. Turn it off with `"cue_folder_colors": false` in
 `~/.ds-monitor-config.json`.
 
+### Dropbox cue folders
+
+In a project's Dropbox folder a color means the files are there. An empty cue folder keeps the look
+it has; once files are in and nothing has changed for 2 minutes, it gets its stage's color:
+
+| Folder | Color when filled |
+|---|---|
+| `Scoring` | blue (Composed) |
+| `Orchestration/Prep`, `Orchestration/Deliveries` | red (Orchestrated) |
+| `Rec Prep` | purple (Recorded) |
+| `Mix/Prep`, `Mix/Deliveries` | orange (Mixing) |
+| `Delivery` | green (Delivered) |
+
+- `Mix/Prep` also needs the `00_2MIX` file, and there and in `Scoring` the cue must have reached
+  the stage in DS Scoring. A cue you send back loses the color until the new files are in.
+- Hidden and empty files, `Prev Versions`, `peaks` and files named after another cue don't count.
+- The color replaces the one DS Blueprint gives a new folder. Your other tags stay.
+- Only names and sizes are read, so online-only files aren't downloaded.
+- Dropbox syncs Finder tags, so people you share a folder with may see these.
+
+Turn off only this part with `"dropbox_folder_colors": false`.
+
 ## Video previews to Dropbox
 
 In Cubase's **Export Video** dialog, set **File Path** to a folder named

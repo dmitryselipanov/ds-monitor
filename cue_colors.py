@@ -10,7 +10,11 @@ Only stage tags are ever added or taken off; any other tag on the folder stays. 
 and an omitted one have no stage tag. A folder is read again every RECHECK_SECONDS, so a stage tag
 removed by hand comes back. If DS Scoring can't be reached, the folders keep their colours.
 
-Off switch in ~/.ds-monitor-config.json: "cue_folder_colors": false
+DropboxColors does the same for the cue folders in the projects' Dropbox folders, where a colour
+means the files are there: see KINDS.
+
+Off switches in ~/.ds-monitor-config.json: "cue_folder_colors": false (everything),
+"dropbox_folder_colors": false (Dropbox only)
 """
 
 from __future__ import annotations
@@ -23,6 +27,8 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
+
+from video_publisher import local_dropbox_project
 
 STAGES_URL = "https://ds-note-worker.drumadima.workers.dev/monitor-stages"
 CONFIG_PATH = Path.home() / ".ds-monitor-config.json"
@@ -172,14 +178,17 @@ def fetch_stages(secret: str) -> list[dict]:
     return projects
 
 
-def enabled() -> bool:
+def enabled(key="cue_folder_colors") -> bool:
     try:
-        return json.loads(CONFIG_PATH.read_text()).get("cue_folder_colors", True) is not False
+        return json.loads(CONFIG_PATH.read_text()).get(key, True) is not False
     except Exception:
         return True
 
 
 class CueColors:
+    switch = "cue_folder_colors"
+    check_seconds = CHECK_SECONDS
+
     def __init__(self, roots, log, fetch=fetch_stages, read=read_tags, write=write_tags,
                  read_label=read_label, write_label=write_label, clock=time.time):
         self.roots, self.log = [Path(r) for r in roots], log
@@ -205,6 +214,11 @@ class CueColors:
         except Exception as e:
             self._log_once(f"couldn't read stages from DS Scoring ({e}) — folder colours stay as they are")
             return 0
+        problem, changed = self._check(projects)
+        self._log_once(problem)
+        return changed
+
+    def _check(self, projects):
         problem, changed = None, 0
         for root in self.roots:
             try:
@@ -223,10 +237,10 @@ class CueColors:
                             changed += self._colour(folder, None if cue.get("omit") else cue.get("stage"))
                 except Exception as e:
                     problem = f"{d.name}: {e}"
-        self._log_once(problem)
-        return changed
+        return problem, changed
 
-    def _colour(self, folder: Path, stage) -> int:
+    def _colour(self, folder: Path, stage, replaces=(), where="") -> int:
+        """replaces: tags the stage's one takes the place of."""
         if stage == UNTAGGED:
             stage = None
         if stage is not None and stage not in TAGS:
@@ -236,7 +250,7 @@ class CueColors:
         if last and last[:2] == (stage, inode) and 0 <= now - last[2] < RECHECK_SECONDS:
             return 0
         tags = self.read(folder)
-        wanted = with_stage(tags, stage)
+        wanted = with_stage([t for t in tags if not stage or t not in replaces], stage)
         retag = sorted(wanted) != sorted(tags)
         if not retag:
             wanted = tags
@@ -250,14 +264,114 @@ class CueColors:
         self._done[folder] = (stage, inode, now)
         if not (retag or relabel):
             return 0
-        self.log(f"[colors] {folder.name} → {TAGS[stage][0] if stage else 'no colour'}")
+        self.log(f"[colors] {where}{folder.name} → {TAGS[stage][0] if stage else 'no colour'}")
         return 1
 
     def run_forever(self):
         while True:
             try:
-                if enabled():
+                if enabled() and enabled(self.switch):
                     self.check()
             except Exception as e:
                 self._log_once(str(e))
-            time.sleep(CHECK_SECONDS)
+            time.sleep(self.check_seconds)
+
+
+# ── Dropbox ────────────────────────────────────────────────────────────────────
+
+# Cue folders in a project's Dropbox folder → the stage whose colour they get once files are in,
+# whether the cue must have reached that stage, and the tag DS Blueprint's label for a new folder
+# leaves (colorForFolder in its main.js), which the colour replaces.
+# Files arriving in Scoring and Mix/Prep move the cue by themselves (Composed, Mixing), so there
+# the stage has to agree: a cue sent back for a new mix or export loses the colour until the new
+# files are in, though the old ones are still there.
+KINDS = (
+    ("Scoring", "st_comp", True, "Red\n6"),
+    ("Orchestration/Prep", "st_orch", False, "Green\n2"),
+    ("Orchestration/Deliveries", "st_orch", False, "Green\n2"),
+    ("Rec Prep", "st_rec", False, "Yellow\n5"),
+    ("Mix/Prep", "st_mix", True, "Blue\n4"),
+    ("Mix/Deliveries", "st_mix", False, "Blue\n4"),
+    ("Delivery", "st_del", False, "Orange\n7"),
+)
+STAGE_ORDER = [UNTAGGED, *TAGS]
+SETTLE_SECONDS = 120
+OLD_DIRS = {"prev versions", "peaks"}
+TWO_MIX = re.compile(r"(?:^|[^a-z0-9])00_2mix\.wav$", re.IGNORECASE)  # as in the Worker's Mix Prep check
+
+
+def cue_files(folder: Path, number: str, numbers: set[str]) -> list[tuple[str, int]]:
+    """(path, size) of the files a cue folder holds. Names and sizes only: nothing is opened, so
+    online-only files stay online. Hidden and empty files, old versions, and files named after
+    another cue of the project don't count."""
+    found = []
+    for e in os.scandir(folder):
+        if e.name.startswith((".", "~$")) or e.name == "Icon\r":
+            continue
+        if e.is_dir(follow_symlinks=False):
+            if e.name.lower() not in OLD_DIRS:
+                found += cue_files(Path(e.path), number, numbers)
+        elif e.is_file(follow_symlinks=False):
+            named = CUE_FOLDER.match(e.name)
+            other = named and named.group(1).lower() != number and named.group(1).lower() in numbers
+            size = e.stat(follow_symlinks=False).st_size
+            if size and not other:
+                found.append((e.path, size))
+    return sorted(found)
+
+
+class DropboxColors(CueColors):
+    """An empty folder keeps the look it has. A colour goes on once the files have stopped
+    changing, and comes off when they are gone, the cue is omitted or it is sent back (KINDS)."""
+    switch = "dropbox_folder_colors"
+
+    def __init__(self, log, locate=local_dropbox_project, **kw):
+        super().__init__([], log, **kw)
+        self.locate = locate
+        self._files: dict[Path, tuple] = {}  # folder → (files, unchanged since)
+
+    def _filled(self, folder: Path, kind: str, number: str, numbers: set[str]) -> bool | None:
+        """None while files are still arriving, or haven't been watched for long enough."""
+        files, now = cue_files(folder, number, numbers), self.clock()
+        if not files:
+            self._files.pop(folder, None)
+            return False
+        seen = self._files.get(folder)
+        if not seen or seen[0] != files or now < seen[1]:
+            self._files[folder] = seen = (files, now)
+        if now - seen[1] < SETTLE_SECONDS:
+            return None
+        return kind != "Mix/Prep" or any(TWO_MIX.search(path) for path, _ in files)
+
+    def _check(self, projects):
+        problem, changed = None, 0
+        for p in projects:
+            base = (p.get("dropbox_base_path") or "").strip()
+            if not base.strip("/"):
+                continue
+            try:
+                project_dir = self.locate(base)
+            except FileNotFoundError:
+                continue  # not synced to this Mac
+            except Exception as e:
+                problem = f"Dropbox {p.get('title')}: {e}"
+                continue
+            cues = p.get("cues") or []
+            numbers = {str(c.get("cue_number") or "").strip().lower() for c in cues}
+            for kind, stage, must_reach, placeholder in KINDS:
+                try:
+                    root = project_dir / kind
+                    if not root.is_dir():
+                        continue
+                    for folder, number, episode in cue_folders(root):
+                        cue = cue_for_folder(folder.name, number, episode, cues)
+                        if not cue or cue.get("stage") not in STAGE_ORDER:
+                            continue
+                        early = STAGE_ORDER.index(cue["stage"]) < STAGE_ORDER.index(stage)
+                        off = cue.get("omit") or (must_reach and early)
+                        filled = False if off else self._filled(folder, kind, number, numbers)
+                        if filled is not None:
+                            changed += self._colour(folder, stage if filled else None, (placeholder,), f"{kind}/")
+                except Exception as e:
+                    problem = f"Dropbox {p.get('title')}/{kind}: {e}"
+        return problem, changed

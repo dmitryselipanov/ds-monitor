@@ -15,7 +15,7 @@ def cue(number, title, stage, episode=None, omit=False):
     return {"cue_number": number, "title": title, "stage": stage, "episode": episode, "omit": omit}
 
 
-class Colors(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -41,6 +41,8 @@ class Colors(unittest.TestCase):
                             read_label=lambda p: self.labels.get(p, 0), write_label=self.labels.__setitem__,
                             clock=lambda: self.now)
 
+
+class Colors(Base):
     def test_follows_the_stage_and_keeps_other_tags(self):
         a = self.make("33 Days/Film Score/1m02 City Pulse")
         self.make("33 Days/Film Score/1m02 City Pulse/Audio/1m02 inside")
@@ -106,6 +108,86 @@ class Colors(unittest.TestCase):
         self.assertEqual((self.tags, len(self.logs)), ({}, 1))
         self.cues = [cue("1m01", "Opening", "st_new")]
         self.assertEqual(self.colors().check(), 0)
+
+
+class Dropbox(Base):
+    def dropbox(self):
+        c = self.colors()
+        projects = lambda s: [{"title": "33 Days", "dropbox_base_path": "/Film Scoring/33 Days", "cues": self.cues},
+                              {"title": "LAB", "dropbox_base_path": "", "cues": self.cues},
+                              {"title": "Elsewhere", "dropbox_base_path": "/Elsewhere", "cues": self.cues}]
+        def locate(base):
+            if base == "/Elsewhere":
+                raise FileNotFoundError(base)
+            return self.root / base.strip("/")
+        return cc.DropboxColors(self.logs.append, locate=locate, fetch=projects, read=c.read, write=c.write,
+                                read_label=c.read_label, write_label=c.write_label, clock=c.clock)
+
+    def settle(self, c):
+        """Checks before and after the files have been still for long enough; what each changed."""
+        first = c.check()
+        self.now += cc.SETTLE_SECONDS
+        return first, c.check()
+
+    def test_empty_folders_keep_their_look_and_filled_ones_get_the_stage(self):
+        base = "Film Scoring/33 Days/"
+        want = {"Scoring": "Composed\n4", "Orchestration/Prep": "Orchestrated\n6", "Orchestration/Deliveries": "Orchestrated\n6",
+                "Rec Prep": "Recorded\n3", "Mix/Prep": "Mixing\n7", "Mix/Deliveries": "Mixing\n7", "Delivery": "Delivered\n2"}
+        self.assertEqual(set(want), {k[0] for k in cc.KINDS})
+        full = {k: self.make(f"{base}{k}/1m02 City Pulse") for k in want}
+        empty = [self.make(f"{base}{k}/1m03 Sneaking In") for k in want]
+        for k, d in full.items():
+            (d / "1m02 City Pulse 00_2MIX.wav").write_bytes(b"x")
+        for d in empty:
+            (d / ".DS_Store").write_bytes(b"x")
+            (d / "Prev Versions").mkdir()
+            (d / "Prev Versions/old.wav").write_bytes(b"x")
+            (d / "1m02 dropped in the wrong folder.wav").write_bytes(b"x")
+            self.tags[d], self.labels[d] = ["Blue\n4"], 4
+        self.tags[full["Mix/Prep"]] = ["Ask Dave\n0", "Blue\n4"]  # Blueprint's label and Dmitry's own tag
+        self.cues = [cue("1m02", "City Pulse", "st_mix"), cue("1m03", "Sneaking In", "st_mix")]
+        self.assertEqual(self.settle(self.dropbox()), (0, 7))
+        for k, d in full.items():
+            self.assertEqual(self.tags[d], (["Ask Dave\n0"] if k == "Mix/Prep" else []) + [want[k]])
+            self.assertEqual(self.labels[d], int(want[k][-1]))
+        self.assertTrue(all((self.tags[d], self.labels[d]) == (["Blue\n4"], 4) for d in empty))
+
+    def test_mix_prep_waits_for_the_two_mix_and_for_the_files_to_stop(self):
+        d = self.make("Film Scoring/33 Days/Mix/Prep/1m02 City Pulse/V1.1")
+        (d / "1m02 Drums.wav").write_bytes(b"x")
+        self.cues = [cue("1m02", "City Pulse", "st_mix")]
+        c = self.dropbox()
+        self.assertEqual(self.settle(c), (0, 0))
+        (d / "1m02 00_2MIX.wav").write_bytes(b"x")
+        self.assertEqual(c.check(), 0)
+        self.now += cc.SETTLE_SECONDS - 1
+        (d / "1m02 Synth.wav").write_bytes(b"x")  # still exporting
+        self.assertEqual(self.settle(c), (0, 1))
+
+    def test_sent_back_loses_the_colour_and_a_restart_does_not(self):
+        d = self.make("Film Scoring/33 Days/Mix/Prep/1m06 Doorstep Goodbye")
+        (d / "1m06 00_2MIX.wav").write_bytes(b"x")
+        self.tags[d], self.labels[d] = ["Mixing\n7"], 7
+        self.cues = [cue("1m06", "Doorstep Goodbye", "st_mix")]
+        self.assertEqual(self.dropbox().check(), 0)
+        self.assertEqual(self.tags[d], ["Mixing\n7"])
+        self.cues[0]["stage"] = "st_comp"
+        self.assertEqual(self.dropbox().check(), 1)
+        self.assertEqual((self.tags[d], self.labels[d]), ([], 0))
+
+    def test_emptied_or_omitted_loses_the_colour(self):
+        d = self.make("Film Scoring/33 Days/Delivery/1m02 City Pulse")
+        f = d / "final.wav"
+        f.write_bytes(b"x")
+        self.cues = [cue("1m02", "City Pulse", "st_spot")]  # Delivery doesn't wait for the stage
+        c = self.dropbox()
+        self.assertEqual(self.settle(c), (0, 1))
+        f.unlink()
+        self.assertEqual((c.check(), self.tags[d]), (1, []))
+        f.write_bytes(b"x")
+        self.assertEqual(self.settle(c), (0, 1))
+        self.cues[0]["omit"] = True
+        self.assertEqual((c.check(), self.tags[d], self.logs[-1]), (1, [], "[colors] Delivery/1m02 City Pulse → no colour"))
 
 
 class Xattr(unittest.TestCase):
