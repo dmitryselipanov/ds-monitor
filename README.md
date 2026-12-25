@@ -129,6 +129,26 @@ becomes **Save & Rescan**: Cubase's own File › Save over the DS Commands remot
 keystroke), then the saved file is read again and the routing checked again. If Cubase
 doesn't save (the remote predates CC 6), it says so: save by hand, then Rescan.
 
+## Quiet routing check on every save (2026-12-25)
+
+Cubase sometimes drops a track's output to Stereo Out by itself. After every save of a cue
+(Cmd+S; backups and Auto Saves don't count) DS Monitor checks its routing, from the `.cpr` alone,
+and keeps the result. **Nothing is shown while writing**: no window, notification, icon change or
+Recent line. When you turn to delivery, menu bar › **Routing by Cue** lists the film's cues
+("2m17 …: 1 to fix, 2 to check"). Choosing the cue open in Cubase opens the usual Routing tab with
+**Fix Outputs**; another cue shows its list only, since fixing works on the open project. A cue
+saved since its last check is checked again first.
+
+**Check these.** Doubles `(D)`, raw takes (`Audio 01`, names with a date) and hidden tracks are
+listed last and not ticked, in Check Routing too: they may be leftovers. Nothing is left out. A
+track's mute button can't be read from the `.cpr` yet, so a muted track is listed like any other.
+
+It only reads the project: once per save, 10 seconds after the last write, in a process of its own
+that macOS runs as background work (`taskpolicy -b`). The log has what each check cost
+(`grep "\[quiet\]" ~/Library/Logs/ds-monitor.log`: seconds, processor time, memory). Results are in
+`~/Library/Caches/ds-monitor/quiet-routing/`. Off: Settings › **Check Routing Quietly on Save**
+(`"quiet_routing": false`). Code: `routing_check.py`, which Check Routing uses as well.
+
 ## Sort into Folders (after importing tracks)
 
 **In use | Everything** (2026-12-23), on both tabs: they open on the tracks in use, enabled and
@@ -616,6 +636,7 @@ python monitor.py
 - `orchestration_knowledge.md` — system prompt (edit to refine AI behaviour)
 - `cubasetools/` — CPR binary parser (from github.com/schwifty00/CubaseTools)
 - `folder_plan.py`, `track_list.py`, `folder_sort.py`, `sort_window.py` — Sort into Folders
+- `routing_check.py` — the routing check of a saved cue, and the quiet one after each save
 - `organise_window.py` — the Routing and Sort panel (`routing_window.py`, `sort_window.py` fill its tabs)
 - `cubase_commands.py`, `ple_binary.py` — Cubase commands over MIDI (Generic Remote + PLE presets)
 - `activity.py`, `palette_window.py`, `shortcuts.py`, `settings_window.py`, `trigger.py` — menu activity, palette, shortcuts, MetaGrid trigger
