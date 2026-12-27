@@ -671,7 +671,7 @@ def run(cpr, only_one=False, note=lambda text: None, moves=None) -> dict:
     from pathlib import Path
     cpr = Path(cpr)
     project = folder_plan.read(cpr.read_bytes())
-    moves = moves if moves is not None else folder_plan.plan(project)
+    moves = moves if moves is not None else folder_plan.plan_for(cpr)
     try:
         ui = ProjectWindow(cpr.stem, {f["path"][-1] for f in project["folders"]},
                            {t["name"] for t in project["tracks"]})

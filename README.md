@@ -158,7 +158,9 @@ move turn orange (hover for why). **Rescan** rebuilds the list from the saved fi
 Where a track goes comes from its output (`folder_plan.py`): every group channel of the
 template sits inside its folder, so `12m_SYNTH PADS HIGH DRY` means SYNTHETICS & DESIGN ›
 SYNTH PAD & LEAD, `06a_PIANO DRY` means HARP & PIANO › PIANO. A family bus
-(`13_BAND ALL`) goes to that family's folder (BAND). If the template has a track of the
+(`13_BAND ALL`) goes to that family's folder (BAND). A cue that keeps the channels of many
+families in one folder (2m16, 2m17: GROUPS/FX/STEMS › Group › FX Channels) uses the template's
+section folders instead. If the template has a track of the
 same name in exactly one subfolder of that folder, it goes there. Tracks to Stereo Out, to
 nothing, or to a family with no folder (`14_ETHNIC ALL`) stay. Tracks already inside a
 folder are listed too when their output belongs to another top folder (family) and the
