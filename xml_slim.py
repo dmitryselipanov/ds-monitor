@@ -10,6 +10,9 @@ mixer settings, controller data and audio hit points. DS Scoring needs only:
   tempo maps of their own; those are renamed xMTempoEvent so the importer skips them
 - every MIDI/instrument track: name, parts (position, length, offset, mute flag)
   and notes (start, length, pitch, mute flag), as one JSON block in <ds_tracks>
+- each track's time base ("u"; ds_u on markers): "t" = positions in ticks (musical
+  time), "s" = in seconds (linear time). Cubase saves positions in whichever the
+  track is set to, so a cue marker 186.857 long is 3:06 on a linear track
 - every audio track's regions (position, length, mute flag; "a": 1, no notes), so DS
   Scoring can show which sounds a cue uses even when they're audio
 
@@ -74,6 +77,7 @@ def slim(src: Path, groups: dict | None = None, every: dict | None = None) -> tu
     tracks, cur, tstack = [], None, []
     part = note = None
     in_apart = False                 # inside an audio part: its events are covered by the part
+    in_domain = False                # just inside a track's own <member name="Domain">
     refs = Counter()                 # how often each Tempo/Signature track is referenced
     root = None
     closed_root = False
@@ -122,16 +126,23 @@ def slim(src: Path, groups: dict | None = None, every: dict | None = None) -> tu
             if SLIM_MARK.split("=")[0] in a:
                 raise SlimError("already slim")
             cls = a.get("class", "") if name == "obj" else ""
+            if in_domain:                # its first child is the Type: 0 musical, 1 linear
+                if name == "int" and a.get("name") == "Type":
+                    cur["u"] = {"0": "t", "1": "s"}.get(a.get("value"))
+                in_domain = False
+            elif (name == "member" and a.get("name") == "Domain" and not selfc and cur is not None
+                  and part is None and cur["u"] is None and stack[-1][0] == "MListNode"):
+                in_domain = True
             if name == "obj" and a.get("name") in ("Tempo Track", "Signature Track") and "ID" in a:
                 refs[a["ID"]] += 1
             if blk is None and (cls in COPY or (cls.endswith("MarkerEvent") and not cls.endswith("TrackEvent"))):
                 blk = {"d": len(stack) + 1, "cls": cls, "x": [],
                        "tempo": owner("MTempoTrackEvent"), "sig": owner("MSignatureTrackEvent"),
-                       "track": cur["name"] if cur else None}
+                       "track": cur["name"] if cur else None, "u": cur["u"] if cur else None}
             if blk:
                 blk["x"].append("<" + tag + ">" + (text if len(text) < 200 else ""))
             if cls.endswith("TrackEvent") and cls not in NOT_TRACKS:
-                cur = {"cls": cls[1:-10], "name": None, "parts": []}
+                cur = {"cls": cls[1:-10], "name": None, "u": None, "parts": []}
                 tracks.append(cur)
                 tstack.append((len(stack) + 1, cur))
             elif cls == "MMidiPartEvent" and cur is not None:
@@ -182,6 +193,8 @@ def slim(src: Path, groups: dict | None = None, every: dict | None = None) -> tu
         t["parts"] = [p for p in t["parts"] if not (p.get("a") and p["s"] is None)]
     tracks = [t for t in tracks if t["parts"] or t["cls"] in ("Instrument", "Midi")]
     for t in tracks:
+        if t["u"] is None:           # not stated: the importer works it out
+            del t["u"]
         if groups and groups.get(t["name"]):
             t["g"] = groups[t["name"]]
     seen, keep = set(), []
@@ -192,7 +205,8 @@ def slim(src: Path, groups: dict | None = None, every: dict | None = None) -> tu
         if other:
             x = x.replace('class="M', 'class="xM', 1)
         if b["track"] and "Marker" in b["cls"]:
-            x = x.replace("<obj ", '<obj ds_track="%s" ' % html.escape(b["track"], quote=True), 1)
+            unit = 'ds_u="%s" ' % b["u"] if b["u"] else ""
+            x = x.replace("<obj ", '<obj ds_track="%s" %s' % (html.escape(b["track"], quote=True), unit), 1)
         key = re.sub(r' ID="\d+"', "", x)
         if key not in seen:
             seen.add(key)

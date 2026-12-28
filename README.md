@@ -515,6 +515,10 @@ tracks added by hand without a track preset. Read-only; the `.cpr` format is
 undocumented, so if it can't be read the slim file just has no groups.
 Check one project: `python3 cpr_routing.py "/path/project.cpr"`.
 
+Each track and marker also says whether its positions are in ticks (musical time) or in
+seconds (linear time, the clock icon in Cubase): `"u"` on tracks, `ds_u` on markers, `t` or
+`s`. DS Scoring needs it to work out a cue's length and playing times.
+
 **Routing check.** Every export is checked for routing slips among the tracks that play:
 two tracks with the same name going to different groups, outputs into a SUM/RVB/reverb
 channel instead of a section group, and music tracks with no group. They show as a Mac
