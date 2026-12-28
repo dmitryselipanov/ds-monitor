@@ -199,6 +199,22 @@ class SlimTests(unittest.TestCase):
         self.assertEqual(stats["range_markers"], 1)
         self.assertEqual(root.find("obj[@class='MMarkerEvent']").get("ds_track"), "Cue")
 
+    def test_each_track_says_whether_its_positions_are_ticks_or_seconds(self):
+        # Domain Type as Cubase writes it: 0 = musical time (ticks), 1 = linear time (seconds)
+        full = FULL.replace('<member name="Domain">\n               <obj class="MTempoTrackEvent" name="Tempo Track" ID="100">',
+                            '<member name="Domain">\n               <int name="Type" value="0"/>\n               <obj class="MTempoTrackEvent" name="Tempo Track" ID="100">')
+        head, cue = full.split('<string name="Name" value="Cue"/>')
+        cue = cue.replace('<member name="Domain"><obj name="Tempo Track" ID="100"/></member>',
+                          '<member name="Domain"><int name="Type" value="1"/><float name="Period" value="1"/></member>', 1)
+        self.path.write_text(head + '<string name="Name" value="Cue"/>' + cue, encoding="utf-8")
+        root, _ = self.slim_doc()
+        kick, vln = json.loads(root.find("ds_tracks").text)
+        self.assertEqual(kick["u"], "t")
+        self.assertNotIn("u", vln)       # its Domain doesn't say: left for the importer
+        (marker,) = root.findall("obj[@class='MRangeMarkerEvent']")
+        self.assertEqual((marker.get("ds_track"), marker.get("ds_u")), ("Cue", "s"))
+        self.assertEqual(len(root.findall("obj[@class='MTempoEvent']")), 2)
+
     def test_drops_plugin_state_and_controllers(self):
         text, _ = slim(self.path)
         self.assertNotIn("A" * 300, text)
