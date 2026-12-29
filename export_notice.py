@@ -6,7 +6,7 @@ Its own panel, because DS Monitor's Mac notifications (osascript) can't have but
 """
 
 import objc
-from AppKit import NSButton, NSColor, NSMakeRect, NSPanel, NSScreen, NSVisualEffectView
+from AppKit import NSButton, NSMakeRect, NSPanel, NSScreen, NSVisualEffectView
 from Foundation import NSObject
 
 import data_window as dw
@@ -64,7 +64,7 @@ def show(name: str, text: str, open_, visible=True):
     bg.setState_(dw.NSVisualEffectStateActive)
     panel.setContentView_(bg)
     ctl.title = dw._text(name, NSMakeRect(PAD, H - 34, W - 2 * PAD, 20), size=14, weight=dw.NSFontWeightSemibold)
-    ctl.sub = dw._text(text, NSMakeRect(PAD, H - 53, W - 2 * PAD, 16), size=12, color=NSColor.secondaryLabelColor())
+    ctl.sub = dw._text(text, NSMakeRect(PAD, H - 53, W - 2 * PAD, 16), size=12)
     ctl.button = NSButton.buttonWithTitle_target_action_("Open in QC", ctl, "openInQC:")
     ctl.button.setFrame_(NSMakeRect(W - PAD - 110, 12, 110, 28))
     ctl.later = NSButton.buttonWithTitle_target_action_("Dismiss", ctl, "dismiss:")
