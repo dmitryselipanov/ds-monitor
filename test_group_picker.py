@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest import mock
 
-from group_search import matches, offered
+from group_search import matches, offered, shorten
 
 PADS_LOW, PADS_HIGH, HALL = "12l_SYNTH PADS LOW DRY", "12m_SYNTH PADS HIGH DRY", "07b_STR HIGH LONGS HALL"
 STR = "07b_STR HIGH LONGS DRY"
@@ -25,6 +25,12 @@ class SearchTests(unittest.TestCase):
 
     def test_the_likely_ones_then_every_other_channel(self):
         self.assertEqual(offered(MENU, CHANNELS), MENU + [HALL, "09_ORCH DRY", "Gtr Ac"])
+
+    def test_long_names_keep_their_ending(self):
+        self.assertEqual(shorten("07_STR ALL", 20, len), "07_STR ALL")
+        cut = {shorten(f"07h_STR CHAMBER HIGH LONGS {e}", 20, len) for e in ("DRY", "HALL", "ROOM")}
+        self.assertEqual(len(cut), 3)
+        self.assertTrue(all(len(c) <= 20 and c.startswith("07h_STR") for c in cut), cut)
 
 
 try:
@@ -94,6 +100,10 @@ class PickerTests(unittest.TestCase):
         b = self.ctl.items[1]["menu"]
         b.chose(HALL)
         self.assertIn(HALL, str(b.toolTip()))
+        b.chose("07h_STR CHAMBER HIGH LONGS HALL")
+        shot(ow._state["bg"], "long-name.png")
+        self.assertTrue(str(b.cell().menuItem().title()).endswith("LONGS HALL"))
+        self.assertEqual(str(b.titleOfSelectedItem()), "07h_STR CHAMBER HIGH LONGS HALL")
 
     def test_a_click_chooses_an_fx_channel_not_in_the_menu(self):
         c = self.ctl.items[0]["menu"].controller()

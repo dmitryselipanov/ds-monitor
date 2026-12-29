@@ -4,16 +4,17 @@ was. With nothing typed the list stands at the group chosen now. Main thread onl
 """
 
 import objc
-from AppKit import (NSApp, NSBezierPath, NSColor, NSControlSizeSmall, NSFont, NSMakeRect, NSPopover,
+from AppKit import (NSApp, NSBezierPath, NSColor, NSControlSizeSmall, NSFont, NSFontAttributeName,
+                    NSMakeRect, NSMenuItem, NSPopover,
                     NSPopUpButton, NSScrollView, NSView, NSViewController)
-from Foundation import NSIntersectsRect, NSObject
+from Foundation import NSIntersectsRect, NSObject, NSString
 
 import data_window as dw
-from group_search import matches
+from group_search import matches, shorten
 from sound_window import _draw
 
 W, LIST_H, ROW, TOP, EDGE = 320, 312, 24, 44, 10
-CUT_MIDDLE = 5                # NSLineBreakByTruncatingMiddle: DRY, HALL and ROOM stay readable
+CHROME = 41                   # what a small pop-up button needs beside its text (arrows, edges)
 TRANSIENT = 1                 # NSPopoverBehaviorTransient: a click elsewhere closes it
 BELOW = 3                     # NSMaxYEdge: under the button (its view counts y downwards)
 
@@ -155,10 +156,21 @@ class GroupButton(NSPopUpButton):
         self.names, self.picked, self.suggested, self.keep = names, picked, suggested, keep
         self.setControlSize_(NSControlSizeSmall)
         self.setFont_(NSFont.systemFontOfSize_(11))
-        self.cell().setLineBreakMode_(CUT_MIDDLE)
         self.why = ""
         self.addItemWithTitle_(title)
+        self.label(title)
         return self
+
+    @objc.python_method
+    def label(self, name):
+        """Draw `name`, its middle cut when it's too long: the button itself cuts only the end. The
+        selected title stays the whole name."""
+        font = {NSFontAttributeName: self.font()}
+        item = NSMenuItem.alloc().init()
+        item.setTitle_(shorten(name, self.frame().size.width - CHROME,
+                               lambda t: NSString.stringWithString_(t).sizeWithAttributes_(font).width))
+        self.cell().setUsesItemFromMenu_(False)
+        self.cell().setMenuItem_(item)
 
     @objc.python_method
     def explain(self, why):
@@ -173,6 +185,7 @@ class GroupButton(NSPopUpButton):
         if self.indexOfItemWithTitle_(name) < 0:
             self.addItemWithTitle_(name)
         self.selectItemWithTitle_(name)
+        self.label(name)
         self.explain(self.why)
 
     @objc.python_method

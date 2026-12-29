@@ -23,3 +23,15 @@ def offered(menu: list[str], channels: list[str]) -> list[str]:
     """What a picker lists: the row's own menu (likely groups first), then every other group and
     FX channel of the project by name."""
     return list(dict.fromkeys(list(menu) + sorted(set(channels) - set(menu), key=str.lower)))
+
+
+def shorten(name: str, room: float, width) -> str:
+    """name with its middle cut to fit room, so DRY, HALL and ROOM stay readable. width(text): its
+    width when drawn."""
+    if width(name) <= room:
+        return name
+    for n in range(len(name) - 1, 1, -1):
+        cut = name[:(n + 1) // 2].rstrip() + "…" + name[-(n // 2):].lstrip()
+        if width(cut) <= room:
+            return cut
+    return "…"
