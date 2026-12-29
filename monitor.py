@@ -1833,7 +1833,7 @@ def watch_loop():
     threading.Thread(target=TakeImporter(log, send_telegram).run_forever, daemon=True, name="takes").start()
     # Each cue's Cubase folder in its DS Scoring stage's colour (cue_colors.py), and the
     # Dropbox ones once they're filled; a finished stem export is reported to DS Scoring.
-    stages = StageFeed()
+    stages = stage_feed
 
     def moved_to_mixing(name):
         stages.expire()
@@ -1856,6 +1856,9 @@ def watch_loop():
     finally:
         observer.stop()
         observer.join()
+
+# Every running project's cues and Dropbox folder, shared by everything that needs them.
+stage_feed = StageFeed()
 
 # Keep poll_loop as alias so existing call sites work
 poll_loop = watch_loop
@@ -1890,6 +1893,7 @@ class DSMonitorApp(rumps.App):
         self.quiet_item = rumps.MenuItem("Check Routing Quietly on Save", callback=self.toggle_quiet)
         self.data_item = rumps.MenuItem("Tracks with Data…", callback=self.tracks_with_data)
         self.sound_item = rumps.MenuItem("Find a Sound…", callback=self.find_sound)
+        self.export_item = rumps.MenuItem("Show Last Export", callback=self.show_last_export)
         self.conform_item = rumps.MenuItem("Conform to New Cut…", callback=self.conform_to_new_cut)
         self.sort_item = rumps.MenuItem("Sort into Folders…", callback=self.sort_folders)
         self.palette_item = rumps.MenuItem("Show Palette", callback=lambda _: self.run_action("palette"))
@@ -1958,6 +1962,8 @@ class DSMonitorApp(rumps.App):
                     ctl.fixOutputs_(ctl.button)
                 else:
                     self.check_routing(None)
+            elif action == "export":
+                self.show_last_export(None)
             elif action == "palette":
                 import palette_window
                 palette_window.toggle(self.run_action, self.status_info())
@@ -2218,6 +2224,23 @@ class DSMonitorApp(rumps.App):
             log(f"[sounds] failed: {e}")
             rumps.alert("Find a Sound", f"Couldn't open the window: {e}")
 
+    def show_last_export(self, _):
+        """The newest exported audio (Dropbox Mix/Prep and the like, Mixdown folders), in Finder."""
+        def work():
+            try:
+                import last_export
+                path = last_export.newest(stage_feed.last(), [WATCH_DIR] + load_extra_watch_dirs())
+                if path is None:
+                    notify("DS Monitor", "Show Last Export", "No exported audio found")
+                    return
+                last_export.reveal(path)
+                log(f"[export] shown: {path}")
+            except Exception as e:
+                log(f"[export] failed: {e}")
+                notify("DS Monitor", "Show Last Export", f"Couldn't show it: {e}")
+
+        threading.Thread(target=work, daemon=True).start()
+
     def toggle_auto(self, _):
         self._auto = not self._auto
         self.auto_item.state = 1 if self._auto else 0
@@ -2400,6 +2423,7 @@ class DSMonitorApp(rumps.App):
         for item, symbol, action in ((self.sort_item, "folder.badge.gearshape", "sort"),
                                      (self.data_item, "checklist", "data"),
                                      (self.sound_item, "waveform.badge.magnifyingglass", "sound"),
+                                     (self.export_item, "square.and.arrow.up.on.square", "export"),
                                      (self.routing_item, "arrow.triangle.branch", "routing"),
                                      (self.conform_item, "film", "conform"),
                                      (self.palette_item, "rectangle.on.rectangle", "palette")):

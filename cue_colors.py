@@ -226,6 +226,10 @@ class StageFeed:
         self._lock = threading.Lock()
         self._projects = self._seen = self._asked = self._fetched = None
 
+    def last(self) -> list[dict]:
+        """The list as last fetched, without asking DS Scoring."""
+        return self._projects or []
+
     def __call__(self, secret: str) -> list[dict]:
         with self._lock:
             now = self.clock()
