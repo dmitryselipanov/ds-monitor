@@ -736,6 +736,22 @@ except Exception as _e:
     print(f"[quiet] {_e}")
 
 
+# ── New cut: do a saved cue's start, marker, video and planned time agree? (conform_check.py) ──
+def _start_conform_check():
+    import conform_check
+    return conform_check.SaveCheck(
+        log, notify, conform_check.scoring_fetch,
+        cue_of=lambda path: (cue_number_for_cpr(path), episode_for_path(path)),
+        project_of=lambda path: resolve_project(path))
+
+
+try:
+    conform_checker = _start_conform_check()
+except Exception as _e:
+    conform_checker = None
+    print(f"[conform check] {_e}")
+
+
 def cue_opened(name: str, show) -> bool:
     """A project was opened in Cubase: check it as saved and call show(cpr, result) when something
     in it is routed wrong. False: it's being saved, ask again."""
@@ -1790,6 +1806,8 @@ def watch_loop():
                         threading.Thread(target=report_cue_saved, args=(path,), daemon=True).start()
                         if quiet_routing and is_cue_project(path):
                             quiet_routing.saved(path)
+                        if conform_checker and is_cue_project(path):
+                            conform_checker.saved(path)
                         if path in seen:
                             threading.Thread(target=run_analysis, args=(path,), daemon=True).start()
                         seen[path] = mtime
