@@ -1,3 +1,4 @@
+import json
 import plistlib
 import tempfile
 import time
@@ -68,6 +69,25 @@ class TriggerTests(unittest.TestCase):
             self.assertEqual(call("sort", headers={"Origin": "https://example.com"}), 403)
             self.assertEqual(call("format-disk"), 404)
             self.assertEqual(ran, ["sort"])
+        finally:
+            server.shutdown()
+
+
+    def test_questions_are_answered_as_json(self):
+        def broken():
+            raise OSError("gone")
+        ran = []
+        server = trigger.serve(ran.append, port=47392, ask={"last-stems": lambda: {"name": "2m20 É"}, "broken": broken})
+        try:
+            def post(path, headers={}):
+                return urllib.request.urlopen(urllib.request.Request(
+                    f"http://127.0.0.1:47392/{path}", method="POST", data=b"", headers=headers), timeout=3)
+            self.assertEqual(json.loads(post("last-stems").read()), {"name": "2m20 É"})
+            for path, headers, code in (("broken", {}, 500), ("last-stems", {"Origin": "https://example.com"}, 403)):
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    post(path, headers)
+                self.assertEqual(e.exception.code, code)
+            self.assertEqual(ran, [])
         finally:
             server.shutdown()
 

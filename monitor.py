@@ -1988,7 +1988,9 @@ class DSMonitorApp(rumps.App):
         try:
             import trigger
             from PyObjCTools.AppHelper import callAfter
-            trigger.serve(lambda a: callAfter(self.run_action, a), log)
+            import last_export
+            trigger.serve(lambda a: callAfter(self.run_action, a), log, ask={
+                "last-stems": lambda: last_export.describe(last_export.newest_stems(stage_feed.last()))})
         except Exception as e:
             log(f"[trigger] failed: {e}")
         if quiet_routing:

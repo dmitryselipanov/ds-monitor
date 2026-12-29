@@ -78,6 +78,11 @@ def newest_stems(projects: list[dict], locate=local_dropbox_project) -> Path | N
     return newest(projects, [], locate, ("Mix/Prep",))
 
 
+def describe(path: Path | None) -> dict | None:
+    """What DS QC shows about the last export: its folder, the cue's name, and when (seconds)."""
+    return path and {"folder": str(path.parent), "name": path.parent.name, "at": path.stat().st_mtime}
+
+
 def open_in_qc(folder: Path, run=subprocess.run) -> None:
     """DS QC (2.0.6 or later) loads the folder: 00_2MIX as the reference, the rest as stems. It waits
     for a running export itself. An older DS QC only comes to the front."""

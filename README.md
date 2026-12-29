@@ -60,7 +60,8 @@ audio regions can't be taken for an export; neither can the mixer's files in `Mi
 **Check Last Export in QC.** ⌃⌥⇧Q, the menu, or MetaGrid (`/qc`) opens the newest stem export's
 `Mix/Prep` folder straight in DS QC (2.0.6 or later): the `00_2MIX` as the reference, the newest
 version of everything else as stems. Pressed during an export, QC waits until Cubase has finished.
-Mixes in `Mixdown` folders don't count here: they have no stems to check.
+Mixes in `Mixdown` folders don't count here: they have no stems to check. DS QC's own **Open Last
+Export** button asks for the same, and shows the cue's name from `/last-stems`.
 
 ## Find a Sound (which cues play it)
 
