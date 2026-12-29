@@ -736,6 +736,35 @@ except Exception as _e:
     print(f"[quiet] {_e}")
 
 
+# ── New cut: do a saved cue's start, marker, video and planned time agree? (conform_check.py) ──
+def _start_conform_check():
+    import conform_check
+    return conform_check.SaveCheck(
+        log, notify, conform_check.scoring_fetch,
+        cue_of=lambda path: (cue_number_for_cpr(path), episode_for_path(path)),
+        project_of=lambda path: resolve_project(path))
+
+
+try:
+    conform_checker = _start_conform_check()
+except Exception as _e:
+    conform_checker = None
+    print(f"[conform check] {_e}")
+
+
+def dropbox_project_of(folder: Path):
+    """The running project whose Dropbox folder holds this one, or None."""
+    from video_publisher import local_dropbox_project
+    for p in stage_feed.last():
+        try:
+            if (p.get("dropbox_base_path") or "").strip("/ ") and \
+                    local_dropbox_project(p["dropbox_base_path"]) in folder.parents:
+                return p
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def cue_opened(name: str, show) -> bool:
     """A project was opened in Cubase: check it as saved and call show(cpr, result) when something
     in it is routed wrong. False: it's being saved, ask again."""
@@ -1790,6 +1819,8 @@ def watch_loop():
                         threading.Thread(target=report_cue_saved, args=(path,), daemon=True).start()
                         if quiet_routing and is_cue_project(path):
                             quiet_routing.saved(path)
+                        if conform_checker and is_cue_project(path):
+                            conform_checker.saved(path)
                         if path in seen:
                             threading.Thread(target=run_analysis, args=(path,), daemon=True).start()
                         seen[path] = mtime
@@ -1875,6 +1906,8 @@ def open_in_qc(folder: Path):
 def export_finished(folder: Path, stems: int):
     """A finished stem export: a notice with an Open in QC button (export_notice.py). Opens nothing."""
     log(f"[export] finished: {folder.name}, {stems} stems")
+    if conform_checker:     # speaks up only if a WAV's start isn't what its name, project and list say
+        conform_checker.exported(folder, dropbox_project_of(folder))
     from PyObjCTools.AppHelper import callAfter
 
     def show():
