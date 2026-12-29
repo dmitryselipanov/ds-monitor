@@ -12,7 +12,8 @@ removed by hand comes back. If DS Scoring can't be reached, the folders keep the
 
 DropboxColors does the same for the cue folders in the projects' Dropbox folders, where a colour
 means the files are there: see KINDS. It also reports a finished stem export in Mix/Prep to the
-Worker (/monitor-mix-prep), which moves the cue to Mixing once Dropbox has all the files.
+Worker (/monitor-mix-prep), which moves the cue to Mixing once Dropbox has all the files, and says
+so on this Mac (on_export), at any stage: export_notice.py.
 
 The folders that hold the cue folders get one fixed colour, their stage's: LOCAL_ROOTS and
 DROPBOX_ROOTS.
@@ -443,11 +444,12 @@ class DropboxColors(CueColors):
     switch = "dropbox_folder_colors"
 
     def __init__(self, log, locate=local_dropbox_project, report=report_export, on_moved=lambda name: None,
-                 writing=being_written, **kw):
+                 on_export=lambda folder, stems: None, writing=being_written, **kw):
         super().__init__([], log, **kw)
-        self.locate, self.report, self.on_moved, self.writing = locate, report, on_moved, writing
+        self.locate, self.report, self.on_moved, self.on_export, self.writing = locate, report, on_moved, on_export, writing
         self._files: dict[Path, tuple] = {}  # folder → (files, unchanged since)
         self._reports: dict[Path, dict] = {}  # Mix/Prep folder → its last report
+        self._exports: dict[Path, int] = {}  # Mix/Prep folder → its newest file when last told about
 
     def _due(self, projects) -> bool:
         return True  # files come and go without a change in DS Scoring
@@ -474,6 +476,27 @@ class DropboxColors(CueColors):
         if answer.get("moved"):
             self.log(f"[stage] {folder.name}: export finished → Mixing")
             self.on_moved(folder.name)
+
+    def _export(self, folder: Path) -> None:
+        """Tell this Mac once that an export in this folder has finished: files newer than any it had,
+        still for SETTLE_SECONDS and closed, the 2MIX and at least one stem among them. Renaming files
+        keeps their times, so it isn't an export. Files already there when DS Monitor starts aren't
+        one either, unless they are only just written."""
+        now = self.clock()
+        files, since = self._files.get(folder, ([], now))
+        wavs = [f for f in files if f[0].lower().endswith(".wav")]
+        newest = int(max((modified for *_, modified in wavs), default=0))
+        if folder not in self._exports:
+            self._exports[folder] = newest if now - newest > 2 * SETTLE_SECONDS else 0
+        if newest <= self._exports[folder] or now - since < SETTLE_SECONDS:
+            return
+        stems = [path for path, *_ in wavs if not TWO_MIX.search(path)]
+        if not stems or len(stems) == len(wavs):
+            return
+        if any(unfinished_wav(path) for path, *_ in wavs) or self.writing([path for path, *_ in wavs]):
+            return
+        self._exports[folder] = newest
+        self.on_export(folder, len(stems))
 
     def _filled(self, folder: Path, kind: str, number: str, numbers: set[str]) -> bool | None:
         """None while files are still arriving, or haven't been watched for long enough."""
@@ -528,6 +551,12 @@ class DropboxColors(CueColors):
                                 self._report(p, root, folder, self._files[folder][0], cue["stage"])
                             except Exception as e:  # the Worker's own check still finds it
                                 problem = f"couldn't report the export in {folder.name} ({e})"
+                        if kind == "Mix/Prep" and not cue.get("omit"):
+                            try:
+                                self._filled(folder, kind, number, numbers)
+                                self._export(folder)
+                            except Exception as e:
+                                problem = f"couldn't check the export in {folder.name} ({e})"
                         if filled is not None:
                             changed += self._colour(folder, stage if filled else None, (placeholder,) if filled else (), f"{kind}/")
                 except Exception as e:

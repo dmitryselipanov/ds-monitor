@@ -136,7 +136,7 @@ class Dropbox(Base):
         self.addCleanup(patcher.stop)
 
     def dropbox(self, answers=()):
-        self.reports, self.moved, self.writing, answers = [], [], False, iter(answers)
+        self.reports, self.moved, self.exports, self.writing, answers = [], [], [], False, iter(answers)
         def report(secret, body):
             self.reports.append(body)
             a = next(answers, {"moved": False})
@@ -152,6 +152,7 @@ class Dropbox(Base):
                 raise FileNotFoundError(base)
             return self.root / base.strip("/")
         return cc.DropboxColors(self.logs.append, locate=locate, fetch=projects, report=report, on_moved=self.moved.append,
+                                on_export=lambda folder, stems: self.exports.append((folder.name, stems)),
                                 writing=lambda paths: self.writing, read=c.read, write=c.write,
                                 read_label=c.read_label, write_label=c.write_label, clock=c.clock)
 
@@ -261,6 +262,37 @@ class DropboxCues(Dropbox):
         self.now += cc.REPORT_RETRY
         c.check()
         self.assertEqual(len(self.reports), 1)
+
+    def test_one_notice_per_finished_export_at_any_stage(self):
+        d = self.make("Film Scoring/33 Days/Mix/Prep/1m06 Doorstep")
+        old = self.make("Film Scoring/33 Days/Mix/Prep/1m01 Opening")
+        self.cues = [cue("1m06", "Doorstep", "st_mix"), cue("1m01", "Opening", "st_comp")]
+        def put(folder, name, data=None, when=None):
+            (folder / name).write_bytes(data or wav())
+            os.utime(folder / name, (when or self.now,) * 2)
+        put(old, "00_2MIX.wav", when=self.now - 5000)
+        put(old, "Flute.wav", when=self.now - 5000)
+        c = self.dropbox()
+        self.settle(c)
+        self.assertEqual(self.exports, [])                    # there before DS Monitor started
+        put(d, "00_2MIX.wav")
+        self.settle(c)
+        self.assertEqual(self.exports, [])                    # a mix with no stems yet
+        put(d, "Flute.wav", wav(header=0))
+        self.settle(c)
+        self.assertEqual(self.exports, [])                    # still being written
+        put(d, "Flute.wav")
+        put(d, "Sax.wav")
+        self.settle(c)
+        self.settle(c)
+        self.assertEqual(self.exports, [("1m06 Doorstep", 2)])
+        (d / "Sax.wav").rename(d / "Sax V1.1.wav")
+        self.settle(c)
+        self.assertEqual(len(self.exports), 1)                # renamed, not exported
+        self.now += 60
+        put(d, "Flute.wav")
+        self.settle(c)
+        self.assertEqual(len(self.exports), 2)                # exported again
 
     def test_scoring_follows_the_stage_like_the_cubase_folder(self):
         d = self.make("Film Scoring/33 Days/Scoring/1m02 City Pulse")
