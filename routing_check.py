@@ -272,6 +272,10 @@ class OpenCues:
         self._open: set[str] = set()
         self._todo: dict[str, int] = {}
 
+    def again(self, name):
+        """The list couldn't be shown just now: hand the cue over once more, as long as it's open."""
+        self._todo[name] = self.TRIES
+
     def tick(self):
         now = set(self.names())
         for n in now - self._open:

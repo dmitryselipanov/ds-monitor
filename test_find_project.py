@@ -51,6 +51,31 @@ class FindTests(unittest.TestCase):
         self.assertEqual(len(said), 1)
         self.assertIn("3m39: not checked on opening", said[0])
 
+    def test_the_list_waits_until_its_cue_is_in_front(self):
+        import types
+        cpr, shown, calls = Path("/f/3m39.cpr"), [], []
+        cues = rc.OpenCues(calls.append, lambda: {"3m39"}, lambda n: calls.append(n) or True)
+        busy = [False]
+        app = types.SimpleNamespace(open_cues=cues, panel_busy=lambda: busy[0],
+                                    quiet_ready=lambda c, r, why: shown.append(c))
+        warn = lambda: monitor.DSMonitorApp.warn_opened(app, cpr, {}, "3m39")
+        cues.tick()
+        with mock.patch.dict("sys.modules", organise_window=types.ModuleType("organise_window")):
+            with cubase("2m20", None):                 # another project in front
+                warn()
+            self.assertEqual(shown, [])
+            cues.tick()                                # so it's handed over again
+            self.assertEqual(calls, ["3m39", "3m39"])
+            with cubase("3m39", cpr):
+                busy[0] = True                         # Fix Outputs is running
+                warn()
+                self.assertEqual(shown, [])
+                busy[0] = False
+                warn()
+        self.assertEqual(shown, [cpr])
+        cues.tick(), cues.tick()
+        self.assertEqual(calls, ["3m39"] * 3)
+
 
 if __name__ == "__main__":
     unittest.main()

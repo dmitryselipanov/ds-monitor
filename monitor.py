@@ -2174,17 +2174,24 @@ class DSMonitorApp(rumps.App):
         import folder_sort
         import routing_check
         from PyObjCTools.AppHelper import callAfter
-        routing_check.OpenCues(
+        self.open_cues = routing_check.OpenCues(
             log, folder_sort.open_projects,
-            lambda name: cue_opened(name, lambda cpr, r: callAfter(self.warn_opened, cpr, r)),
-            enabled=quiet_routing_on).run_forever()
+            lambda name: cue_opened(name, lambda cpr, r: callAfter(self.warn_opened, cpr, r, name)),
+            enabled=quiet_routing_on)
+        self.open_cues.run_forever()
 
-    def warn_opened(self, cpr, r):
-        """Main thread: the usual panel, without taking the keyboard from Cubase."""
+    def warn_opened(self, cpr, r, name):
+        """Main thread: the usual panel, without taking the keyboard from Cubase. While another
+        project is in front, or Sort or Fix Outputs runs, it waits its turn."""
         import folder_sort
         import organise_window
-        if folder_sort.open_project_name() not in (cpr.stem, None):
-            log(f"[quiet] {cpr.stem}: list not shown, another project is in front")
+        try:
+            front = folder_sort.open_project_name()
+        except Exception as e:
+            log(f"[quiet] {cpr.stem}: couldn't ask Cubase what's in front ({e})")
+            front = cpr.stem
+        if front != cpr.stem or self.panel_busy():
+            self.open_cues.again(name)
             return
         organise_window.keep_focus = True
         try:
@@ -2192,18 +2199,24 @@ class DSMonitorApp(rumps.App):
         finally:
             organise_window.keep_focus = False
 
+    @staticmethod
+    def panel_busy():
+        """Sort or Fix Outputs is running: the panel must be left alone."""
+        import routing_window
+        import sort_window
+        return bool((sort_window._open and sort_window._open[0][1].running)
+                    or (routing_window._open and routing_window._open[0][1].running))
+
     def quiet_ready(self, cpr, r, why):
         """Main thread. The cue open in Cubase gets the usual panel, with Fix Outputs and Sort;
         any other only its list, since fixing works on the project that's open."""
         try:
             import folder_sort
             import routing_window
-            import sort_window
             if r is None:
                 rumps.alert(cpr.stem, why)
                 return
-            if (sort_window._open and sort_window._open[0][1].running) or \
-                    (routing_window._open and routing_window._open[0][1].running):
+            if self.panel_busy():
                 return                            # sorting or fixing: leave the panel alone
             if folder_sort.open_project_name() == cpr.stem:
                 keep_routing_result(cpr, r)
