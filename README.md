@@ -57,10 +57,19 @@ project's `Mix/Prep`, `Rec Prep` and `Orchestration/Prep` in Dropbox, and the `M
 and `Bounces` folders in PROJECTS. A project's `Audio` folder is never searched, so recordings and
 audio regions can't be taken for an export; neither can the mixer's files in `Mix/Deliveries`.
 
-**Check Last Export in QC.** ⌃⌥⇧Q, the menu, or MetaGrid (`/qc`) opens the newest stem export's
-`Mix/Prep` folder straight in DS QC (2.0.6 or later): the `00_2MIX` as the reference, the newest
-version of everything else as stems. Pressed during an export, QC waits until Cubase has finished.
-Mixes in `Mixdown` folders don't count here: they have no stems to check.
+**A finished stem export.** Once an export in a cue's `Mix/Prep` folder has finished (the same signs
+as for Mixing below: 30 quiet seconds, every file closed, the `00_2MIX` there), a small notice comes
+up at the top right with the cue's name and an **Open in QC** button. Nothing opens by itself, and
+the notice doesn't take the keyboard from Cubase. It stays until a button is pressed; a newer export
+takes its place. One notice per export, also for a cue exported again; renaming files brings none
+(`export_notice.py`, `DropboxColors._export` in `cue_colors.py`).
+
+**Check Last Export in QC** in the menu, or MetaGrid (`/qc`), opens the newest `Mix/Prep` export
+in DS QC (2.0.6 or later) at any time: the `00_2MIX` as the reference, the newest version of
+everything else as stems. It has no keyboard shortcut (Dmitry wants buttons for it); Settings ›
+Keyboard Shortcuts… can give it one. Mixes in `Mixdown` folders don't count here: they have no stems
+to check. DS QC's own **Open Last Export** button asks for the same, and shows the cue's name from
+`/last-stems`.
 
 ## Find a Sound (which cues play it)
 
@@ -699,8 +708,8 @@ shortcut, or MetaGrid (`palette_window.py`).
 **Keyboard shortcuts.** Global, so they work while Cubase is in front, and DS Monitor takes
 them before Cubase sees them. Defaults, chosen clear of Dmitry's Cubase key commands and
 Keyboard Maestro hot keys (2026-12-01): ⌃⌥⇧S Sort into Folders, ⌃⌥⇧T Tracks with Data,
-⌃⌥⇧F Find a Sound (2026-12-22), ⌃⌥⇧E Show Last Export and ⌃⌥⇧Q Check Last Export in QC (2026-12-29),
-⌃⌥⇧K Check Routing, ⌃⌥⇧P palette; Fix Outputs has none (MetaGrid runs it through Keyboard
+⌃⌥⇧F Find a Sound (2026-12-22), ⌃⌥⇧E Show Last Export (2026-12-29),
+⌃⌥⇧K Check Routing, ⌃⌥⇧P palette; Check Last Export in QC has none, nor Fix Outputs (MetaGrid runs it through Keyboard
 Maestro; one can be set). Settings › Keyboard Shortcuts… changes them (Change, then
 press the keys; Off; Use defaults). A shortcut that Cubase (`Key Commands.xml`) or Keyboard
 Maestro already uses is named in orange. Stored as `"shortcuts"` in

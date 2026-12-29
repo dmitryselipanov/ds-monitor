@@ -1836,11 +1836,10 @@ def watch_loop():
     stages = stage_feed
 
     def moved_to_mixing(name):
-        stages.expire()
-        notify("DS Monitor", name, "→ Mixing")
+        stages.expire()  # no notification: the export notice has just said it's finished
     threading.Thread(target=CueColors(ALL_WATCH_DIRS_LOCAL, log, fetch=stages).run_forever, daemon=True, name="colors").start()
     # Its own thread: listing Dropbox can be slow.
-    threading.Thread(target=DropboxColors(log, fetch=stages, on_moved=moved_to_mixing).run_forever, daemon=True, name="dropbox-colors").start()
+    threading.Thread(target=DropboxColors(log, fetch=stages, on_moved=moved_to_mixing, on_export=export_finished).run_forever, daemon=True, name="dropbox-colors").start()
     # A cue saved → its routing checked, silently (routing_check.py).
     if quiet_routing:
         threading.Thread(target=quiet_routing.run_forever, daemon=True, name="quiet-routing").start()
@@ -1856,6 +1855,35 @@ def watch_loop():
     finally:
         observer.stop()
         observer.join()
+
+def open_in_qc(folder: Path):
+    """In the background: a cue's Mix/Prep folder, in DS QC."""
+    def work():
+        try:
+            import last_export
+            last_export.open_in_qc(folder)
+            log(f"[export] opened in QC: {folder}")
+        except Exception as e:
+            log(f"[export] couldn't open {folder} in QC: {e}")
+            notify("DS Monitor", folder.name, f"Couldn't open it in QC: {e}")
+    threading.Thread(target=work, daemon=True).start()
+
+
+def export_finished(folder: Path, stems: int):
+    """A finished stem export: a notice with an Open in QC button (export_notice.py). Opens nothing."""
+    log(f"[export] finished: {folder.name}, {stems} stems")
+    from PyObjCTools.AppHelper import callAfter
+
+    def show():
+        try:
+            import export_notice
+            export_notice.show(folder.name, f"Export finished: {stems} stem{'s' if stems != 1 else ''} and the mix",
+                               lambda: open_in_qc(folder))
+        except Exception as e:
+            log(f"[export] couldn't show the notice: {e}")
+            notify("DS Monitor", folder.name, "Export finished")
+    callAfter(show)
+
 
 # Every running project's cues and Dropbox folder, shared by everything that needs them.
 stage_feed = StageFeed()
@@ -1988,7 +2016,9 @@ class DSMonitorApp(rumps.App):
         try:
             import trigger
             from PyObjCTools.AppHelper import callAfter
-            trigger.serve(lambda a: callAfter(self.run_action, a), log)
+            import last_export
+            trigger.serve(lambda a: callAfter(self.run_action, a), log, ask={
+                "last-stems": lambda: last_export.describe(last_export.newest_stems(stage_feed.last()))})
         except Exception as e:
             log(f"[trigger] failed: {e}")
         if quiet_routing:
@@ -2238,6 +2268,12 @@ class DSMonitorApp(rumps.App):
 
     def check_last_export(self, _):
         """The newest stem export's folder (Dropbox Mix/Prep), in DS QC."""
+        try:
+            import export_notice
+            export_notice.close()       # its button would open the same
+        except Exception as e:
+            log(f"[export] notice: {e}")
+
         def check(last_export):
             path = last_export.newest_stems(stage_feed.last())
             if path:

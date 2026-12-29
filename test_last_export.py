@@ -64,6 +64,11 @@ class LastExportTests(unittest.TestCase):
         le.open_in_qc(found.parent, lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0))
         self.assertEqual(calls, [["/usr/bin/open", "-a", "DS QC", str(stem.parent)]])
 
+    def test_describe(self):
+        stem = self.put("Dropbox/Film/33 Days/Mix/Prep/2m20 A/2m20 A Sax.wav", 200)
+        self.assertEqual(le.describe(stem), {"folder": str(stem.parent), "name": "2m20 A", "at": 200})
+        self.assertIsNone(le.describe(None))
+
     def test_reveal_selects_the_file_and_reports_failure(self):
         calls = []
         le.reveal(Path("/a/b.wav"), lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0))
