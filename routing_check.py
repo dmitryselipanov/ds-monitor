@@ -4,6 +4,8 @@ run() is the whole check, read from the .cpr alone: Check Routing calls it direc
 QuietRouting runs it by itself after each save of a cue and keeps the result per cue, so the
 list is ready when Dmitry turns to delivery (menu › Routing by Cue). While writing it shows
 nothing: no window, no notification, no change in the menu bar icon, no line under Recent.
+OpenCues asks for the check when a cue is opened in Cubase; the panel comes up only when
+something is routed wrong (warns).
 
 It must never get in Cubase's way: the project is only read, once per save, a while after the
 last write, in a process of its own that macOS runs as background work (taskpolicy -b: the
@@ -25,12 +27,13 @@ from pathlib import Path
 import cpr_routing as cr
 import folder_plan
 import routing_fix
+import stem_check
 
 STORE = cr.TEMPLATE_CACHE.with_name("quiet-routing")     # one JSON file per cue project
 SETTLE_SECONDS = 10.0       # quiet time after the last write before a save is read
 TIMEOUT = 300
 TASKPOLICY = "/usr/sbin/taskpolicy"
-VERSION = 1                 # of the stored result: raise it when the check itself changes
+VERSION = 2                 # of the stored result: raise it when the check itself changes
 
 # A double, Cubase's name for a new audio track, or a recording named by its date. Such tracks
 # may well be leftovers, so their slips are listed under "Check these" and not ticked.
@@ -40,6 +43,8 @@ RAW_TAKE = re.compile(r"\(D\)|^Audio \d+$|_\d{6,}")
 def mark_unsure(issues: list[dict], tracks: list[dict]) -> list[dict]:
     """Adds "unsure" (why) to the issues of tracks that may not matter. Nothing is left out."""
     for i in issues:
+        if i["kind"] == "group":
+            continue
         used = [t for t in tracks if t["name"].strip() == i["track"].strip() and folder_plan.in_use(t)]
         if i["kind"] == "none":
             used = [t for t in used if t.get("stereo")] or used
@@ -48,6 +53,40 @@ def mark_unsure(issues: list[dict], tracks: list[dict]) -> list[dict]:
         elif used and all(t.get("concealed") for t in used):
             i["unsure"] = "Hidden in the project"
     return issues
+
+
+ACCEPTED = Path.home() / ".ds-monitor-routing-ok.json"      # {cue folder: [slips left as they are]}
+
+
+def _slip(i: dict) -> list:
+    return [i["track"], i["kind"], *i["groups"]]
+
+
+def _accepted(cpr: Path) -> list:
+    try:
+        return json.loads(ACCEPTED.read_text()).get(str(Path(cpr).parent), [])
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def accept(cpr: Path, issues: list[dict]):
+    """Don't Warn Again: these slips are meant to be, so opening the cue no longer shows them.
+    Check Routing still lists them."""
+    try:
+        data = json.loads(ACCEPTED.read_text())
+    except FileNotFoundError:
+        data = {}
+    mine = data.setdefault(str(Path(cpr).parent), [])
+    mine += [s for s in map(_slip, issues) if s not in mine]
+    tmp = ACCEPTED.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False))
+    tmp.replace(ACCEPTED)
+
+
+def warns(r: dict) -> list[dict]:
+    """The slips worth a window when the cue is opened: the certain ones, not yet accepted."""
+    fine = _accepted(r["cpr"])
+    return [i for i in r["issues"] if not i.get("unsure") and _slip(i) not in fine]
 
 
 def run(project: Path, template: Path) -> dict:
@@ -59,13 +98,19 @@ def run(project: Path, template: Path) -> dict:
     t1 = time.time()
     data = Path(project).read_bytes()
     records = cr.routing_records(data)
-    tracks = folder_plan.read(data)["tracks"]
-    every = mark_unsure(cr.project_issues(records, tmpl), tracks)
-    issues = mark_unsure(cr.project_issues(folder_plan.used_records(tracks, records), tmpl), tracks)
+    read = folder_plan.read(data)
+    tracks = read["tracks"]
+    history = routing_fix.cue_history(project)          # where these names go in the film's other cues
+    stems = stem_check.template_stems(Path(template))
+    groups_off = stem_check.group_issues(read, stem_check.group_outputs(data), stems["groups"])
+    def listed(recs, everything):
+        found = stem_check.track_issues(read, stems["tracks"], history, everything) + groups_off
+        return mark_unsure(stem_check.merge(cr.project_issues(recs, tmpl), found), tracks)
+    every = listed(records, True)
+    issues = listed(folder_plan.used_records(tracks, records), False)
     out = {"tracks": len(records), "issues": issues, "every": every, "fixes": None,
            "every_fixes": None, "error": ""}
     try:
-        history = routing_fix.cue_history(project)      # where these names go in the film's other cues
         groups = list(cr.group_names(data).values())
         out["fixes"] = routing_fix.fixes_for(issues, tmpl, groups, history)
         out["every_fixes"] = routing_fix.fixes_for(every, tmpl, groups, history)
@@ -195,6 +240,42 @@ class QuietRouting:
         order = lambda r: [int(x) if x.isdigit() else x.lower()
                            for x in re.split(r"(\d+)", Path(r["cpr"]).stem)]
         return sorted((r for d, r in newest.items() if d.parent == film), key=order)
+
+
+class OpenCues:
+    """Notices projects being opened in Cubase and hands each name over once: opened(name) →
+    False to be asked again (it's being saved). names(): every project open now."""
+
+    EVERY = 3.0
+    TRIES = 20
+
+    def __init__(self, log, names, opened, enabled=lambda: True):
+        self.log, self.names, self.opened, self.enabled = log, names, opened, enabled
+        self._open: set[str] = set()
+        self._todo: dict[str, int] = {}
+
+    def tick(self):
+        now = set(self.names())
+        for n in now - self._open:
+            self._todo[n] = self.TRIES
+        self._open = now
+        for n in list(self._todo):
+            left = self._todo.pop(n)
+            if n not in now or not self.enabled():
+                continue
+            try:
+                if not self.opened(n) and left > 1:
+                    self._todo[n] = left - 1
+            except Exception as e:
+                self.log(f"[quiet] {n}: not checked on opening ({e})")
+
+    def run_forever(self):
+        while True:
+            try:
+                self.tick()
+            except Exception as e:
+                self.log(f"[quiet] open projects: {e}")
+            time.sleep(self.EVERY)
 
 
 if __name__ == "__main__":

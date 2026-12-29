@@ -6,6 +6,8 @@ Suggestions, from the issue and the template:
                                             group another record of the name goes to
   family  straight into a family bus      → the template track of that name's group if it's in
                                             that family; otherwise Dmitry picks one of its sections
+  stem    another family's stem            → where the template (or the film's other cues) has that
+                                            name; otherwise Dmitry picks a section of its own family
   same    one name, several groups        → the one the template's track of that name uses, else
                                             the only section group among them; otherwise a pick
 "target" is None where nobody but Dmitry can tell: "choices" lists what to pick from.
@@ -171,6 +173,18 @@ def suggest(issue: dict, template: dict, groups, history: dict | None = None) ->
             out.update(target=named[0], why="a guess from the name")
         else:
             out.update(choices=mine or sections, why="pick the section")
+    elif kind == "stem":
+        from stem_check import fam
+        dry = [FX_SUFFIX.sub(" DRY", g) for g in issue.get("like") or []]
+        good = [g for g in dry if g in sections]
+        mine = [g for g in sections if fam(g) in issue["belongs"]]
+        if len(set(good)) == 1 or (good and issue["says"] != "template"):
+            out.update(target=good[0], why="as the template's track of that name"
+                       if issue["says"] == "template" else "as in the film's other cues")
+        else:
+            out.update(choices=list(dict.fromkeys(good + mine)) or sections, why="pick its section")
+    elif kind == "group":
+        out.update(why=f"a group channel: set its output to {issue['belongs'][0]} by hand")
     elif kind == "same":
         own = [g for g in now if g in sections]
         if tmpl in now:
@@ -201,6 +215,10 @@ def fixes_for(issues: list[dict], template: dict, groups, history: dict | None =
         if i["kind"] == "same":
             s.update(fixable=False, now=None,
                      why="several tracks share this name: fix the wrong one by hand, or rename it")
+        elif i["kind"] == "group":
+            s.update(fixable=False, now=None)
+        elif i.get("copies", 1) > 1:
+            s.update(fixable=False, now=None, why="several tracks share this name: fix the wrong one by hand")
         else:
             s["fixable"] = bool(s["target"] or s["choices"])
             s["now"] = NO_GROUP if i["kind"] == "none" else (i.get("groups") or [None])[0]

@@ -81,6 +81,17 @@ class _RoutingController(NSObject):
         pb.setString_forType_(self.text, NSPasteboardTypeString)
         sender.setTitle_("Copied")
 
+    def acceptAll_(self, sender):
+        """Don't Warn Again: opening this cue no longer brings up the slips listed now."""
+        try:
+            self.accept()
+        except Exception as e:
+            self.log(f"[quiet] couldn't keep Don't Warn Again: {e}")
+            self.status.setStringValue_(f"Couldn't save that: {e}")
+            return
+        sender.setEnabled_(False)
+        self.status.setStringValue_("Opening this cue won't show these again. Check Routing still will.")
+
     def checkAgain_(self, sender):
         sender.setTitle_("Checking…")
         sender.setEnabled_(False)
@@ -214,7 +225,8 @@ class _RoutingController(NSObject):
         def work():
             try:
                 import routing_apply
-                r = routing_apply.fix(fixes, note=lambda t: log(f"[routing] fix: {t}"))
+                r = routing_apply.fix(fixes, note=lambda t: log(f"[routing] fix: {t}"),
+                                      project=self.project)
             except Exception as e:
                 r = {"changed": [], "already": [], "left": [], "stopped": f"Couldn't fix: {e}"}
             callAfter(self.finished, r)
@@ -466,11 +478,11 @@ def _list_view(groups, w, fix_of=None, ctl=None):
 
 def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, recheck=None,
          fixes: list[dict] | None = None, log=None, select=True, wrong_folder: int = 0,
-         every: tuple | None = None, everything=False):
+         every: tuple | None = None, everything=False, accept=None):
     """Fill the Routing tab of the Routing and Sort panel for `project` (organise_window).
     recheck: called by Check Again. fixes: routing_fix.fixes_for(issues …), in the same order,
     for the Fix Outputs column. select: bring the tab to the front. every: (issues, fixes) with the
-    empty and disabled tracks too, for the In use | Everything switch (it opens on In use)."""
+    empty and disabled tracks too, for the In use | Everything switch (it opens on In use). accept: called by Don't Warn Again."""
     import organise_window as ow
     used = (issues, fixes)
     if everything and every:
@@ -488,6 +500,7 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
     ctl = _RoutingController.alloc().initWithText_recheck_(as_text(project, issues, note), recheck)
     ctl.panel = panel
     ctl.n_issues = len(issues)
+    ctl.project = project
     if log:
         ctl.log = log
     by_issue = {id(i): f for i, f in zip(issues, fixes or [])}
@@ -535,7 +548,7 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         bg.addSubview_(seg)
         ctl.everything = everything
         ctl.flip = lambda on: show(project, used[0], note, secs, recheck, used[1], log, True,
-                                   wrong_folder, every, on)
+                                   wrong_folder, every, on, accept)
 
     top = TOP
     if note:
@@ -555,6 +568,12 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         fixb.setFrame_(NSMakeRect(PAD, 12, 150, 28))
         bg.addSubview_(fixb)
         ctl.button = fixb
+    if accept and used[0]:
+        ctl.accept = accept
+        ok = NSButton.buttonWithTitle_target_action_("Don't Warn Again", ctl, "acceptAll:")
+        ok.setFrame_(NSMakeRect(PAD + 158, 12, 140, 28))
+        ok.setToolTip_("These are meant to be: don't show them when this cue is opened")
+        bg.addSubview_(ok)
     if recheck:
         again = NSButton.buttonWithTitle_target_action_("Check Again", ctl, "checkAgain:")
         again.setFrame_(NSMakeRect(w - PAD - 90 - 8 - 120, 12, 120, 28))
