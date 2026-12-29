@@ -127,7 +127,7 @@ def track_issues(project: dict, template: dict, history: dict | None = None, eve
     for t in project["tracks"]:
         name, g = t["name"].strip(), t["group"]
         here = fam(g)
-        if (here not in PLAIN or cr.STEREO_BY_DESIGN.match(name) or CLICK.match(name) or SECTION.match(name) or cr.UTILITY_TRACK.match(name)
+        if (here not in PLAIN and here != "15" or cr.STEREO_BY_DESIGN.match(name) or CLICK.match(name) or SECTION.match(name) or cr.UTILITY_TRACK.match(name)
                 or not (everything or in_use(t)) or (name, g) in seen):
             continue
         like, says = _from_template(name, template), "template"
@@ -149,6 +149,8 @@ def track_issues(project: dict, template: dict, history: dict | None = None, eve
         played = words & {"01", "02", "05", "07", "08"}       # an instrument somebody plays
         if says == "name" and here == "12" and "12" in words and played:
             belongs = played                 # PRIM Cello Arp among the synth arps: ask
+        if here == "15" and not played:
+            continue                         # 15a_SAMPLING takes any sound; an instrument there is odd
         if not belongs or here in belongs or words == {here}:
             continue
         if "03" in belongs | words and (here == "13" or here == "12" and code and code in DRUMS):
@@ -160,7 +162,7 @@ def track_issues(project: dict, template: dict, history: dict | None = None, eve
                                 if x["name"].strip() == name and (everything or in_use(x))})}
         if here == "12" and (code in SOFT_SYNTH if code else True) and cr._group_rank(g) == 0:
             issue["unsure"] = f"Maybe on purpose: {_plain(belongs)} going to {g}"
-        elif here in words or says in ("folder", "other cues") or "12" in belongs \
+        elif here == "15" or here in words or says in ("folder", "other cues") or "12" in belongs \
                 or says == "name" and (belongs == {"13"} or here == "12" and (
                     not played or code in ("a", "b", "k"))):
             # a sound made for one family is often reused in another: ask, don't accuse

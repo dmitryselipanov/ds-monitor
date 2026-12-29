@@ -51,7 +51,7 @@ class TrackTests(unittest.TestCase):
     def test_no_false_alarms_from_the_real_cues(self):
         """Seen on 33 Days, 2026-12-29: right as they are, or no more than a question."""
         found = slips(track("Kick&Snare Fills", "13_BAND ALL"), track("Snare Shaker", "12f_SYNTH PERC MID DRY"),
-                      track("ABL PRINT Str", "15a_SAMPLING DRY"), track("Audio Click", PERC),
+                      track("ABL PRINT", "15a_SAMPLING DRY"), track("Audio Click", PERC),
                       track("Sketch Piano I", "00_2MIX"), track("Sub Boom Menu", "12a_SUB BOOMS"),
                       track("Piano Pluck (R)", "12k_SYNTH BASS DRY"), track("Gtr Strum", "06a_PIANO DRY"),
                       template={"Sub Boom Menu": ["07o_STR HI FX SUM"]})
@@ -103,8 +103,9 @@ class ListTests(unittest.TestCase):
     def test_only_the_wrong_stem_or_none_brings_up_the_window(self):
         i = lambda t, k, *g, **kw: {"track": t, "kind": k, "groups": list(g), **kw}
         self.assertEqual(self.warns(i("Piano", "family", "06_PIANO ALL"), i("Sax", "none"), i("Demo", "none", unsure="x"),
-                                    i("Vlns II", "bus", "07b_STR HIGH LONGS HALL"), i("Beat", "bus", "12f_SYNTH PERC MID SUM")),
-                         ["Sax", "Vlns II"])
+                                    i("Vlns II", "bus", "07b_STR HIGH LONGS HALL"), i("Beat", "bus", "12f_SYNTH PERC MID SUM"),
+                                    i("Vln", "family", "00_2MIX"), i("Vla", "family", "09_ORCH DRY")),
+                         ["Sax", "Vlns II", "Vln", "Vla"])
 
     def test_no_band_sections_no_complaint(self):
         i = {"track": "Kick", "kind": "family", "groups": ["13_BAND ALL"]}
@@ -121,6 +122,8 @@ class ListTests(unittest.TestCase):
         tracks = [track("PRIM Vln Sus", STR), track("PRIM Vln Sus (D)", PERC, disabled=True), track("Sax", PAD)]
         self.assertEqual(folder_plan.used_records(tracks, {"PRIM Vln Sus": [STR, PERC], "Sax": [PAD], "Sax ": [PAD]}),
                          {"PRIM Vln Sus": [STR], "Sax": [PAD]})
+        self.assertEqual(folder_plan.used_records([track("PRIM Clarinet", None, disabled=True)], {"Prim Clarinet": [PERC]}), {})
+        self.assertTrue(slips(track("PRIM Vln Sus", "15a_SAMPLING DRY"))["PRIM Vln Sus"]["unsure"])
 
 
 class OpenTests(unittest.TestCase):

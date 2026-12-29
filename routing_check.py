@@ -33,7 +33,7 @@ STORE = cr.TEMPLATE_CACHE.with_name("quiet-routing")     # one JSON file per cue
 SETTLE_SECONDS = 10.0       # quiet time after the last write before a save is read
 TIMEOUT = 300
 TASKPOLICY = "/usr/sbin/taskpolicy"
-VERSION = 3                 # of the stored result: raise it when the check itself changes
+VERSION = 4                 # of the stored result: raise it when the check itself changes
 
 # A double, Cubase's name for a new audio track, or a recording named by its date. Such tracks
 # may well be leftovers, so their slips are listed under "Check these" and not ticked.
@@ -92,7 +92,9 @@ def warns(r: dict) -> list[dict]:
     right stem, so that's only listed."""
     fine = _accepted(r["cpr"])
     def right_stem(i):
-        return i["kind"] == "family" or i["kind"] == "bus" and i["groups"][0].endswith(" SUM")
+        g = (i["groups"] or [""])[0]         # straight to 00_2MIX or 09_ORCH DRY is in no stem
+        return i["kind"] == "family" and stem_check.fam(g) in stem_check.PLAIN \
+            or i["kind"] == "bus" and g.endswith(" SUM")
     return [i for i in r["issues"] if not i.get("unsure") and not right_stem(i) and _slip(i) not in fine]
 
 

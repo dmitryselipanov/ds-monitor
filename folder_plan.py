@@ -361,13 +361,13 @@ def used_records(tracks: list[dict], records: dict[str, list]) -> dict[str, list
     """The project's routing (cpr_routing.routing_records) with only the tracks in use: names
     with none are left out, and the outputs are the used tracks' own, read at their rows: a mixer
     channel can carry another track's old name (1m10: PRIM Vln Sus was also the channel of the
-    disabled PRIM Vln Sus (D)). records' outputs only stand in where a row's can't be read."""
+    disabled PRIM Vln Sus (D)), or its own in other capitals (2m25: Prim Clarinet). records' outputs only stand in where a row's can't be read."""
     copies: dict[str, list] = {}
     for t in tracks:
-        copies.setdefault(t["name"].strip(), []).append(t)
+        copies.setdefault(t["name"].strip().lower(), []).append(t)
     out = {}
     for name, outs in records.items():
-        every = copies.get(name.strip(), [])
+        every = copies.get(name.strip().lower(), [])
         used = [t for t in every if in_use(t)]
         if every and not used:
             continue
