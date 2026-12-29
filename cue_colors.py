@@ -385,6 +385,8 @@ KINDS = (
 )
 STAGE_ORDER = [UNTAGGED, *TAGS]
 SETTLE_SECONDS = 30
+EXPORT_LOOK = 1  # a running export is looked at this often
+EXPORT_STILL = 2  # and has finished once nothing changed for this long and every file is closed
 REPORT_RETRY = 15  # while Dropbox is still uploading
 REPORT_GIVE_UP = 30 * 60  # then only the Worker's own 5-minute check is left
 OLD_DIRS = {"prev versions", "peaks"}
@@ -438,6 +440,82 @@ def being_written(paths: list[str]) -> bool:
     return any(line in ("aw", "au") for line in r.stdout.splitlines())
 
 
+class ExportWatch:
+    """Tells this Mac once that an export in a Mix/Prep folder has finished, a few seconds after its
+    last file is written. Cubase creates all files of a pass at once, keeps them open under their
+    final names and closes them together at its end (measured on 2m17-2m22). So an export has
+    finished when no file has changed for EXPORT_STILL, every WAV header is complete and no program
+    has one open for writing; the 2MIX and at least one stem must be among them.
+
+    DropboxColors names the folders (seen, every CHECK_SECONDS). In between only the folders' own
+    times are read; the files are listed each second only in a folder with something new in it."""
+
+    def __init__(self, log, on_export, writing=being_written, clock=time.time):
+        self.log, self.on_export, self.writing, self.clock = log, on_export, writing, clock
+        self._lock = threading.Lock()
+        self._folders: dict[Path, dict] = {}
+
+    def seen(self, folder: Path, number: str, numbers: set[str], files: list) -> None:
+        """Files already there when DS Monitor starts aren't an export, unless only just written.
+        Renaming files keeps their times, so it isn't one either."""
+        newest = newest_wav(files)
+        with self._lock:
+            f = self._folders.get(folder)
+            if not f:
+                old = self.clock() - newest > 60
+                f = self._folders[folder] = {"told": newest if old else 0, "dir": None, "files": None,
+                                             "since": 0, "busy": False, "problem": None}
+            f["number"], f["numbers"] = number, numbers
+            f["busy"] = f["busy"] or newest > f["told"]
+
+    def look(self) -> None:
+        with self._lock:
+            folders = list(self._folders.items())
+        for folder, f in folders:
+            try:
+                changed = os.stat(folder).st_mtime_ns
+                if changed != f["dir"]:
+                    f["dir"], f["busy"] = changed, True
+                if f["busy"]:
+                    self._look(folder, f)
+                f["problem"] = None
+            except FileNotFoundError:
+                with self._lock:
+                    self._folders.pop(folder, None)
+            except Exception as e:  # not known to be finished: looked at again
+                if str(e) != f["problem"]:
+                    f["problem"] = str(e)
+                    self.log(f"[export] couldn't check {folder.name}: {e}")
+
+    def _look(self, folder: Path, f: dict) -> None:
+        now, files = self.clock(), cue_files(folder, f["number"], f["numbers"])
+        if files != f["files"] or now < f["since"]:
+            f["files"], f["since"] = files, now
+            return
+        if now - f["since"] < EXPORT_STILL:
+            return
+        wavs = [path for path, *_ in files if path.lower().endswith(".wav")]
+        newest = newest_wav(files)
+        stems = [path for path in wavs if not TWO_MIX.search(path)]
+        if newest <= f["told"] or not stems or len(stems) == len(wavs):
+            f["busy"] = False  # until the next file arrives
+            return
+        if any(unfinished_wav(path) for path in wavs) or self.writing(wavs):
+            return
+        f["told"], f["busy"] = newest, False
+        self.on_export(folder, len(stems))
+
+    def run_forever(self) -> None:
+        while True:
+            self.look()
+            time.sleep(EXPORT_LOOK)
+
+
+def newest_wav(files: list) -> int:
+    """In whole seconds: Dropbox keeps no more, so a synced copy isn't newer or older."""
+    return max((int(modified) for path, _, modified in files if path.lower().endswith(".wav")), default=0)
+
+
 class DropboxColors(CueColors):
     """An empty folder keeps the look it has. A colour goes on once the files have stopped
     changing, and comes off when they are gone, the cue is omitted or it is sent back (KINDS)."""
@@ -446,10 +524,10 @@ class DropboxColors(CueColors):
     def __init__(self, log, locate=local_dropbox_project, report=report_export, on_moved=lambda name: None,
                  on_export=lambda folder, stems: None, writing=being_written, **kw):
         super().__init__([], log, **kw)
-        self.locate, self.report, self.on_moved, self.on_export, self.writing = locate, report, on_moved, on_export, writing
+        self.locate, self.report, self.on_moved, self.writing = locate, report, on_moved, writing
         self._files: dict[Path, tuple] = {}  # folder → (files, unchanged since)
         self._reports: dict[Path, dict] = {}  # Mix/Prep folder → its last report
-        self._exports: dict[Path, int] = {}  # Mix/Prep folder → its newest file when last told about
+        self.exports = ExportWatch(log, on_export=on_export, writing=writing, clock=self.clock)
 
     def _due(self, projects) -> bool:
         return True  # files come and go without a change in DS Scoring
@@ -476,27 +554,6 @@ class DropboxColors(CueColors):
         if answer.get("moved"):
             self.log(f"[stage] {folder.name}: export finished → Mixing")
             self.on_moved(folder.name)
-
-    def _export(self, folder: Path) -> None:
-        """Tell this Mac once that an export in this folder has finished: files newer than any it had,
-        still for SETTLE_SECONDS and closed, the 2MIX and at least one stem among them. Renaming files
-        keeps their times, so it isn't an export. Files already there when DS Monitor starts aren't
-        one either, unless they are only just written."""
-        now = self.clock()
-        files, since = self._files.get(folder, ([], now))
-        wavs = [f for f in files if f[0].lower().endswith(".wav")]
-        newest = int(max((modified for *_, modified in wavs), default=0))
-        if folder not in self._exports:
-            self._exports[folder] = newest if now - newest > 2 * SETTLE_SECONDS else 0
-        if newest <= self._exports[folder] or now - since < SETTLE_SECONDS:
-            return
-        stems = [path for path, *_ in wavs if not TWO_MIX.search(path)]
-        if not stems or len(stems) == len(wavs):
-            return
-        if any(unfinished_wav(path) for path, *_ in wavs) or self.writing([path for path, *_ in wavs]):
-            return
-        self._exports[folder] = newest
-        self.on_export(folder, len(stems))
 
     def _filled(self, folder: Path, kind: str, number: str, numbers: set[str]) -> bool | None:
         """None while files are still arriving, or haven't been watched for long enough."""
@@ -553,8 +610,7 @@ class DropboxColors(CueColors):
                                 problem = f"couldn't report the export in {folder.name} ({e})"
                         if kind == "Mix/Prep" and not cue.get("omit"):
                             try:
-                                self._filled(folder, kind, number, numbers)
-                                self._export(folder)
+                                self.exports.seen(folder, number, numbers, cue_files(folder, number, numbers))
                             except Exception as e:
                                 problem = f"couldn't check the export in {folder.name} ({e})"
                         if filled is not None:

@@ -1839,7 +1839,10 @@ def watch_loop():
         stages.expire()  # no notification: the export notice has just said it's finished
     threading.Thread(target=CueColors(ALL_WATCH_DIRS_LOCAL, log, fetch=stages).run_forever, daemon=True, name="colors").start()
     # Its own thread: listing Dropbox can be slow.
-    threading.Thread(target=DropboxColors(log, fetch=stages, on_moved=moved_to_mixing, on_export=export_finished).run_forever, daemon=True, name="dropbox-colors").start()
+    dropbox = DropboxColors(log, fetch=stages, on_moved=moved_to_mixing, on_export=export_finished)
+    threading.Thread(target=dropbox.run_forever, daemon=True, name="dropbox-colors").start()
+    # Its own thread too: the notice should come seconds after an export, not after the next check.
+    threading.Thread(target=dropbox.exports.run_forever, daemon=True, name="export-watch").start()
     # A cue saved → its routing checked, silently (routing_check.py).
     if quiet_routing:
         threading.Thread(target=quiet_routing.run_forever, daemon=True, name="quiet-routing").start()
