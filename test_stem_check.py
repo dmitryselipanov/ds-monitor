@@ -105,7 +105,10 @@ class ListTests(unittest.TestCase):
         self.assertEqual(self.warns(i("Piano", "family", "06_PIANO ALL"), i("Sax", "none"), i("Demo", "none", unsure="x"),
                                     i("Vlns II", "bus", "07b_STR HIGH LONGS HALL"), i("Beat", "bus", "12f_SYNTH PERC MID SUM"),
                                     i("Vln", "family", "00_2MIX"), i("Vla", "family", "09_ORCH DRY")),
-                         ["Sax", "Vlns II", "Vln", "Vla"])
+                         ["Sax", "Vlns II"])
+        [mix, own] = rc.mark_unsure([i("Dima Voc Filtered", "family", "00_2MIX"), i("Piano", "family", "06_PIANO ALL")], [])
+        self.assertIn("exported on its own", mix["unsure"])
+        self.assertNotIn("unsure", own)
 
     def test_no_band_sections_no_complaint(self):
         i = {"track": "Kick", "kind": "family", "groups": ["13_BAND ALL"]}

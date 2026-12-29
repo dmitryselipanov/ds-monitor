@@ -175,7 +175,8 @@ delays, 3m39 the whole string group to Stereo Out. What a track is comes from th
 of that name), else the words in its name, else the film's other cues, else its folder; when its
 output is another family's, it's listed, and Fix Outputs suggests a section of its own family. An
 acoustic instrument in the synth pads, arps, leads or FX is only asked about ("Check these"), and
-only certain slips that put a track in the wrong stem or in none bring up the window on opening.
+only certain slips that put a track in the wrong stem or out of the mix bring up the window on opening
+(straight to 00_2MIX is only listed: such tracks are exported on their own).
 Group channels are compared with the template's own outputs and are fixed by hand.
 
 **Picking a group** (2026-12-29): click a row's group (or **Group for ticked rows…**) and type a few

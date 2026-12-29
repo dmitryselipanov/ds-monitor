@@ -33,7 +33,7 @@ STORE = cr.TEMPLATE_CACHE.with_name("quiet-routing")     # one JSON file per cue
 SETTLE_SECONDS = 10.0       # quiet time after the last write before a save is read
 TIMEOUT = 300
 TASKPOLICY = "/usr/sbin/taskpolicy"
-VERSION = 5                 # of the stored result: raise it when the check itself changes
+VERSION = 6                 # of the stored result: raise it when the check itself changes
 
 # A double, Cubase's name for a new audio track, or a recording named by its date. Such tracks
 # may well be leftovers, so their slips are listed under "Check these" and not ticked.
@@ -53,6 +53,8 @@ def mark_unsure(issues: list[dict], tracks: list[dict]) -> list[dict]:
             i["unsure"] = "Named like a raw take or a double"
         elif i["kind"] in ("none", "family") and DEMO.search(i["track"]):
             i["unsure"] = "Named like a demo or a reference"
+        elif i["kind"] == "family" and stem_check.fam(i["groups"][0]) not in stem_check.PLAIN:
+            i["unsure"] = "In the mix but in no section's stem: fine when it's exported on its own"
         elif used and all(t.get("concealed") for t in used):
             i["unsure"] = "Hidden in the project"
     return issues
@@ -88,13 +90,12 @@ def accept(cpr: Path, issues: list[dict]):
 
 def warns(r: dict) -> list[dict]:
     """The slips worth a window when the cue is opened: the certain ones that put music in the
-    wrong stem or in none, not yet accepted. Into its own family's ALL or SUM bus is still the
-    right stem, so that's only listed."""
+    wrong stem or leave it out of the mix, not yet accepted. Into its own family's ALL or SUM bus
+    is still the right stem, and straight to 00_2MIX or 09_ORCH DRY is in the mix (Dmitry exports
+    most tracks on their own: 1m01's Dima Voc Filtered), so those are only listed."""
     fine = _accepted(r["cpr"])
     def right_stem(i):
-        g = (i["groups"] or [""])[0]         # straight to 00_2MIX or 09_ORCH DRY is in no stem
-        return i["kind"] == "family" and stem_check.fam(g) in stem_check.PLAIN \
-            or i["kind"] == "bus" and g.endswith(" SUM")
+        return i["kind"] == "family" or i["kind"] == "bus" and i["groups"][0].endswith(" SUM")
     return [i for i in r["issues"] if not i.get("unsure") and not right_stem(i) and _slip(i) not in fine]
 
 
