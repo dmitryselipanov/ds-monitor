@@ -262,7 +262,7 @@ class QuietRouting:
 
 class OpenCues:
     """Notices projects being opened in Cubase and hands each name over once: opened(name) →
-    False to be asked again (it's being saved). names(): every project open now."""
+    False to be asked again (not found, or being saved). names(): every project open now."""
 
     EVERY = 3.0
     TRIES = 20
@@ -282,8 +282,12 @@ class OpenCues:
             if n not in now or not self.enabled():
                 continue
             try:
-                if not self.opened(n) and left > 1:
+                if self.opened(n):
+                    continue
+                if left > 1:
                     self._todo[n] = left - 1
+                else:
+                    self.log(f"[quiet] {n}: not checked on opening (no saved file found, or still being saved)")
             except Exception as e:
                 self.log(f"[quiet] {n}: not checked on opening ({e})")
 

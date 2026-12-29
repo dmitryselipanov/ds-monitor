@@ -166,6 +166,9 @@ saved since its last check is checked again first.
 but without taking the keyboard. A cue with nothing certain to fix shows nothing. **Don't Warn
 Again** in that window keeps the listed ones from coming up on opening (Check Routing still lists
 them; kept in `~/.ds-monitor-routing-ok.json`). It reads the project as last saved.
+The file is looked for by name in the watched folders, not through Spotlight, which doesn't index
+`~/Documents` on this Mac (`find_project.py`). A cue that couldn't be checked is in the log: "not
+checked on opening".
 
 **Wrong stem** (2026-12-29, `stem_check.py`). 2m20 had two string tracks going to synth percussion
 delays, 3m39 the whole string group to Stereo Out. What a track is comes from the template (a track

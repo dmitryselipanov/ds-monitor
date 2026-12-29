@@ -105,6 +105,8 @@ def load_bwf_mode():
 
 EXTRA_WATCH_DIRS = load_extra_watch_dirs()
 ALL_WATCH_DIRS = [WATCH_DIR] + EXTRA_WATCH_DIRS
+import find_project
+find_project.roots = ALL_WATCH_DIRS
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 SYSTEM_PROMPT_PATH = Path(__file__).parent / "orchestration_knowledge.md"
@@ -477,20 +479,7 @@ def newest_project() -> Path | None:
     watched folders (Cubase's numbered backups skipped)."""
     if _last_saved_cpr and _last_saved_cpr.exists():
         return _last_saved_cpr
-    best, best_m = None, 0.0
-    for root in ALL_WATCH_DIRS:
-        for d, dirs, files in os.walk(root):
-            # project folders hold thousands of audio/video files: don't walk into them
-            dirs[:] = [x for x in dirs if not x.startswith(".") and x.lower() not in _NO_CPR_DIRS]
-            for f in files:
-                if f.endswith(".cpr") and not re.search(r"-\d{2}\.cpr$", f):
-                    try:
-                        m = os.stat(os.path.join(d, f)).st_mtime
-                    except OSError:
-                        continue
-                    if m > best_m:
-                        best, best_m = Path(d) / f, m
-    return best
+    return find_project.newest(find_project.projects(ALL_WATCH_DIRS))
 
 
 def project_to_check() -> tuple[Path | None, str]:
@@ -509,8 +498,7 @@ def project_to_check() -> tuple[Path | None, str]:
     return cpr, "" if cpr else "No saved Cubase project found in the watched folders."
 
 
-_NO_CPR_DIRS = {"audio", "edits", "images", "mixdown", "video exports", "auto saves", "freeze",
-                "track pictures", "fades", "presets", "stems", "bounces", "video", "renders"}
+_NO_CPR_DIRS = find_project.SKIP_DIRS
 
 
 # ── Cue stages from work: first save → Writing, review mix → Composed ─────────
@@ -767,12 +755,14 @@ def dropbox_project_of(folder: Path):
 
 def cue_opened(name: str, show) -> bool:
     """A project was opened in Cubase: check it as saved and call show(cpr, result) when something
-    in it is routed wrong. False: it's being saved, ask again."""
+    in it is routed wrong. False: not found, or being saved: ask again."""
     import folder_plan
     import folder_sort
     import routing_check
     cpr = folder_sort.find_cpr(name, _last_saved_cpr)
-    if not cpr or not is_cue_project(cpr):
+    if not cpr:
+        return False
+    if not is_cue_project(cpr):
         return True
     r = quiet_routing.check(cpr)
     if r is None:
@@ -1969,7 +1959,7 @@ class DSMonitorApp(rumps.App):
         self._import_events = []
         self._auto_panel = None
         self._hotkeys = None
-        self._cpr_cache = {}            # project name → saved .cpr (Spotlight is slow-ish)
+        self._cpr_cache = {}            # project name → saved .cpr (a search takes a moment)
         self._cpr_tried = {}            # project name → when Spotlight last found nothing
         self._header = None
         self.settings_item = None
@@ -2193,8 +2183,9 @@ class DSMonitorApp(rumps.App):
         """Main thread: the usual panel, without taking the keyboard from Cubase."""
         import folder_sort
         import organise_window
-        if folder_sort.open_project_name() != cpr.stem:
-            return                                # already on to another cue
+        if folder_sort.open_project_name() not in (cpr.stem, None):
+            log(f"[quiet] {cpr.stem}: list not shown, another project is in front")
+            return
         organise_window.keep_focus = True
         try:
             self.quiet_ready(cpr, r, "")

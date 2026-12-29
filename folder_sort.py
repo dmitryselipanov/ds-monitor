@@ -62,12 +62,17 @@ def open_projects() -> set[str]:
 
 def find_cpr(name: str, hint=None):
     """The saved .cpr of the open project: hint (DS Monitor's last saved project) if its name
-    matches, else Spotlight's newest file of that name (Cubase's numbered backups skipped)."""
+    matches, else the newest of that name in the watched folders, else Spotlight's (a project kept
+    elsewhere). Cubase's numbered backups are skipped."""
     import re
     import subprocess
     from pathlib import Path
     if hint and Path(hint).stem == name:
         return Path(hint)
+    import find_project
+    here = find_project.saved_as(name)
+    if here:
+        return here
     try:
         found = subprocess.run(["/usr/bin/mdfind", "-name", f"{name}.cpr"], capture_output=True,
                                text=True, timeout=10).stdout.split("\n")
