@@ -11,7 +11,8 @@ What a track is (its families) is told, in this order, by
   folder    the section folder it sits in
 issue kinds:
   stem   the track goes to another family. "unsure" is set where it may well be on purpose:
-         an acoustic instrument in the synth pads, arps, leads or FX, or only its folder says so
+         an acoustic instrument in the synth pads, arps, leads or FX, a processed piano, a guitar,
+         or when only its folder says so. Drums count as at home in every drum and impact section
   group  a group channel that sections in use run through lost its way: Stereo Out, nothing, or
          another family, where the template has it going elsewhere
 """
@@ -25,6 +26,8 @@ from folder_plan import SECTION, in_use, section_folders
 SAME = {"04": "03", "14": "03"}
 PLAIN = {"01": "woodwinds", "02": "brass", "03": "percussion", "05": "harp", "06": "piano",
          "07": "strings", "08": "choir", "12": "synths", "13": "band"}
+CLICK = re.compile(r"^(audio )?click( track)?( \d+)?$", re.I)      # meant for Stereo Out or anywhere
+DRUMS = tuple("abcdefghij")            # synth sections where any percussion is at home
 # synth sections an acoustic instrument is often sent to on purpose
 SOFT_SYNTH = tuple("lmnpqs")
 
@@ -124,7 +127,7 @@ def track_issues(project: dict, template: dict, history: dict | None = None, eve
     for t in project["tracks"]:
         name, g = t["name"].strip(), t["group"]
         here = fam(g)
-        if (not here or SECTION.match(name) or cr.UTILITY_TRACK.match(name)
+        if (here not in PLAIN or cr.STEREO_BY_DESIGN.match(name) or CLICK.match(name) or SECTION.match(name) or cr.UTILITY_TRACK.match(name)
                 or not (everything or in_use(t)) or (name, g) in seen):
             continue
         like, says = _from_template(name, template), "template"
@@ -141,18 +144,25 @@ def track_issues(project: dict, template: dict, history: dict | None = None, eve
             belongs = {SAME.get(c[:2], c[:2]) for c, p in homes.items()
                        if t["path"][:1] == p[:1]}
             says, like = "folder", []
-        if not belongs or here in belongs:
-            continue
         words = named_families(name)
+        code = SECTION.match(g).group(2)
+        played = words & {"01", "02", "05", "07", "08"}       # an instrument somebody plays
+        if says == "name" and here == "12" and "12" in words and played:
+            belongs = played                 # PRIM Cello Arp among the synth arps: ask
+        if not belongs or here in belongs or words == {here}:
+            continue
+        if "03" in belongs | words and (here == "13" or here == "12" and code and code in DRUMS):
+            continue
         seen.add((name, g))
         issue = {"track": name, "kind": "stem", "groups": [g], "belongs": sorted(belongs),
                  "like": list(dict.fromkeys(like)), "says": says,
                  "copies": len({x["group"] for x in project["tracks"]
                                 if x["name"].strip() == name and (everything or in_use(x))})}
-        code = SECTION.match(g).group(2)
-        if here == "12" and code and code in SOFT_SYNTH and cr._group_rank(g) == 0:
+        if here == "12" and (code in SOFT_SYNTH if code else True) and cr._group_rank(g) == 0:
             issue["unsure"] = f"Maybe on purpose: {_plain(belongs)} going to {g}"
-        elif here in words or says in ("folder", "other cues") or "12" in belongs:
+        elif here in words or says in ("folder", "other cues") or "12" in belongs \
+                or says == "name" and (belongs == {"13"} or here == "12" and (
+                    not played or code in ("a", "b", "k"))):
             # a sound made for one family is often reused in another: ask, don't accuse
             who = {"folder": "its folder says", "other cues": "in other cues it's",
                    "template": "the template says", "name": "its name says"}[says]

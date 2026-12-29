@@ -38,7 +38,7 @@ class TrackTests(unittest.TestCase):
     def test_acoustic_in_pads_or_arps_is_only_asked_about(self):
         found = slips(track("PRIM Flute", PAD), track("PRIM Cello Arp", ARP), track("PRIM Sax Pad", PAD),
                       template={"PRIM Cello Arp": [STR]})
-        self.assertEqual(set(found), {"PRIM Flute", "PRIM Cello Arp"})
+        self.assertEqual(set(found), {"PRIM Flute", "PRIM Cello Arp", "PRIM Sax Pad"})
         self.assertTrue(all(i["unsure"] for i in found.values()))
 
     def test_the_template_outranks_the_name_and_a_silent_name_uses_other_cues(self):
@@ -47,6 +47,16 @@ class TrackTests(unittest.TestCase):
                       history={"Shudders": {PAD: 3}, "Once": {PAD: 1}})
         self.assertEqual(list(found), ["Shudders"])
         self.assertIn("other cues", found["Shudders"]["unsure"])
+
+    def test_no_false_alarms_from_the_real_cues(self):
+        """Seen on 33 Days, 2026-12-29: right as they are, or no more than a question."""
+        found = slips(track("Kick&Snare Fills", "13_BAND ALL"), track("Snare Shaker", "12f_SYNTH PERC MID DRY"),
+                      track("ABL PRINT Str", "15a_SAMPLING DRY"), track("Audio Click", PERC),
+                      track("Sketch Piano I", "00_2MIX"), track("Sub Boom Menu", "12a_SUB BOOMS"),
+                      track("Piano Pluck (R)", "12k_SYNTH BASS DRY"), track("Gtr Strum", "06a_PIANO DRY"),
+                      template={"Sub Boom Menu": ["07o_STR HI FX SUM"]})
+        self.assertEqual({n: bool(i.get("unsure")) for n, i in found.items()},
+                         {"Piano Pluck (R)": True, "Gtr Strum": True})
 
     def test_the_folder_speaks_last(self):
         found = slips(track("Audio 03", PERC, ("PIANO",)), folders=[("06a_PIANO DRY", "PIANO")])
@@ -83,6 +93,34 @@ class GroupTests(unittest.TestCase):
         b = bus(1, 14, "07_STR ALL") + bus(2, 14, "09_ORCH DRY") + bus(300, 18, "Stereo Out") \
             + channel("07_STR ALL", 300) + channel("09_ORCH DRY", 0) + channel("Vln", 1)
         self.assertEqual(sc.group_outputs(b), {"07_STR ALL": [None], "09_ORCH DRY": [""]})
+
+
+class ListTests(unittest.TestCase):
+    def warns(self, *issues):
+        with mock.patch.object(rc, "ACCEPTED", Path("/none")):
+            return [i["track"] for i in rc.warns({"cpr": "/f/2m20/2m20.cpr", "issues": list(issues)})]
+
+    def test_only_the_wrong_stem_or_none_brings_up_the_window(self):
+        i = lambda t, k, *g, **kw: {"track": t, "kind": k, "groups": list(g), **kw}
+        self.assertEqual(self.warns(i("Piano", "family", "06_PIANO ALL"), i("Sax", "none"), i("Demo", "none", unsure="x"),
+                                    i("Vlns II", "bus", "07b_STR HIGH LONGS HALL"), i("Beat", "bus", "12f_SYNTH PERC MID SUM")),
+                         ["Sax", "Vlns II"])
+
+    def test_no_band_sections_no_complaint(self):
+        i = {"track": "Kick", "kind": "family", "groups": ["13_BAND ALL"]}
+        self.assertFalse(rc.matters(i, ["13_BAND ALL", STR]))
+        self.assertTrue(rc.matters(i, ["13_BAND ALL", "13a_KIT DRY"]))
+
+    def test_a_lost_track_is_offered_its_own_family(self):
+        [f] = routing_fix.fixes_for([{"track": "Euphonium theme Take 1", "kind": "none", "groups": []}], {},
+                                    [STR, "01a_WW DRY", "02c_BRS MID LONGS DRY"])
+        self.assertEqual((f["target"], f["choices"]), (None, ["02c_BRS MID LONGS DRY"]))
+
+    def test_an_old_channel_name_is_not_the_track(self):
+        import folder_plan
+        tracks = [track("PRIM Vln Sus", STR), track("PRIM Vln Sus (D)", PERC, disabled=True), track("Sax", PAD)]
+        self.assertEqual(folder_plan.used_records(tracks, {"PRIM Vln Sus": [STR, PERC], "Sax": [PAD], "Sax ": [PAD]}),
+                         {"PRIM Vln Sus": [STR], "Sax": [PAD]})
 
 
 class OpenTests(unittest.TestCase):

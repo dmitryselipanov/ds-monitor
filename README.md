@@ -148,7 +148,8 @@ them; kept in `~/.ds-monitor-routing-ok.json`). It reads the project as last sav
 delays, 3m39 the whole string group to Stereo Out. What a track is comes from the template (a track
 of that name), else the words in its name, else the film's other cues, else its folder; when its
 output is another family's, it's listed, and Fix Outputs suggests a section of its own family. An
-acoustic instrument in the synth pads, arps, leads or FX is only asked about ("Check these").
+acoustic instrument in the synth pads, arps, leads or FX is only asked about ("Check these"), and
+only certain slips that put a track in the wrong stem or in none bring up the window on opening.
 Group channels are compared with the template's own outputs and are fixed by hand.
 
 **Check these.** Doubles `(D)`, raw takes (`Audio 01`, names with a date) and hidden tracks are

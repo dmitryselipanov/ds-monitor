@@ -157,7 +157,9 @@ def suggest(issue: dict, template: dict, groups, history: dict | None = None) ->
             out.update(target=named[0], choices=named[1:],
                        why="a guess from the name" + (f" (or {named[1]})" if len(named) > 1 else ""))
         else:
-            out.update(choices=sections, why="pick a section")
+            from stem_check import fam, named_families
+            own = named_families(name)            # Euphonium theme: the brass sections
+            out.update(choices=[g for g in sections if fam(g) in own] or sections, why="pick a section")
     elif kind == "family":
         fam = _family(now[0]) if now else ""
         mine = [g for g in sections if _family(g) == fam]

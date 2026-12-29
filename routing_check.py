@@ -33,11 +33,12 @@ STORE = cr.TEMPLATE_CACHE.with_name("quiet-routing")     # one JSON file per cue
 SETTLE_SECONDS = 10.0       # quiet time after the last write before a save is read
 TIMEOUT = 300
 TASKPOLICY = "/usr/sbin/taskpolicy"
-VERSION = 2                 # of the stored result: raise it when the check itself changes
+VERSION = 3                 # of the stored result: raise it when the check itself changes
 
 # A double, Cubase's name for a new audio track, or a recording named by its date. Such tracks
 # may well be leftovers, so their slips are listed under "Check these" and not ticked.
 RAW_TAKE = re.compile(r"\(D\)|^Audio \d+$|_\d{6,}")
+DEMO = re.compile(r"\b(demo|ref|reference|guide)\b", re.I)
 
 
 def mark_unsure(issues: list[dict], tracks: list[dict]) -> list[dict]:
@@ -50,6 +51,8 @@ def mark_unsure(issues: list[dict], tracks: list[dict]) -> list[dict]:
             used = [t for t in used if t.get("stereo")] or used
         if RAW_TAKE.search(i["track"]):
             i["unsure"] = "Named like a raw take or a double"
+        elif i["kind"] in ("none", "family") and DEMO.search(i["track"]):
+            i["unsure"] = "Named like a demo or a reference"
         elif used and all(t.get("concealed") for t in used):
             i["unsure"] = "Hidden in the project"
     return issues
@@ -84,9 +87,21 @@ def accept(cpr: Path, issues: list[dict]):
 
 
 def warns(r: dict) -> list[dict]:
-    """The slips worth a window when the cue is opened: the certain ones, not yet accepted."""
+    """The slips worth a window when the cue is opened: the certain ones that put music in the
+    wrong stem or in none, not yet accepted. Into its own family's ALL or SUM bus is still the
+    right stem, so that's only listed."""
     fine = _accepted(r["cpr"])
-    return [i for i in r["issues"] if not i.get("unsure") and _slip(i) not in fine]
+    def right_stem(i):
+        return i["kind"] == "family" or i["kind"] == "bus" and i["groups"][0].endswith(" SUM")
+    return [i for i in r["issues"] if not i.get("unsure") and not right_stem(i) and _slip(i) not in fine]
+
+
+def matters(i: dict, groups) -> bool:
+    """Clicks go where they like, and a cue without band sections (13a …) has only 13_BAND ALL."""
+    if stem_check.CLICK.match(i["track"].strip()):
+        return False
+    return not (i["kind"] == "family" and i["groups"][0].startswith("13_")
+                and not any(re.match(r"13[a-z]_", g) for g in groups))
 
 
 def run(project: Path, template: Path) -> dict:
@@ -103,15 +118,16 @@ def run(project: Path, template: Path) -> dict:
     history = routing_fix.cue_history(project)          # where these names go in the film's other cues
     stems = stem_check.template_stems(Path(template))
     groups_off = stem_check.group_issues(read, stem_check.group_outputs(data), stems["groups"])
+    groups = list(cr.group_names(data).values())
     def listed(recs, everything):
         found = stem_check.track_issues(read, stems["tracks"], history, everything) + groups_off
-        return mark_unsure(stem_check.merge(cr.project_issues(recs, tmpl), found), tracks)
+        merged = stem_check.merge(cr.project_issues(recs, tmpl), found)
+        return mark_unsure([i for i in merged if matters(i, groups)], tracks)
     every = listed(records, True)
     issues = listed(folder_plan.used_records(tracks, records), False)
     out = {"tracks": len(records), "issues": issues, "every": every, "fixes": None,
            "every_fixes": None, "error": ""}
     try:
-        groups = list(cr.group_names(data).values())
         out["fixes"] = routing_fix.fixes_for(issues, tmpl, groups, history)
         out["every_fixes"] = routing_fix.fixes_for(every, tmpl, groups, history)
     except Exception as e:

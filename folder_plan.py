@@ -359,8 +359,9 @@ def to_sort(moves: list[dict], everything=False) -> list[dict]:
 
 def used_records(tracks: list[dict], records: dict[str, list]) -> dict[str, list]:
     """The project's routing (cpr_routing.routing_records) with only the tracks in use: names
-    with none are left out, and where only some copies of a name are, only their outputs count
-    (a disabled Cello (D) going elsewhere doesn't make the used one a slip)."""
+    with none are left out, and the outputs are the used tracks' own, read at their rows: a mixer
+    channel can carry another track's old name (1m10: PRIM Vln Sus was also the channel of the
+    disabled PRIM Vln Sus (D)). records' outputs only stand in where a row's can't be read."""
     copies: dict[str, list] = {}
     for t in tracks:
         copies.setdefault(t["name"].strip(), []).append(t)
@@ -370,9 +371,11 @@ def used_records(tracks: list[dict], records: dict[str, list]) -> dict[str, list
         used = [t for t in every if in_use(t)]
         if every and not used:
             continue
-        if len(used) < len(every):
-            mine = [t["group"] for t in used if t["group"] or t.get("stereo")]
-            outs = list(dict.fromkeys(mine)) or outs
+        if name != name.strip() and name.strip() in records:
+            continue                       # "Sax " and "Sax": one track
+        mine = [t["group"] for t in used if t["group"] or t.get("stereo")]
+        if mine and (len(mine) == len(used) or len(used) < len(every)):
+            outs = list(dict.fromkeys(mine))
         out[name] = outs
     return out
 
