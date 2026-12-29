@@ -329,7 +329,7 @@ def describe(issue: dict) -> str:
 def enabled_tracks(project_cpr: Path) -> tuple[dict | None, Path | None]:
     """{name: how many tracks} enabled at the project's newest XML export (Cubase never
     exports disabled tracks), from the slim XMLs DS Monitor keeps next to the .cpr.
-    (None, None) when there is no export yet. The .cpr has no readable "disabled" flag."""
+    (None, None) when there is no export yet. (folder_plan.read has it from the .cpr itself.)"""
     import json
     from xml_slim import is_slim
     folder = Path(project_cpr).parent
@@ -384,6 +384,8 @@ KINDS = [
     ("same", "Same name, different groups", "Tracks sharing a name output to different groups. "
              "Rename one or fix its output."),
 ]
+CHECK = ("check", "Check these", "Doubles, raw takes and hidden tracks: possibly leftovers. Tick the ones "
+         "that should play.")
 
 
 def target(issue: dict) -> str:
@@ -394,10 +396,11 @@ def target(issue: dict) -> str:
 
 
 def grouped(issues: list[dict]) -> list[tuple[str, str, str, list[dict]]]:
-    """(kind, heading, hint, issues) for each kind present, in KINDS order."""
+    """(kind, heading, hint, issues) for each kind present, in KINDS order; the ones that may
+    not matter (routing_check.mark_unsure) come last, together."""
     out = []
-    for kind, heading, hint in KINDS:
-        rows = [i for i in issues if i["kind"] == kind]
+    for kind, heading, hint in KINDS + [CHECK]:
+        rows = [i for i in issues if (CHECK[0] if i.get("unsure") else i["kind"]) == kind]
         if rows:
             out.append((kind, heading, hint, rows))
     return out

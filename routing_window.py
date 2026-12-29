@@ -414,6 +414,7 @@ def _list_view(groups, w, fix_of=None, ctl=None):
             name = _text(r["track"], NSMakeRect(nx, y + 3, tx - nx - 12, 18),
                          size=13, weight=NSFontWeightMedium)
             name.setAutoresizingMask_(NSViewWidthSizable)
+            name.setToolTip_(r.get("unsure") or "")
             doc.addSubview_(name)
             # plain text: Cubase's output buses have no colour of their own
             now = _text(target(r), NSMakeRect(tx, y + 4, TARGET_W, 17), size=12, color=secondary)
@@ -453,13 +454,13 @@ def _list_view(groups, w, fix_of=None, ctl=None):
             menu.setAutoresizingMask_(NSViewMinXMargin)
             doc.addSubview_(menu)
             ctl.tops.append(y)
-            ctl.items.append({"fix": f, "box": box, "menu": menu, "name": name, "sugg": sugg})
+            ctl.items.append({"fix": f, "tick": bool(f["target"]) and not r.get("unsure"), "box": box, "menu": menu, "name": name, "sugg": sugg})
     if fixing:
         if first_of_heading is not None and len(ctl.items) > first_of_heading[1]:
             ctl.heads.append(first_of_heading[0])
             ctl.sections.append((first_of_heading[1], len(ctl.items)))
         ctl.picker = Picker(len(ctl.items))
-        ctl.picker.on = [bool(it["fix"]["target"]) for it in ctl.items]   # suggested: ticked
+        ctl.picker.on = [it["tick"] for it in ctl.items]      # suggested, and sure to matter: ticked
     return doc
 
 

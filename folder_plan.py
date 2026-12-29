@@ -53,6 +53,17 @@ def _hidden(b: bytes, at: int, limit: int) -> bool:
     return k >= 0 and int.from_bytes(b[k + 6:k + 14], "big") == 1
 
 
+def _concealed(b: bytes, at: int, limit: int) -> bool:
+    """Whether the track is hidden, wherever the flag sits before its mixer channel (`limit`):
+    _hidden looks only right after the name, which misses most hidden tracks."""
+    k = b.find(HIDDEN, at, limit)
+    while k >= 0:
+        if int.from_bytes(b[k + 6:k + 14], "big") == 1:
+            return True
+        k = b.find(HIDDEN, k + 1, limit)
+    return False
+
+
 DISABLED = b"noit\x00\x01"     # a track attribute, = 1 when the track is disabled, 0 or absent when not
 
 
@@ -97,10 +108,11 @@ def _events(b: bytes, at: int, end: int) -> int | None:
 
 def read(b: bytes) -> dict:
     """{"folders": [{"path", "at"}], "tracks": [{"name", "path", "at", "group", "hidden", "data",
-    "disabled"}]},
+    "disabled", "concealed"}]},
     both in track-list order. path = folder names outermost first; group = the numbered group the
     track's output ends in, or None; data = it holds MIDI parts or audio regions, in any of its
-    versions (muted ones count; also True when the file can't be read there)."""
+    versions (muted ones count; also True when the file can't be read there); concealed = hidden,
+    read more thoroughly than "hidden", which Sort goes by."""
     folders = sorted(_objects(b, FOLDER_REF))
     name_end: dict[int, int] = {}
     rows = sorted(_objects(b, ROW_REF, name_end))
@@ -140,6 +152,7 @@ def read(b: bytes) -> dict:
                 t["stereo"] = True
         t["group"] = g
         t["disabled"] = _disabled(b, t["end"], nxt)
+        t["concealed"] = _concealed(b, name_end[t["at"]], between(marks, t["last"], nxt) or nxt)
         del t["last"], t["end"]
     return {"folders": [{"path": path(s) + (n,), "at": s, "end": e} for s, e, n in folders],
             "tracks": tracks}
