@@ -25,6 +25,8 @@ ACTIONS = {                      # action → (menu title, default shortcut)
     "sound": ("Find a sound", "ctrl+alt+shift+f"),
     "routing": ("Check routing", "ctrl+alt+shift+k"),
     "fix": ("Fix outputs", ""),    # off: MetaGrid runs it through Keyboard Maestro (/fix)
+    "export": ("Show last export", "ctrl+alt+shift+e"),
+    "qc": ("Check last export in QC", "ctrl+alt+shift+q"),
     "palette": ("Show or hide the palette", "ctrl+alt+shift+p"),
 }
 

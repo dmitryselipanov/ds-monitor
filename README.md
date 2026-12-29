@@ -48,6 +48,20 @@ listed was enabled at that export. If the project was saved after the export, th
 window says so in orange: export again for an up-to-date list. Command line:
 `python3 tracks_with_data.py "/path/to/cue.cpr"`.
 
+## Show Last Export
+
+⌃⌥⇧E, menu bar → **Show Last Export**, or MetaGrid (`/export`): Finder opens the folder of the
+newest audio exported from Cubase, with the file selected, so after a stem export it is that cue's
+`Mix/Prep` folder in Dropbox. It looks only where exports go (`last_export.py`): each running
+project's `Mix/Prep`, `Rec Prep` and `Orchestration/Prep` in Dropbox, and the `Mixdown`, `Stems`
+and `Bounces` folders in PROJECTS. A project's `Audio` folder is never searched, so recordings and
+audio regions can't be taken for an export; neither can the mixer's files in `Mix/Deliveries`.
+
+**Check Last Export in QC.** ⌃⌥⇧Q, the menu, or MetaGrid (`/qc`) opens the newest stem export's
+`Mix/Prep` folder straight in DS QC (2.0.6 or later): the `00_2MIX` as the reference, the newest
+version of everything else as stems. Pressed during an export, QC waits until Cubase has finished.
+Mixes in `Mixdown` folders don't count here: they have no stems to check.
+
 ## Find a Sound (which cues play it)
 
 ⌃⌥⇧F, menu bar → **Find a Sound…**, or MetaGrid (`/sound`): a small window opens over Cubase with
@@ -685,7 +699,7 @@ shortcut, or MetaGrid (`palette_window.py`).
 **Keyboard shortcuts.** Global, so they work while Cubase is in front, and DS Monitor takes
 them before Cubase sees them. Defaults, chosen clear of Dmitry's Cubase key commands and
 Keyboard Maestro hot keys (2026-12-01): ⌃⌥⇧S Sort into Folders, ⌃⌥⇧T Tracks with Data,
-⌃⌥⇧F Find a Sound (2026-12-22),
+⌃⌥⇧F Find a Sound (2026-12-22), ⌃⌥⇧E Show Last Export and ⌃⌥⇧Q Check Last Export in QC (2026-12-29),
 ⌃⌥⇧K Check Routing, ⌃⌥⇧P palette; Fix Outputs has none (MetaGrid runs it through Keyboard
 Maestro; one can be set). Settings › Keyboard Shortcuts… changes them (Change, then
 press the keys; Off; Use defaults). A shortcut that Cubase (`Key Commands.xml`) or Keyboard
@@ -693,7 +707,7 @@ Maestro already uses is named in orange. Stored as `"shortcuts"` in
 `~/.ds-monitor-config.json` (`shortcuts.py`, `settings_window.py`).
 
 **MetaGrid, Keyboard Maestro, Terminal.** DS Monitor listens on 127.0.0.1:47291, on this
-Mac only, for `POST /sort`, `/rescan`, `/data`, `/sound`, `/routing`, `/fix` and `/palette` (`trigger.py`).
+Mac only, for `POST /sort`, `/rescan`, `/data`, `/sound`, `/routing`, `/fix`, `/export`, `/qc` and `/palette` (`trigger.py`).
 MetaGrid can't run AppleScript or shell commands, so a MetaGrid button triggers a Keyboard
 Maestro macro (no hot key) whose Execute Shell Script action is
 
@@ -704,4 +718,4 @@ button pressed twice does both. `/fix` does the same for routing: it runs Check 
 window shows what would change), and with that window open and rows ticked, presses its
 Fix Outputs. `Keyboard Maestro/DS Monitor - Fix Outputs.kmmacros` is that macro, ready
 to import (double-click; no trigger, MetaGrid runs it). To save first, put a ⌘S keystroke to Cubase and a short
-pause before it. Requests from web pages (with an Origin header) are refused.
+pause before it. `DS Monitor - Show Last Export.kmmacros` there is the one for `/export`, `DS Monitor - Check Last Export in QC.kmmacros` for `/qc`. Requests from web pages (with an Origin header) are refused.
