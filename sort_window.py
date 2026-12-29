@@ -279,7 +279,10 @@ class _SortController(NSObject):
     @objc.python_method
     def _rescan(self, recheck=False):
         import folder_plan
-        cpr = self.cpr
+        cpr = open_cpr(self.cpr)
+        if cpr != self.cpr:
+            log(f"[sort] {cpr.stem} is open now, not {self.cpr.stem}")
+            recheck = True                 # the Routing tab follows it too
         try:
             moves = folder_plan.plan_for(cpr)
         except Exception as e:
@@ -293,6 +296,17 @@ class _SortController(NSObject):
             again = organise_window._state.get("recheck")
             if again:                      # the Routing tab follows the new save too
                 callAfter(again)
+
+
+def open_cpr(shown: Path) -> Path:
+    """The saved project to rescan: the one open in Cubase, else the one shown."""
+    try:
+        import folder_sort
+        name = folder_sort.open_project_name()
+        return (folder_sort.find_cpr(name, shown) if name else None) or shown
+    except Exception as e:
+        log(f"[sort] couldn't ask Cubase which project is open: {e}")
+        return shown
 
 
 SAVE_WAIT = 10.0

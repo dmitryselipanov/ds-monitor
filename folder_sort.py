@@ -50,6 +50,16 @@ def open_project_name() -> str | None:
     return name.rsplit(" - ", 1)[1] if " - " in name else None
 
 
+def open_projects() -> set[str]:
+    """The names of all projects open in Cubase, also minimised or on another Space."""
+    names = set()
+    for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionAll, Quartz.kCGNullWindowID) or []:
+        name = str(w.get("kCGWindowName", ""))
+        if find_window([w]) is not None and " - " in name:
+            names.add(name.rsplit(" - ", 1)[1])
+    return names
+
+
 def find_cpr(name: str, hint=None):
     """The saved .cpr of the open project: hint (DS Monitor's last saved project) if its name
     matches, else Spotlight's newest file of that name (Cubase's numbered backups skipped)."""
@@ -671,7 +681,7 @@ def run(cpr, only_one=False, note=lambda text: None, moves=None) -> dict:
     from pathlib import Path
     cpr = Path(cpr)
     project = folder_plan.read(cpr.read_bytes())
-    moves = moves if moves is not None else folder_plan.plan(project)
+    moves = moves if moves is not None else folder_plan.plan_for(cpr)
     try:
         ui = ProjectWindow(cpr.stem, {f["path"][-1] for f in project["folders"]},
                            {t["name"] for t in project["tracks"]})

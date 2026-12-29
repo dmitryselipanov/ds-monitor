@@ -17,6 +17,7 @@ WIDTH = 640
 MIN_W = 600
 SEG_W = 220
 FRAME_NAME = "DSRoutingAndSort"     # the remembered window position (tests leave it alone)
+keep_focus = False              # front() leaves the keyboard with Cubase (a cue just opened)
 log = lambda msg: None          # monitor.py sets this to its log()
 
 # the panel, its background, the tab switch, each tab's view and how tall it wants to be,
@@ -170,7 +171,9 @@ def select(tab: str):
 
 def front():
     panel = _state["panel"]
-    if panel is not None:
+    if panel is not None and keep_focus:
+        panel.orderFrontRegardless()
+    elif panel is not None:
         NSApp.activateIgnoringOtherApps_(True)
         panel.makeKeyAndOrderFront_(None)
 

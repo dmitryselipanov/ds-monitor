@@ -129,6 +129,39 @@ becomes **Save & Rescan**: Cubase's own File › Save over the DS Commands remot
 keystroke), then the saved file is read again and the routing checked again. If Cubase
 doesn't save (the remote predates CC 6), it says so: save by hand, then Rescan.
 
+## Quiet routing check on every save (2026-12-25)
+
+Cubase sometimes drops a track's output to Stereo Out by itself. After every save of a cue
+(Cmd+S; backups and Auto Saves don't count) DS Monitor checks its routing, from the `.cpr` alone,
+and keeps the result. **Nothing is shown while writing**: no window, notification, icon change or
+Recent line. When you turn to delivery, menu bar › **Routing by Cue** lists the film's cues
+("2m17 …: 1 to fix, 2 to check"). Choosing the cue open in Cubase opens the usual Routing tab with
+**Fix Outputs**; another cue shows its list only, since fixing works on the open project. A cue
+saved since its last check is checked again first.
+
+**When you open a cue** with something routed wrong, its list comes up by itself, in front of Cubase
+but without taking the keyboard. A cue with nothing certain to fix shows nothing. **Don't Warn
+Again** in that window keeps the listed ones from coming up on opening (Check Routing still lists
+them; kept in `~/.ds-monitor-routing-ok.json`). It reads the project as last saved.
+
+**Wrong stem** (2026-12-29, `stem_check.py`). 2m20 had two string tracks going to synth percussion
+delays, 3m39 the whole string group to Stereo Out. What a track is comes from the template (a track
+of that name), else the words in its name, else the film's other cues, else its folder; when its
+output is another family's, it's listed, and Fix Outputs suggests a section of its own family. An
+acoustic instrument in the synth pads, arps, leads or FX is only asked about ("Check these"), and
+only certain slips that put a track in the wrong stem or in none bring up the window on opening.
+Group channels are compared with the template's own outputs and are fixed by hand.
+
+**Check these.** Doubles `(D)`, raw takes (`Audio 01`, names with a date) and hidden tracks are
+listed last and not ticked, in Check Routing too: they may be leftovers. Nothing is left out. A
+track's mute button can't be read from the `.cpr` yet, so a muted track is listed like any other.
+
+It only reads the project: once per save, 10 seconds after the last write, in a process of its own
+that macOS runs as background work (`taskpolicy -b`). The log has what each check cost
+(`grep "\[quiet\]" ~/Library/Logs/ds-monitor.log`: seconds, processor time, memory). Results are in
+`~/Library/Caches/ds-monitor/quiet-routing/`. Off: Settings › **Check Routing Quietly on Save**
+(`"quiet_routing": false`). Code: `routing_check.py`, which Check Routing uses as well.
+
 ## Sort into Folders (after importing tracks)
 
 **In use | Everything** (2026-12-23), on both tabs: they open on the tracks in use, enabled and
@@ -158,7 +191,9 @@ move turn orange (hover for why). **Rescan** rebuilds the list from the saved fi
 Where a track goes comes from its output (`folder_plan.py`): every group channel of the
 template sits inside its folder, so `12m_SYNTH PADS HIGH DRY` means SYNTHETICS & DESIGN ›
 SYNTH PAD & LEAD, `06a_PIANO DRY` means HARP & PIANO › PIANO. A family bus
-(`13_BAND ALL`) goes to that family's folder (BAND). If the template has a track of the
+(`13_BAND ALL`) goes to that family's folder (BAND). A cue that keeps the channels of many
+families in one folder (2m16, 2m17: GROUPS/FX/STEMS › Group › FX Channels) uses the template's
+section folders instead. If the template has a track of the
 same name in exactly one subfolder of that folder, it goes there. Tracks to Stereo Out, to
 nothing, or to a family with no folder (`14_ETHNIC ALL`) stay. Tracks already inside a
 folder are listed too when their output belongs to another top folder (family) and the
@@ -525,7 +560,9 @@ channel instead of a section group, and music tracks with no group. They show as
 notification, in the log, and in DS Scoring's import dialog.
 
 To check *before* exporting, save in Cubase (Cmd+S) and choose **Check Routing** in the
-DS Monitor menu. It compares the saved project with the template (default
+DS Monitor menu. It checks the project open in Cubase (the last saved one only when none is
+open), and reads it again if a save lands meanwhile; Rescan follows the open project too, and Fix
+Outputs refuses to run in another cue. It compares the saved project with the template (default
 `~/Library/Preferences/Cubase 15/Project Templates/Orchestral_v16 Colors.cpr`, or
 `"routing_template"` in `~/.ds-monitor-config.json`) and reports slips only in tracks added
 or re-routed since the template, including tracks now going straight to Stereo Out. It opens on
@@ -620,6 +657,7 @@ python monitor.py
 - `orchestration_knowledge.md` — system prompt (edit to refine AI behaviour)
 - `cubasetools/` — CPR binary parser (from github.com/schwifty00/CubaseTools)
 - `folder_plan.py`, `track_list.py`, `folder_sort.py`, `sort_window.py` — Sort into Folders
+- `routing_check.py` — the routing check of a saved cue, and the quiet one after each save
 - `organise_window.py` — the Routing and Sort panel (`routing_window.py`, `sort_window.py` fill its tabs)
 - `cubase_commands.py`, `ple_binary.py` — Cubase commands over MIDI (Generic Remote + PLE presets)
 - `activity.py`, `palette_window.py`, `shortcuts.py`, `settings_window.py`, `trigger.py` — menu activity, palette, shortcuts, MetaGrid trigger

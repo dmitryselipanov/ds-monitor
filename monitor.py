@@ -493,6 +493,22 @@ def newest_project() -> Path | None:
     return best
 
 
+def project_to_check() -> tuple[Path | None, str]:
+    """(the saved .cpr of the project open in Cubase, "" or why there is none). Never another
+    cue while one is open: 2m20 was still being saved, so the last saved one was 1m04, and its
+    result was shown as if it were 2m20's. Without a project window: the last one saved."""
+    try:
+        import folder_sort
+        name = folder_sort.open_project_name()
+        if name:
+            cpr = folder_sort.find_cpr(name, _last_saved_cpr)
+            return cpr, "" if cpr else f"Couldn't find {name}.cpr. Save it first."
+    except Exception as e:
+        log(f"[routing] couldn't ask Cubase which project is open: {e}")
+    cpr = newest_project()
+    return cpr, "" if cpr else "No saved Cubase project found in the watched folders."
+
+
 _NO_CPR_DIRS = {"audio", "edits", "images", "mixdown", "video exports", "auto saves", "freeze",
                 "track pictures", "fades", "presets", "stems", "bounces", "video", "renders"}
 
@@ -575,11 +591,9 @@ def _report_cue_event(path: Path, project, cue: str, event: str):
 
 def report_cue_saved(path: Path):
     """Tell DS Scoring a cue's project was saved (Spotting → Writing). Returns the Worker's answer, or None."""
-    if re.search(r"-\d{2}$", path.stem) or any(p.lower() in _NO_CPR_DIRS for p in path.parts[:-1]):
+    if not is_cue_project(path):
         return None
     cue = cue_number_for_cpr(path)
-    if not cue:
-        return None
     project = resolve_project(path)
     if not project or not project.get("id"):
         return None
@@ -618,19 +632,30 @@ def _same_file(a, b) -> bool:
         return False
 
 
-def check_routing_now():
-    """Menu item: compare the last saved project's routing with the template and report slips in
-    tracks added or re-routed since. Save in Cubase (Cmd+S) first: it reads the file on disk.
+def _saved_at(path: Path):
+    try:
+        st = path.stat()
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def check_routing_now(project: Path | None = None, tries=3):
+    """Menu item: compare a project's routing, as saved (the one open in Cubase, unless given),
+    with the template and report slips: tracks added or re-routed since, and anything that ends up
+    in the wrong stem. Save in Cubase (Cmd+S) first: it reads the file on disk. A save that lands
+    while it reads is read again (`tries` times in all).
     The result opens in its own window (and as a notification, when macOS allows them)."""
-    from cpr_routing import routing_records, template_records, project_issues, describe, short
-    import folder_plan
+    from cpr_routing import describe
+    import routing_check
     t0 = time.time()
     _routing("checking")
-    project = newest_project()
-    t_find = time.time() - t0
+    given, why = project, ""
+    if project is None:
+        project, why = project_to_check()
     if not project:
-        _routing("error", lines=["No saved Cubase project found in the watched folders."])
-        notify("DS Monitor", "Check Routing", "No saved Cubase project found in the watched folders.")
+        _routing("error", lines=[why])
+        notify("DS Monitor", "Check Routing", why)
         return
     _routing("checking", project.stem)
     template = routing_template()
@@ -640,49 +665,99 @@ def check_routing_now():
         notify("DS Monitor", "Check Routing", 'Template not found. Set "routing_template" in ~/.ds-monitor-config.json.')
         return
     log(f"[routing] checking {project} against {template.name}")
+    saved = _saved_at(project)
     try:
-        t1 = time.time(); tmpl = template_records(template); t_tmpl = time.time() - t1
-        t1 = time.time(); data = project.read_bytes(); t_read = time.time() - t1
-        t1 = time.time(); proj = routing_records(data); t_parse = time.time() - t1
-        every = project_issues(proj, tmpl)
-        # by default only tracks in use (enabled, with MIDI or audio), as the saved project has them
-        issues = project_issues(folder_plan.used_records(folder_plan.read(data)["tracks"], proj), tmpl)
-        names = {i["track"] for i in issues}
-        skipped = [i["track"] for i in every if i["track"] not in names]
-        log(f"[routing] not in use, only under Everything: {', '.join(skipped) or 'none'}")
+        r = routing_check.run(project, template)
     except Exception as e:
+        if tries > 1 and _saved_at(project) != saved:
+            return check_routing_now(given, tries - 1)        # read halfway through a save
         log(f"[routing] check failed: {e}")
         _routing("error", project.stem, [f"Couldn't read the project's routing: {e}"[:120]])
         notify("DS Monitor", f"Check Routing: {project.stem}", "Couldn't read the project's routing.")
         return
+    if tries > 1 and _saved_at(project) != saved:
+        log(f"[routing] {project.stem} was saved meanwhile: checking the new save")
+        return check_routing_now(given, tries - 1)
+    issues = r["issues"]
+    names = {i["track"] for i in issues}
+    skipped = [i["track"] for i in r["every"] if i["track"] not in names]
+    log(f"[routing] not in use, only under Everything: {', '.join(skipped) or 'none'}")
     secs = time.time() - t0
-    log(f"[routing] {project.stem}: {len(proj)} tracks, {len(issues)} issue(s) in {secs:.1f}s "
-        f"(find {t_find:.1f}s, template {t_tmpl:.1f}s, read {len(data) / 1e6:.0f} MB {t_read:.1f}s, parse {t_parse:.1f}s)")
+    log(f"[routing] {project.stem}: {r['tracks']} tracks, {len(issues)} issue(s) in {secs:.1f}s "
+        f"(template {r['secs']['template']:.1f}s, project {r['secs']['project']:.1f}s)")
     for i in issues:
         log(f"[routing] {project.stem}: {describe(i)}")
     log(f"[routing] {project.stem}: " + (f"{len(issues)} routing issue{'s' if len(issues) != 1 else ''}"
                                          if issues else "routing OK"))
-    routing_state["issues"] = issues
-    routing_state["cpr"] = project
-    try:                                   # what each fixable track's output should become
-        from cpr_routing import group_names
-        from routing_fix import cue_history, fixes_for
-        history = cue_history(project)            # where these names go in the film's other cues
-        groups = list(group_names(data).values())
-        routing_state["fixes"] = fixes_for(issues, tmpl, groups, history)
-        routing_state["every"] = (every, fixes_for(every, tmpl, groups, history))
-    except Exception as e:
-        log(f"[routing] suggestions failed: {e}")
-        routing_state["fixes"] = None
-        routing_state["every"] = (every, None)
-    routing_state["note"] = ""
-    # last: the panel opens as soon as the status changes
-    _routing("issues" if issues else "ok", project.stem, [short(i) for i in issues], secs)
+    if r["error"]:
+        log(f"[routing] suggestions failed: {r['error']}")
+    keep_routing_result(project, r, secs)
     if issues:
         names = ", ".join(i["track"] for i in issues[:4]) + (" …" if len(issues) > 4 else "")
         notify("DS Monitor", f"{project.stem}: {len(issues)} routing issue{'s' if len(issues) != 1 else ''}", names)
     else:
         notify("DS Monitor", f"{project.stem}: routing OK", "No issues in tracks added or changed since the template.")
+
+
+def keep_routing_result(project: Path, r: dict, secs: float = 0.0):
+    """A routing_check result as what the Routing tab shows."""
+    from cpr_routing import short
+    routing_state.update(issues=r["issues"], cpr=project, fixes=r["fixes"],
+                         every=(r["every"], r["every_fixes"]), note="")
+    # last: the panel opens as soon as the status changes
+    _routing("issues" if r["issues"] else "ok", project.stem, [short(i) for i in r["issues"]], secs)
+
+
+# ── Quiet routing check: after every save of a cue, nothing shown (routing_check.py) ──
+def quiet_routing_on() -> bool:
+    """Settings › Check Routing Quietly on Save ("quiet_routing" in the config; on by default)."""
+    try:
+        return bool(json.loads(DS_CONFIG_PATH.read_text()).get("quiet_routing", True))
+    except Exception:
+        return True
+
+
+def set_quiet_routing(on: bool):
+    try:
+        data = json.loads(DS_CONFIG_PATH.read_text())
+    except FileNotFoundError:
+        data = {}
+    data["quiet_routing"] = on
+    tmp = DS_CONFIG_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    tmp.replace(DS_CONFIG_PATH)
+
+
+try:
+    from routing_check import QuietRouting
+    quiet_routing = QuietRouting(log, routing_template, quiet_routing_on)
+except Exception as _e:
+    quiet_routing = None
+    print(f"[quiet] {_e}")
+
+
+def cue_opened(name: str, show) -> bool:
+    """A project was opened in Cubase: check it as saved and call show(cpr, result) when something
+    in it is routed wrong. False: it's being saved, ask again."""
+    import folder_plan
+    import folder_sort
+    import routing_check
+    cpr = folder_sort.find_cpr(name, _last_saved_cpr)
+    if not cpr or not is_cue_project(cpr):
+        return True
+    r = quiet_routing.check(cpr)
+    if r is None:
+        return False
+    if routing_check.warns(r):
+        folder_plan.prepare(cpr)             # the Sort tab's plan, off the main thread
+        show(cpr, r)
+    return True
+
+
+def is_cue_project(path: Path) -> bool:
+    """A cue's own .cpr: not a numbered backup or an autosave, and it has a cue number."""
+    return not (re.search(r"-\d{2}$", path.stem) or any(p.lower() in _NO_CPR_DIRS for p in path.parts[:-1])) \
+        and cue_number_for_cpr(path) is not None
 
 
 def report_routing_issues(xml_path: Path, issues: list):
@@ -1713,6 +1788,8 @@ def watch_loop():
                     remember_saved_project(path)
                     if path not in seen or seen[path] != mtime:
                         threading.Thread(target=report_cue_saved, args=(path,), daemon=True).start()
+                        if quiet_routing and is_cue_project(path):
+                            quiet_routing.saved(path)
                         if path in seen:
                             threading.Thread(target=run_analysis, args=(path,), daemon=True).start()
                         seen[path] = mtime
@@ -1764,6 +1841,9 @@ def watch_loop():
     threading.Thread(target=CueColors(ALL_WATCH_DIRS_LOCAL, log, fetch=stages).run_forever, daemon=True, name="colors").start()
     # Its own thread: listing Dropbox can be slow.
     threading.Thread(target=DropboxColors(log, fetch=stages, on_moved=moved_to_mixing).run_forever, daemon=True, name="dropbox-colors").start()
+    # A cue saved → its routing checked, silently (routing_check.py).
+    if quiet_routing:
+        threading.Thread(target=quiet_routing.run_forever, daemon=True, name="quiet-routing").start()
     # Track presets saved in Cubase → tag and file prompt (preset_watch.py, preset_window.py).
     threading.Thread(target=start_preset_watcher, daemon=True, name="presets").start()
     try:
@@ -1807,6 +1887,7 @@ class DSMonitorApp(rumps.App):
         super().__init__("♩", quit_button=None)
         self.ai_item = rumps.MenuItem("AI analysis", callback=self.toggle_ai)
         self.routing_item = rumps.MenuItem("Check Routing", callback=self.check_routing)
+        self.quiet_item = rumps.MenuItem("Check Routing Quietly on Save", callback=self.toggle_quiet)
         self.data_item = rumps.MenuItem("Tracks with Data…", callback=self.tracks_with_data)
         self.sound_item = rumps.MenuItem("Find a Sound…", callback=self.find_sound)
         self.conform_item = rumps.MenuItem("Conform to New Cut…", callback=self.conform_to_new_cut)
@@ -1901,6 +1982,8 @@ class DSMonitorApp(rumps.App):
             trigger.serve(lambda a: callAfter(self.run_action, a), log)
         except Exception as e:
             log(f"[trigger] failed: {e}")
+        if quiet_routing:
+            threading.Thread(target=self.watch_open_cues, daemon=True, name="open-cues").start()
 
     def apply_shortcuts(self, mapping):
         if self._hotkeys is None:
@@ -1970,13 +2053,102 @@ class DSMonitorApp(rumps.App):
             info["last"] = f"{last[0]['text']} · {activity.ago(last[0]['t'])}"
         return info
 
-    def check_routing(self, _):
+    def check_routing(self, _, cpr=None):
+        """cpr: the project to check; without one, the last one saved."""
         if routing_state["status"] == "checking":
             return
+        routing_state["pinned"] = cpr          # Check Again stays with it
         _routing("checking")
         routing_state["alert"] = True          # show the result in a window when it's done
         self.update_menu()
-        threading.Thread(target=check_routing_now, daemon=True).start()
+        threading.Thread(target=check_routing_now, args=(cpr,), daemon=True).start()
+
+    # ── Routing by Cue: what the quiet checks found ──
+    def toggle_quiet(self, _):
+        on = not quiet_routing_on()
+        try:
+            set_quiet_routing(on)
+        except Exception as e:
+            rumps.alert("Check Routing Quietly on Save", f"Couldn't save the setting: {e}")
+            return
+        self.quiet_item.state = 1 if on else 0
+        log(f"[quiet] check on save {'on' if on else 'off'}")
+
+    def quiet_menu(self, open_name):
+        """The Routing by Cue submenu: each cue of the film checked so far."""
+        from routing_check import headline
+        menu = rumps.MenuItem("Routing by Cue")
+        cues = quiet_routing.cues() if quiet_routing else []
+        for r in cues:
+            cpr = Path(r["cpr"])
+            text = f"{'✓' if not r['issues'] else '•'} {cpr.stem}: {headline(r['issues'])}"
+            if cpr.stem == open_name:
+                text += " (open)"
+            if not quiet_routing.current(r):
+                text += " (before the last save)"
+            menu.add(rumps.MenuItem(text, callback=lambda _, p=cpr: self.show_quiet(p)))
+        if not cues:
+            menu.add(self._info("Nothing yet: save a cue in Cubase"))
+        return menu
+
+    def show_quiet(self, cpr):
+        """A cue's kept result in the Routing tab, at once; checked now if it was saved since."""
+        def work():
+            from PyObjCTools.AppHelper import callAfter
+            try:
+                r = quiet_routing.check(cpr, background=False)
+                why = "It's being saved right now. Try again in a moment."
+            except Exception as e:
+                r, why = None, f"Couldn't check it: {e}"
+            callAfter(self.quiet_ready, cpr, r, why)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def watch_open_cues(self):
+        """Opening a cue with routing mistakes brings up its list (routing_check.OpenCues)."""
+        import folder_sort
+        import routing_check
+        from PyObjCTools.AppHelper import callAfter
+        routing_check.OpenCues(
+            log, folder_sort.open_projects,
+            lambda name: cue_opened(name, lambda cpr, r: callAfter(self.warn_opened, cpr, r)),
+            enabled=quiet_routing_on).run_forever()
+
+    def warn_opened(self, cpr, r):
+        """Main thread: the usual panel, without taking the keyboard from Cubase."""
+        import folder_sort
+        import organise_window
+        if folder_sort.open_project_name() != cpr.stem:
+            return                                # already on to another cue
+        organise_window.keep_focus = True
+        try:
+            self.quiet_ready(cpr, r, "")
+        finally:
+            organise_window.keep_focus = False
+
+    def quiet_ready(self, cpr, r, why):
+        """Main thread. The cue open in Cubase gets the usual panel, with Fix Outputs and Sort;
+        any other only its list, since fixing works on the project that's open."""
+        try:
+            import folder_sort
+            import routing_window
+            import sort_window
+            if r is None:
+                rumps.alert(cpr.stem, why)
+                return
+            if (sort_window._open and sort_window._open[0][1].running) or \
+                    (routing_window._open and routing_window._open[0][1].running):
+                return                            # sorting or fixing: leave the panel alone
+            if folder_sort.open_project_name() == cpr.stem:
+                keep_routing_result(cpr, r)
+                routing_state["pinned"] = cpr
+                self.show_routing_result()
+            else:
+                routing_window.show(cpr.stem, r["issues"], "Open this cue in Cubase to fix these from here.",
+                                    every=(r["every"], None), log=log)
+        except Exception as e:
+            log(f"[quiet] panel failed: {e}")
+            rumps.alert("Routing by Cue", f"Couldn't open the list: {e}")
 
     def sort_folders(self, _):
         """Move the loose tracks below the folders of the open Cubase project into the folders
@@ -2120,6 +2292,7 @@ class DSMonitorApp(rumps.App):
                 # the same cue's Sort plan, from the same save
                 moves = None
                 import folder_plan
+                import routing_check
                 if cpr:
                     try:
                         moves = folder_plan.plan_for(cpr)
@@ -2129,9 +2302,11 @@ class DSMonitorApp(rumps.App):
                 to_sort = folder_plan.to_sort(moves or [])      # in use: what the Sort tab opens on
                 wrong = sum(1 for m in to_sort if m.get("src"))
                 routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
-                                    recheck=lambda: self.check_routing(None),
+                                    recheck=lambda: self.check_routing(None, r.get("pinned")),
                                     fixes=r.get("fixes"), log=log, select=False, wrong_folder=wrong,
-                                    every=r.get("every"))
+                                    every=r.get("every"),
+                                    accept=(lambda i=list(r.get("issues") or []): routing_check.accept(cpr, i))
+                                    if cpr and is_cue_project(cpr) else None)
                 if moves is not None:
                     sort_window.log = log
                     sort_window.show(cpr, moves, select=False)
@@ -2229,6 +2404,8 @@ class DSMonitorApp(rumps.App):
                                      (self.conform_item, "film", "conform"),
                                      (self.palette_item, "rectangle.on.rectangle", "palette")):
             items.append(self._decorate(item, symbol, keys.get(action)))
+            if action == "routing":
+                items.append(self._decorate(self.quiet_menu(info["project"]), "list.bullet"))
         items.append(None)
 
         # recent activity
@@ -2242,10 +2419,11 @@ class DSMonitorApp(rumps.App):
         # settings
         if self.settings_item is None:      # built once: an item can only be in one menu
             self.settings_item = rumps.MenuItem("Settings")
-            for it in (self.keys_item, self.auto_item, self.ai_item, self.log_item):
+            for it in (self.keys_item, self.auto_item, self.quiet_item, self.ai_item, self.log_item):
                 self.settings_item.add(it)
             self._decorate(self.settings_item, "gearshape")
         self.auto_item.state = 1 if self._auto else 0
+        self.quiet_item.state = 1 if quiet_routing_on() else 0
         self.ai_item.state = 1 if AI_ENABLED else 0
         items.append(self.settings_item)
         items.append(rumps.MenuItem("Quit DS//Monitor", callback=rumps.quit_application))
@@ -2257,7 +2435,8 @@ class DSMonitorApp(rumps.App):
             else:
                 self.menu.add(item)
         self._header = (info["project"], info["saved"], info["routing"], len(activity.recent(30)),
-                        tuple(sorted(keys.items())), palette_window.visible(), s)
+                        tuple(sorted(keys.items())), palette_window.visible(), s,
+                        quiet_routing.version if quiet_routing else 0)
 
     @rumps.timer(2)
     def refresh(self, _):
@@ -2269,7 +2448,8 @@ class DSMonitorApp(rumps.App):
         info = self.status_info()
         palette_window.refresh(info)
         now = (info["project"], info["saved"], info["routing"], len(activity.recent(30)),
-               tuple(sorted(shortcuts.load().items())), palette_window.visible(), state["status"])
+               tuple(sorted(shortcuts.load().items())), palette_window.visible(), state["status"],
+               quiet_routing.version if quiet_routing else 0)
         if now != self._header or state.get("checks") or routing_state["version"] != self._routing_version:
             self._last_status = state["status"]
             self._routing_version = routing_state["version"]

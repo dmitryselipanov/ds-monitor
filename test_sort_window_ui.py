@@ -85,13 +85,23 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(self.names(), [])
         self.assertFalse(self.ctl.button.isEnabled())
         self.assertIn(sw.UNSAVED, str(self.ctl.status.stringValue()))
-        with mock.patch("folder_plan.plan_for", return_value=MOVES):
+        with mock.patch("folder_plan.plan_for", return_value=MOVES), \
+                mock.patch("folder_sort.open_project_name", return_value=None):
             self.ctl._rescan()                         # the same save read again: not offered twice
         self.assertEqual(self.names(), [])
         self.assertIn("2 sorted since the last save", str(self.ctl.status.stringValue()))
         with mock.patch.object(Path, "stat", return_value=mock.Mock(st_mtime_ns=5, st_mtime=0)):
             sw.show(Path("4m43 Rescue V1.1.cpr"), MOVES)      # saved since: what the file says
         self.assertEqual(self.names(), ["Propheeet Pad Low", "Cello"])
+
+    def test_rescan_follows_the_project_open_in_cubase(self):
+        other = Path("2m20 Our Own Church.cpr")
+        with mock.patch("folder_sort.open_project_name", return_value=other.stem), \
+                mock.patch("folder_sort.find_cpr", return_value=other), \
+                mock.patch("folder_plan.plan_for", return_value=MOVES[:1]):
+            self.ctl._rescan()
+        self.assertEqual(self.ctl.cpr, other)
+        self.assertEqual(self.names(), ["Propheeet Pad Low"])
 
     def test_routing_switch(self):
         import routing_window as rw

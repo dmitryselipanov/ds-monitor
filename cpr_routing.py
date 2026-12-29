@@ -317,6 +317,10 @@ def check_project(project_cpr: Path, template_cpr: Path) -> list[dict]:
 
 def describe(issue: dict) -> str:
     g = issue["groups"]
+    if issue["kind"] == "stem":
+        return f'{issue["track"]}: goes to {g[0]}, the wrong stem.'
+    if issue["kind"] == "group":
+        return f'{issue["track"]}: this group channel goes to {issue["lost"]}; in the template it goes to {issue["belongs"][0]}.'
     if issue["kind"] == "same":
         return f'{issue["track"]}: tracks with this name go to different groups ({", ".join(g)}). Rename one or fix its output.'
     if issue["kind"] == "bus":
@@ -329,7 +333,7 @@ def describe(issue: dict) -> str:
 def enabled_tracks(project_cpr: Path) -> tuple[dict | None, Path | None]:
     """{name: how many tracks} enabled at the project's newest XML export (Cubase never
     exports disabled tracks), from the slim XMLs DS Monitor keeps next to the .cpr.
-    (None, None) when there is no export yet. The .cpr has no readable "disabled" flag."""
+    (None, None) when there is no export yet. (folder_plan.read has it from the .cpr itself.)"""
     import json
     from xml_slim import is_slim
     folder = Path(project_cpr).parent
@@ -366,6 +370,10 @@ def only_enabled(issues: list[dict], enabled: dict) -> tuple[list[dict], list[st
 def short(issue: dict) -> str:
     """One short line for the menu and the result window."""
     g = issue["groups"]
+    if issue["kind"] == "stem":
+        return f'{issue["track"]} → {g[0]} (wrong stem)'
+    if issue["kind"] == "group":
+        return f'{issue["track"]} → {issue["lost"]} (group channel)'
     if issue["kind"] == "same":
         return f'{issue["track"]}: same name, different groups ({", ".join(g)})'
     if issue["kind"] == "bus":
@@ -377,6 +385,10 @@ def short(issue: dict) -> str:
 
 # The result window's sections, most common slip first: heading, then what to do about it.
 KINDS = [
+    ("stem", "Wrong stem", "Goes to another family's stem, like strings into synth percussion. "
+             "Route each to its own section."),
+    ("group", "Group channels off course", "Everything in this group goes with it. Set its output "
+              "by hand, as in the template."),
     ("family", "Into a family bus", "Skips the section. Route each to its section's DRY group "
                "(band: 13a KIT … 13g VOX BGV)."),
     ("none", "No group", "Goes straight to Stereo Out. Route each to its section's DRY group."),
@@ -384,20 +396,24 @@ KINDS = [
     ("same", "Same name, different groups", "Tracks sharing a name output to different groups. "
              "Rename one or fix its output."),
 ]
+CHECK = ("check", "Check these", "Maybe on purpose or leftovers: hover a name for why. Tick the ones to fix.")
 
 
 def target(issue: dict) -> str:
     """Where the track goes now, for the window's right-hand column."""
     if issue["kind"] == "none":
         return "Stereo Out"
+    if issue["kind"] == "group":
+        return issue["lost"][:1].upper() + issue["lost"][1:]
     return " / ".join(issue["groups"])
 
 
 def grouped(issues: list[dict]) -> list[tuple[str, str, str, list[dict]]]:
-    """(kind, heading, hint, issues) for each kind present, in KINDS order."""
+    """(kind, heading, hint, issues) for each kind present, in KINDS order; the ones that may
+    not matter (routing_check.mark_unsure) come last, together."""
     out = []
-    for kind, heading, hint in KINDS:
-        rows = [i for i in issues if i["kind"] == kind]
+    for kind, heading, hint in KINDS + [CHECK]:
+        rows = [i for i in issues if (CHECK[0] if i.get("unsure") else i["kind"]) == kind]
         if rows:
             out.append((kind, heading, hint, rows))
     return out

@@ -2,7 +2,7 @@ import unittest
 
 import struct
 
-from folder_plan import DISABLED, _events, plan, read, summary, to_sort, used_folders, used_records
+from folder_plan import DISABLED, _events, plan, read, summary, section_folders, to_sort, used_folders, used_records
 
 FOLDERS = [("SYNTHETICS & DESIGN",), ("SYNTHETICS & DESIGN", "SYNTH BASS"),
            ("SYNTHETICS & DESIGN", "SYNTH PAD & LEAD"), ("STRINGS",), ("STRINGS", "SSS"),
@@ -168,6 +168,27 @@ class DataTests(unittest.TestCase):
         p = project([("Used", "12l_SYNTH PADS LOW DRY"), ("Used (D)", "12l_SYNTH PADS LOW DRY")])
         p["tracks"][-1]["disabled"] = True
         self.assertEqual([m["name"] for m in to_sort(plan(p))], ["Used"])
+
+    def test_channels_kept_in_one_shared_folder(self):
+        """2m16: every section's channels in GROUPS/FX/STEMS › Group › FX Channels, so Sort
+        planned every track there. The template says where the sections are instead."""
+        top, shared = ("SYNTHETICS/DESIGN",), ("GROUPS/FX/STEMS", "Group", "FX Channels")
+        pad, strings, brass = top + ("SYNTH PAD -- LEAD",), ("STRINGS",), ("BRASS",)
+        t = lambda n, path, group=None, at=5: {"name": n, "path": path, "at": at, "group": group,
+                                               "hidden": False}
+        p = {"folders": [{"path": f, "at": 1} for f in
+                         (top, pad, strings, brass, shared[:1], shared[:2], shared)],
+             "tracks": [t(n, shared) for n in ("02a_BR DRY", "03a_PERC DRY", "07j_STR DRY", "12m_PADS DRY",
+                                               "12s_SYNTH FX DRY")] + [
+                 t("Cello Legno 1", strings, "07j_STR DRY"), t("Gtr Amb 1", strings, "12m_PADS DRY", 6),
+                 t("Euphonium cello", strings, "02a_BR DRY", 7), t("Mid Pad 2", (), "12m_PADS DRY", 8),
+                 t("Noise Burst", (), "12s_SYNTH FX DRY", 9)]}
+        self.assertEqual(section_folders(p), {})
+        template = {"02a": brass, "07j": strings, "12m": ("SYNTHETICS & DESIGN", "SYNTH PAD & LEAD"),
+                    "12s": ("SYNTHETICS & DESIGN", "SYNTH FX")}          # SYNTH FX isn't in this cue
+        self.assertEqual({m["name"]: m["dest"] for m in plan(p, {}, template)}, {
+            "Gtr Amb 1": pad, "Euphonium cello": brass, "Mid Pad 2": pad, "Noise Burst": None})
+        self.assertEqual([m["dest"] for m in plan(p, {})], [None, None])     # no template: nothing moves
 
     def test_folders_in_use_leave_out_the_tracks_moving_away(self):
         p = project([])

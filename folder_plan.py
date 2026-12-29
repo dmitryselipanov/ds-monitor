@@ -27,6 +27,7 @@ import cpr_routing as cr
 FOLDER_REF = b"\x80\x00\x00\xe7"     # folder track header (Cubase 15 files)
 ROW_REF = b"\x80\x00\x00\xbf"        # track header: one per track version, carries the name
 SECTION = re.compile(r"^(\d\d)([a-z]?)_")
+SHARED = 4               # a folder with channels of this many families (01, 02 …) is shared storage
 NOT_MUSIC = re.compile(r"^(stereo|mono) (out|in)\b", re.I)
 
 
@@ -51,6 +52,17 @@ HIDDEN = b"dihT"     # "Thid" stored backwards, = 1 when the track is hidden (va
 def _hidden(b: bytes, at: int, limit: int) -> bool:
     k = b.find(HIDDEN, at, min(limit, at + 300))
     return k >= 0 and int.from_bytes(b[k + 6:k + 14], "big") == 1
+
+
+def _concealed(b: bytes, at: int, limit: int) -> bool:
+    """Whether the track is hidden, wherever the flag sits before its mixer channel (`limit`):
+    _hidden looks only right after the name, which misses most hidden tracks."""
+    k = b.find(HIDDEN, at, limit)
+    while k >= 0:
+        if int.from_bytes(b[k + 6:k + 14], "big") == 1:
+            return True
+        k = b.find(HIDDEN, k + 1, limit)
+    return False
 
 
 DISABLED = b"noit\x00\x01"     # a track attribute, = 1 when the track is disabled, 0 or absent when not
@@ -97,10 +109,11 @@ def _events(b: bytes, at: int, end: int) -> int | None:
 
 def read(b: bytes) -> dict:
     """{"folders": [{"path", "at"}], "tracks": [{"name", "path", "at", "group", "hidden", "data",
-    "disabled"}]},
+    "disabled", "concealed"}]},
     both in track-list order. path = folder names outermost first; group = the numbered group the
     track's output ends in, or None; data = it holds MIDI parts or audio regions, in any of its
-    versions (muted ones count; also True when the file can't be read there)."""
+    versions (muted ones count; also True when the file can't be read there); concealed = hidden,
+    read more thoroughly than "hidden", which Sort goes by."""
     folders = sorted(_objects(b, FOLDER_REF))
     name_end: dict[int, int] = {}
     rows = sorted(_objects(b, ROW_REF, name_end))
@@ -140,6 +153,7 @@ def read(b: bytes) -> dict:
                 t["stereo"] = True
         t["group"] = g
         t["disabled"] = _disabled(b, t["end"], nxt)
+        t["concealed"] = _concealed(b, name_end[t["at"]], between(marks, t["last"], nxt) or nxt)
         del t["last"], t["end"]
     return {"folders": [{"path": path(s) + (n,), "at": s, "end": e} for s, e, n in folders],
             "tracks": tracks}
@@ -155,13 +169,37 @@ def _common(paths):
 
 
 def section_folders(project: dict) -> dict[str, tuple]:
-    """{section code ("12m"): the folder holding most of its group channels}."""
+    """{section code ("12m"): the folder holding most of its group channels}. A folder that
+    keeps the channels of many families together says nothing about where tracks go, so it is
+    never one (2m16, 2m17: all 289 in GROUPS/FX/STEMS › Group › FX Channels)."""
     home: dict[str, Counter] = {}
+    families: dict[tuple, set] = {}
     for t in project["tracks"]:
         m = SECTION.match(t["name"])
         if m and t["path"]:
             home.setdefault(m.group(1) + m.group(2), Counter())[t["path"]] += 1
-    return {k: c.most_common(1)[0][0] for k, c in home.items()}
+            families.setdefault(t["path"], set()).add(m.group(1))
+    shared = {p for p, f in families.items() if len(f) >= SHARED}
+    out = {}
+    for k, c in home.items():
+        own = [p for p, _ in c.most_common() if p not in shared]
+        if own:
+            out[k] = own[0]
+    return out
+
+
+def _folder_key(path) -> tuple:
+    """A folder path without the punctuation the templates differ in (SYNTH PAD & LEAD, SYNTH
+    PAD -- LEAD)."""
+    return tuple(" ".join(re.findall(r"\w+", part.lower())) for part in path)
+
+
+def with_template(section: dict, template: dict, folders: list[dict]) -> dict[str, tuple]:
+    """`section` with the codes it lacks taken from the template's, where this project has
+    that folder."""
+    here = {_folder_key(f["path"]): f["path"] for f in folders}
+    borrowed = {k: here[_folder_key(p)] for k, p in template.items() if _folder_key(p) in here}
+    return {**borrowed, **section}
 
 
 def used_folders(project: dict, moves: list[dict] = ()) -> set[tuple]:
@@ -172,19 +210,20 @@ def used_folders(project: dict, moves: list[dict] = ()) -> set[tuple]:
             and not SECTION.match(t["name"])}
 
 
-def plan(project: dict, where: dict | None = None) -> list[dict]:
+def plan(project: dict, where: dict | None = None, sections: dict | None = None) -> list[dict]:
     """The loose tracks below the folders, in list order, each with "dest" (a folder path, or
     None to leave it), "why", "src" None, "data" (it holds MIDI or audio) and "disabled". With `where` (template_where: {name: the folders
     the template keeps it in}): also tracks inside a folder whose output belongs to another
     top folder (a new piano track made in PERC, sent to 06a_PIANO DRY), "src" = their folder.
-    A track where the template keeps one of that name is never one of them."""
+    A track where the template keeps one of that name is never one of them. sections: the
+    template's section_folders, for a project whose channels don't sit in the section folders."""
     folders, tracks = project["folders"], project["tracks"]
     if not folders:
         return []
     # every track outside the folders, wherever it sits: 1m09 keeps its Input/Output folder at
     # the very end, below the loose tracks. (Cue, Video, Dx … are left out by name.)
     after = min(f["at"] for f in folders)
-    section = section_folders(project)
+    section = with_template(section_folders(project), sections or {}, folders)
     family = {}
     for nn in {k[:2] for k in section}:
         paths = [p for k, p in section.items() if k[:2] == nn and len(k) == 3]
@@ -253,28 +292,30 @@ template_file = None     # () → the template's path (monitor.py sets it: routi
 WHERE_CACHE = cr.TEMPLATE_CACHE.with_name("template-folders.json")
 
 
-def template_where(template: Path) -> dict[str, list[list[str]]]:
-    """{track name: the folders (paths) the template keeps a track of that name in}, cached
-    until the template changes. The template is only read."""
+def template_where(template: Path) -> tuple[dict[str, list[list[str]]], dict[str, tuple]]:
+    """({track name: the folders (paths) the template keeps a track of that name in}, its
+    section_folders), cached until the template changes. The template is only read."""
     import json
     st = template.stat()
-    key = [1, str(template), st.st_size, st.st_mtime_ns]
+    key = [2, str(template), st.st_size, st.st_mtime_ns]
     try:
         cached = json.loads(WHERE_CACHE.read_text())
         if cached.get("key") == key:
-            return cached["where"]
+            return cached["where"], {k: tuple(p) for k, p in cached["sections"].items()}
     except Exception:
         pass
     out: dict[str, list] = {}
-    for t in read(template.read_bytes())["tracks"]:
+    project = read(template.read_bytes())
+    sections = section_folders(project)
+    for t in project["tracks"]:
         if t["path"] and list(t["path"]) not in out.setdefault(t["name"], []):
             out[t["name"]].append(list(t["path"]))
     try:
         WHERE_CACHE.parent.mkdir(parents=True, exist_ok=True)
-        WHERE_CACHE.write_text(json.dumps({"key": key, "where": out}))
+        WHERE_CACHE.write_text(json.dumps({"key": key, "where": out, "sections": sections}))
     except Exception:
         pass
-    return out
+    return out, sections
 
 
 def default_template() -> Path:
@@ -292,13 +333,13 @@ def default_template() -> Path:
 
 
 def _template():
-    """The template's folder layout (template_where), or None without the template."""
+    """The template's folder layout (template_where), or (None, {}) without the template."""
     try:
         t = template_file() if template_file else default_template()
-        return template_where(t) if t.exists() else None
+        return template_where(t) if t.exists() else (None, {})
     except Exception as e:
         print(f"[sort] template: {e}")
-        return None                      # no template: loose tracks only
+        return None, {}                  # no template: loose tracks only
 
 
 def in_use(t: dict) -> bool:
@@ -318,20 +359,23 @@ def to_sort(moves: list[dict], everything=False) -> list[dict]:
 
 def used_records(tracks: list[dict], records: dict[str, list]) -> dict[str, list]:
     """The project's routing (cpr_routing.routing_records) with only the tracks in use: names
-    with none are left out, and where only some copies of a name are, only their outputs count
-    (a disabled Cello (D) going elsewhere doesn't make the used one a slip)."""
+    with none are left out, and the outputs are the used tracks' own, read at their rows: a mixer
+    channel can carry another track's old name (1m10: PRIM Vln Sus was also the channel of the
+    disabled PRIM Vln Sus (D)), or its own in other capitals (2m25: Prim Clarinet). records' outputs only stand in where a row's can't be read."""
     copies: dict[str, list] = {}
     for t in tracks:
-        copies.setdefault(t["name"].strip(), []).append(t)
+        copies.setdefault(t["name"].strip().lower(), []).append(t)
     out = {}
     for name, outs in records.items():
-        every = copies.get(name.strip(), [])
+        every = copies.get(name.strip().lower(), [])
         used = [t for t in every if in_use(t)]
         if every and not used:
             continue
-        if len(used) < len(every):
-            mine = [t["group"] for t in used if t["group"] or t.get("stereo")]
-            outs = list(dict.fromkeys(mine)) or outs
+        if name != name.strip() and name.strip() in records:
+            continue                       # "Sax " and "Sax": one track
+        mine = [t["group"] for t in used if t["group"] or t.get("stereo")]
+        if mine and (len(mine) == len(used) or len(used) < len(every)):
+            outs = list(dict.fromkeys(mine))
         out[name] = outs
     return out
 
@@ -347,10 +391,10 @@ def summary(moves: list[dict]) -> str:
 def plan_for(cpr: Path) -> list[dict]:
     """The plan for a saved project; instant if prepare() already did it for this save."""
     cpr = Path(cpr)
-    where = _template()
+    where, sections = _template()
     key = (str(cpr), cpr.stat().st_mtime_ns, where is not None)
     if key not in _ready:
-        moves = plan(read(cpr.read_bytes()), where)
+        moves = plan(read(cpr.read_bytes()), where, sections)
         if where is None:
             print(f"[sort] {cpr.name}: template not found, tracks in the wrong folder not looked for")
         _ready.clear()                   # keep only the latest
@@ -396,7 +440,7 @@ if __name__ == "__main__":
     print(describe(moves))
     if "--why" in sys.argv:              # what the template says about each listed track
         t = template_file() if template_file else default_template()
-        where = _template()
+        where, _ = _template()
         print(f"\ntemplate: {t} ({'found' if t.exists() else 'NOT FOUND'}), {len(where or {})} names")
         for m in moves:
             if m.get("src"):
