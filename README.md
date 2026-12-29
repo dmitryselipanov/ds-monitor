@@ -562,8 +562,15 @@ after the last save of a cue on that list, `conform_check.py` compares them in t
 - When only the list differs, the text says so: a time set by eye stands.
 - What can't be read for certain (two different timecodes in marker names, for example) is left out.
 
-It needs the Worker to send `new_in` and `old_in` with `/monitor-conform`; until then it says nothing.
-By hand: `python3 conform_check.py cue.cpr 02:00:19:04 [old in]`. Tests: `test_conform_check.py`.
+**After a stem export** in Mix/Prep has finished (the same moment as the export notice), the start
+stamped in every WAV is compared with the file names, the project as last saved and the list. This is
+the last look before the stems are used, so it also speaks up when the notice after the save was
+missed, and it compares stamps and names for cues that aren't on a list. Only headers are read, and
+never of an online-only file. A single WAV that differs from the others is named.
+
+It needs the Worker to send `new_in` and `old_in` with `/monitor-conform`; until then only
+stamps and names are compared. By hand: `python3 conform_check.py cue.cpr 02:00:19:04 [old in]`, or
+with a cue's Mix/Prep folder instead of the project. Tests: `test_conform_check.py`.
 
 ## Cubase XML exports: slimmed automatically
 

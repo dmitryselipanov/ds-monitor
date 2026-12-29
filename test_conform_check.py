@@ -104,7 +104,7 @@ class CompareTests(Base):
         self.assertIsNone(cc.read_times(self.cpr, "2m23")["marker"])
 
 
-class SaveTests(Base):
+class Checker(Base):
     def setUp(self):
         super().setUp()
         self.notes, self.logs = [], []
@@ -117,6 +117,8 @@ class SaveTests(Base):
                             lambda p: ("2m23", None), lambda p: {"id": "p1"},
                             state_path=self.dir / "told.json", **kw)
 
+
+class SaveTests(Checker):
     def save(self, *args):
         self.cpr.write_bytes(project(*args))
         return self.checker.check(self.cpr)
@@ -163,6 +165,65 @@ class SaveTests(Base):
         self.checker._due(self.cpr)
         self.assertEqual(self.notes, [])
         self.assertIn("no answer", self.logs[0])
+
+
+def wav(tc, off=0, bext=True):
+    fmt = struct.pack("<HHIIHH", 1, 1, 48000, 144000, 3, 24)
+    body = b"WAVEfmt " + struct.pack("<I", 16) + fmt
+    if bext:
+        body += b"bext" + struct.pack("<I", 602) + b"\x00" * 338 + struct.pack("<Q", f(tc) * 2002 + off) + b"\x00" * 256
+    body += b"data" + struct.pack("<I", 6) + b"\x01" * 6
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+class ExportTests(Checker):
+    def setUp(self):
+        super().setUp()
+        self.stems = self.dir / "2m23 Night Drive"
+        self.stems.mkdir()
+
+    def export(self, stamp="02:00:19:04", name="02.00.19.04", **odd):
+        for stem in ("00_2MIX", "Harp", "Strings"):
+            data = wav(stamp, **odd) if stem == "Harp" else wav(stamp)
+            (self.stems / f"2m23 Night Drive {name} {stem}.wav").write_bytes(data)
+        return self.checker.check_export(self.stems, {"id": "p1"})
+
+    def test_all_agree_with_the_project_too(self):
+        self.cpr.write_bytes(project("02:00:19:04", "02.00.19.04", "02:00:19:04"))
+        self.checker.projects[("2m23", None)] = self.cpr
+        self.assertIsNone(self.export())
+        self.assertEqual(self.notes, [])
+
+    def test_right_names_wrong_stamps(self):
+        want = "Stems stamped 02:00:16:18, names 02:00:19:04, list 02:00:19:04"
+        self.assertEqual(self.export(stamp="02:00:16:18"), want)
+        self.export(stamp="02:00:16:18")
+        self.assertEqual(len(self.notes), 1)
+        self.assertIsNone(self.export())
+
+    def test_everything_wrong_together_is_caught_by_the_list(self):
+        self.assertEqual(self.export(stamp="02:00:16:18", name="02.00.16.18"),
+                         "The stems are stamped 02:00:16:18, the list says 02:00:19:04. If you set it by eye, yours stands.")
+
+    def test_project_as_saved_differs(self):
+        self.cpr.write_bytes(project("02:00:16:18", "02.00.19.04", "02:00:19:04"))
+        self.checker.projects[("2m23", None)] = self.cpr
+        self.assertIn("project as last saved 02:00:16:18", self.export())
+
+    def test_one_file_differs(self):
+        self.assertEqual(self.export(off=1), "1 of 3 WAVs don't agree. 2m23 Night Drive 02.00.19.04 Harp.wav is stamped "
+                         "02:00:19:04 and a bit, its name says 02:00:19:04, the list says 02:00:19:04.")
+        self.assertIn("Harp.wav has no start stamp", self.export(bext=False))
+
+    def test_not_on_the_list_and_no_answer(self):
+        self.row = {"cue_number": "2m23", "title": ""}
+        self.assertIsNone(self.export())
+        self.checker.fetch = lambda pid: 1 / 0
+        self.assertEqual(self.export(stamp="02:00:16:18"), "Stems stamped 02:00:16:18, names 02:00:19:04")
+
+    def test_other_cues_files_are_left_out(self):
+        (self.stems / "2m24 Other 01.00.00.00 Harp.wav").write_bytes(wav("01:00:05:00"))
+        self.assertIsNone(self.export())
 
 
 if __name__ == "__main__":
