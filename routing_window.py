@@ -214,7 +214,8 @@ class _RoutingController(NSObject):
         def work():
             try:
                 import routing_apply
-                r = routing_apply.fix(fixes, note=lambda t: log(f"[routing] fix: {t}"))
+                r = routing_apply.fix(fixes, note=lambda t: log(f"[routing] fix: {t}"),
+                                      project=self.project)
             except Exception as e:
                 r = {"changed": [], "already": [], "left": [], "stopped": f"Couldn't fix: {e}"}
             callAfter(self.finished, r)
@@ -487,6 +488,7 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
     ctl = _RoutingController.alloc().initWithText_recheck_(as_text(project, issues, note), recheck)
     ctl.panel = panel
     ctl.n_issues = len(issues)
+    ctl.project = project
     if log:
         ctl.log = log
     by_issue = {id(i): f for i, f in zip(issues, fixes or [])}

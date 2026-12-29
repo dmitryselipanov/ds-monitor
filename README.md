@@ -527,7 +527,9 @@ channel instead of a section group, and music tracks with no group. They show as
 notification, in the log, and in DS Scoring's import dialog.
 
 To check *before* exporting, save in Cubase (Cmd+S) and choose **Check Routing** in the
-DS Monitor menu. It compares the saved project with the template (default
+DS Monitor menu. It checks the project open in Cubase (the last saved one only when none is
+open), and reads it again if a save lands meanwhile; Rescan follows the open project too, and Fix
+Outputs refuses to run in another cue. It compares the saved project with the template (default
 `~/Library/Preferences/Cubase 15/Project Templates/Orchestral_v16 Colors.cpr`, or
 `"routing_template"` in `~/.ds-monitor-config.json`) and reports slips only in tracks added
 or re-routed since the template, including tracks now going straight to Stereo Out. It opens on

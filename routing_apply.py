@@ -159,9 +159,9 @@ OPEN_KEY = (14, "alt")        # E with ⌥: Dmitry's Edit Channel Settings short
 class Cubase:
     """Cubase's windows: pictures of them, their text, and mouse and keyboard events."""
 
-    def __init__(self):
+    def __init__(self, project: str | None = None):
         import Quartz
-        self.Q = Quartz
+        self.Q, self.project = Quartz, project
         if not Quartz.CGPreflightScreenCaptureAccess():
             Quartz.CGRequestScreenCaptureAccess()
             raise Stop("DS Monitor needs Screen Recording (System Settings › Privacy & Security), then a restart.")
@@ -182,6 +182,8 @@ class Cubase:
         w = next((w for w in self.windows() if str(w.get("kCGWindowName", "")).startswith("Cubase Pro Project")), None)
         if w is None:
             raise Stop("Cubase isn't showing a project.")
+        if not shows_project(str(w.get("kCGWindowName", "")), self.project):
+            raise Stop(f"Cubase isn't showing {self.project}. Check Routing again.")
         return w
 
     def _activate(self):
@@ -402,19 +404,25 @@ def close_settings(ui, cmd, win, before, note=lambda s: None) -> bool:
     return False
 
 
-def fix(fixes: list[dict], note=lambda s: None) -> dict:
+def shows_project(title: str, project: str | None) -> bool:
+    """Whether a Cubase project window's title is `project`'s (None: any)."""
+    return project is None or title.endswith(f" - {project}")
+
+
+def fix(fixes: list[dict], note=lambda s: None, project: str | None = None) -> dict:
     """fixes: [{"track", "target", "now"}]. One track's trouble (its window didn't open, the list
     didn't, the change couldn't be read back …) leaves that track, after a second try, and
     the run goes on; only the mouse moving, Cubase leaving the front or the project closing
     stop it. Returns {"changed": [...], "already": [...] (on the target before), "left":
-    [(track, why)], "stopped": ""}."""
+    [(track, why)], "stopped": ""}. project: the cue the fixes are for; with another
+    one open nothing is changed (track names repeat from cue to cue)."""
     import cubase_commands
     out = {"changed": [], "already": [], "left": [], "stopped": ""}
     if not cubase_commands.installed():
         out["stopped"] = "The DS Sort commands aren't set up in Cubase (see Sort into Folders)."
         return out
     try:
-        ui = Cubase()
+        ui = Cubase(project)
         cmd = cubase_commands.Commands()
     except (Stop, RuntimeError) as e:
         out["stopped"] = str(e)

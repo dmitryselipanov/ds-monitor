@@ -493,6 +493,22 @@ def newest_project() -> Path | None:
     return best
 
 
+def project_to_check() -> tuple[Path | None, str]:
+    """(the saved .cpr of the project open in Cubase, "" or why there is none). Never another
+    cue while one is open: 2m20 was still being saved, so the last saved one was 1m04, and its
+    result was shown as if it were 2m20's. Without a project window: the last one saved."""
+    try:
+        import folder_sort
+        name = folder_sort.open_project_name()
+        if name:
+            cpr = folder_sort.find_cpr(name, _last_saved_cpr)
+            return cpr, "" if cpr else f"Couldn't find {name}.cpr. Save it first."
+    except Exception as e:
+        log(f"[routing] couldn't ask Cubase which project is open: {e}")
+    cpr = newest_project()
+    return cpr, "" if cpr else "No saved Cubase project found in the watched folders."
+
+
 _NO_CPR_DIRS = {"audio", "edits", "images", "mixdown", "video exports", "auto saves", "freeze",
                 "track pictures", "fades", "presets", "stems", "bounces", "video", "renders"}
 
@@ -618,19 +634,28 @@ def _same_file(a, b) -> bool:
         return False
 
 
-def check_routing_now():
-    """Menu item: compare the last saved project's routing with the template and report slips in
-    tracks added or re-routed since. Save in Cubase (Cmd+S) first: it reads the file on disk.
+def _saved_at(path: Path):
+    try:
+        st = path.stat()
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def check_routing_now(tries=3):
+    """Menu item: compare the open project's routing, as saved, with the template and report slips
+    in tracks added or re-routed since. Save in Cubase (Cmd+S) first: it reads the file on disk.
+    A save that lands while it reads is read again (`tries` times in all).
     The result opens in its own window (and as a notification, when macOS allows them)."""
     from cpr_routing import routing_records, template_records, project_issues, describe, short
     import folder_plan
     t0 = time.time()
     _routing("checking")
-    project = newest_project()
+    project, why = project_to_check()
     t_find = time.time() - t0
     if not project:
-        _routing("error", lines=["No saved Cubase project found in the watched folders."])
-        notify("DS Monitor", "Check Routing", "No saved Cubase project found in the watched folders.")
+        _routing("error", lines=[why])
+        notify("DS Monitor", "Check Routing", why)
         return
     _routing("checking", project.stem)
     template = routing_template()
@@ -640,6 +665,7 @@ def check_routing_now():
         notify("DS Monitor", "Check Routing", 'Template not found. Set "routing_template" in ~/.ds-monitor-config.json.')
         return
     log(f"[routing] checking {project} against {template.name}")
+    saved = _saved_at(project)
     try:
         t1 = time.time(); tmpl = template_records(template); t_tmpl = time.time() - t1
         t1 = time.time(); data = project.read_bytes(); t_read = time.time() - t1
@@ -651,10 +677,15 @@ def check_routing_now():
         skipped = [i["track"] for i in every if i["track"] not in names]
         log(f"[routing] not in use, only under Everything: {', '.join(skipped) or 'none'}")
     except Exception as e:
+        if tries > 1 and _saved_at(project) != saved:
+            return check_routing_now(tries - 1)        # read halfway through a save
         log(f"[routing] check failed: {e}")
         _routing("error", project.stem, [f"Couldn't read the project's routing: {e}"[:120]])
         notify("DS Monitor", f"Check Routing: {project.stem}", "Couldn't read the project's routing.")
         return
+    if tries > 1 and _saved_at(project) != saved:
+        log(f"[routing] {project.stem} was saved meanwhile: checking the new save")
+        return check_routing_now(tries - 1)
     secs = time.time() - t0
     log(f"[routing] {project.stem}: {len(proj)} tracks, {len(issues)} issue(s) in {secs:.1f}s "
         f"(find {t_find:.1f}s, template {t_tmpl:.1f}s, read {len(data) / 1e6:.0f} MB {t_read:.1f}s, parse {t_parse:.1f}s)")
