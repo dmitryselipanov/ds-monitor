@@ -57,12 +57,12 @@ project's `Mix/Prep`, `Rec Prep` and `Orchestration/Prep` in Dropbox, and the `M
 and `Bounces` folders in PROJECTS. A project's `Audio` folder is never searched, so recordings and
 audio regions can't be taken for an export; neither can the mixer's files in `Mix/Deliveries`.
 
-**A finished stem export.** Once an export in a cue's `Mix/Prep` folder has finished (the same signs
-as for Mixing below: 30 quiet seconds, every file closed, the `00_2MIX` there), a small notice comes
+**A finished stem export.** Once an export in a cue's `Mix/Prep` folder has finished
+(every file closed and unchanged for 2 seconds, the `00_2MIX` there; looked at each second), a small notice comes
 up at the top right with the cue's name and an **Open in QC** button. Nothing opens by itself, and
 the notice doesn't take the keyboard from Cubase. It stays until a button is pressed; a newer export
 takes its place. One notice per export, also for a cue exported again; renaming files brings none
-(`export_notice.py`, `DropboxColors._export` in `cue_colors.py`).
+(`export_notice.py`, `ExportWatch` in `cue_colors.py`).
 
 **Check Last Export in QC** in the menu, or MetaGrid (`/qc`), opens the newest `Mix/Prep` export
 in DS QC (2.0.6 or later) at any time: the `00_2MIX` as the reference, the newest version of

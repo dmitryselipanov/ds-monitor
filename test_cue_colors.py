@@ -162,6 +162,13 @@ class Dropbox(Base):
         self.now += cc.SETTLE_SECONDS
         return first, c.check()
 
+    def watch(self, c):
+        """One check, then the export watch second by second."""
+        c.check()
+        for _ in range(cc.EXPORT_STILL + 2):
+            c.exports.look()
+            self.now += cc.EXPORT_LOOK
+
 
 class DropboxCues(Dropbox):
     def test_empty_folders_keep_their_look_and_filled_ones_get_the_stage(self):
@@ -273,26 +280,97 @@ class DropboxCues(Dropbox):
         put(old, "00_2MIX.wav", when=self.now - 5000)
         put(old, "Flute.wav", when=self.now - 5000)
         c = self.dropbox()
-        self.settle(c)
+        self.watch(c)
         self.assertEqual(self.exports, [])                    # there before DS Monitor started
         put(d, "00_2MIX.wav")
-        self.settle(c)
+        self.watch(c)
         self.assertEqual(self.exports, [])                    # a mix with no stems yet
         put(d, "Flute.wav", wav(header=0))
-        self.settle(c)
+        self.watch(c)
         self.assertEqual(self.exports, [])                    # still being written
         put(d, "Flute.wav")
         put(d, "Sax.wav")
-        self.settle(c)
-        self.settle(c)
+        self.watch(c)
+        self.watch(c)
         self.assertEqual(self.exports, [("1m06 Doorstep", 2)])
         (d / "Sax.wav").rename(d / "Sax V1.1.wav")
-        self.settle(c)
+        self.watch(c)
         self.assertEqual(len(self.exports), 1)                # renamed, not exported
         self.now += 60
         put(d, "Flute.wav")
-        self.settle(c)
+        self.watch(c)
         self.assertEqual(len(self.exports), 2)                # exported again
+
+    def test_the_notice_comes_seconds_after_the_files_close(self):
+        """2m21's export: every file created at once, written for 65 s, closed together."""
+        d = self.make("Film Scoring/33 Days/Mix/Prep/1m06 Doorstep")
+        self.cues = [cue("1m06", "Doorstep", "st_mix")]
+        names = ["00_2MIX.wav", "Flute.wav", "Sax.wav"]
+        def write(size, header=None, names=names):
+            for n in names:
+                (d / n).write_bytes(wav(size, header))
+                os.utime(d / n, (self.now,) * 2)
+        def second():
+            self.now += 1
+            c.exports.look()
+        c = self.dropbox()
+        c.check()
+        self.writing = True
+        for i in range(65):
+            write(100 + i, header=0)
+            second()
+        for _ in range(20):                                   # stalled, still open
+            second()
+        write(200)                                            # headers done, one file still open
+        for _ in range(5):
+            second()
+        self.assertEqual(self.exports, [])
+        self.writing = False
+        write(201)
+        end = self.now
+        while not self.exports and self.now < end + 10:
+            second()
+        self.assertEqual(self.exports, [("1m06 Doorstep", 2)])
+        self.assertLessEqual(self.now - end, 3)
+        for _ in range(10):
+            second()
+        self.assertEqual(len(self.exports), 1)
+        write(100, header=0, names=["Gtr.wav"])               # a second pass right after
+        self.writing = True
+        for _ in range(5):
+            second()
+        self.assertEqual(len(self.exports), 1)
+        self.writing = False
+        write(300, names=["Gtr.wav"])
+        for _ in range(4):
+            second()
+        self.assertEqual(self.exports[1:], [("1m06 Doorstep", 3)])
+
+    def test_a_quiet_folder_is_not_listed_each_second(self):
+        d = self.make("Film Scoring/33 Days/Mix/Prep/1m06 Doorstep")
+        self.cues = [cue("1m06", "Doorstep", "st_mix")]
+        for n in ("00_2MIX.wav", "Flute.wav"):
+            (d / n).write_bytes(wav())
+            os.utime(d / n, (self.now - 5000,) * 2)
+        c = self.dropbox()
+        self.watch(c)
+        with mock.patch.object(cc, "cue_files", side_effect=AssertionError("listed")):
+            c.exports.look()
+        self.assertEqual(self.logs, [])
+
+    def test_when_open_files_cannot_be_checked_it_waits_and_says_so_once(self):
+        d = self.make("Film Scoring/33 Days/Mix/Prep/1m06 Doorstep")
+        self.cues = [cue("1m06", "Doorstep", "st_mix")]
+        c = self.dropbox()
+        c.exports.writing = mock.Mock(side_effect=[OSError("lsof"), OSError("lsof"), False])
+        for n in ("00_2MIX.wav", "Flute.wav"):
+            (d / n).write_bytes(wav())
+            os.utime(d / n, (self.now,) * 2)
+        self.watch(c)
+        self.assertEqual((self.exports, len(self.logs)), ([], 1))
+        self.now += 1
+        c.exports.look()
+        self.assertEqual((len(self.exports), len(self.logs)), (1, 1))
 
     def test_scoring_follows_the_stage_like_the_cubase_folder(self):
         d = self.make("Film Scoring/33 Days/Scoring/1m02 City Pulse")
