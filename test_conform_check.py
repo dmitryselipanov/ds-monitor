@@ -89,6 +89,19 @@ class CompareTests(Base):
     def test_untrimmed_video_and_another_scene_are_left_out(self):
         self.assertIsNone(self.found("02:00:19:04", "02.00.19.04", None, "02:41:00:00"))
 
+    def test_video_that_begins_before_bar_1(self):
+        def put(tc, begin):
+            data = project("02:00:19:04", "02.00.19.04", self.OLD)
+            at = data.index(b"PArrangeSetup")
+            # offset - begin is what bar 1 shows, so the clip's file offset is that much smaller
+            clip = video(b"Video LP", tc, begin=begin)
+            self.cpr.write_bytes(data[:at] + clip + b"x" * 80 + data[at:])
+            got = cc.compare(cc.read_times(self.cpr, "2m23"), f("02:00:19:04"), f(self.OLD))
+            return got and cc.describe(got)
+        for begin in (-0.0029, -10.0):      # a hair, as saved in a real cue; part of the film before bar 1
+            self.assertIsNone(put("02:00:19:04", begin))
+            self.assertIn("video cut 02:00:16:18", put("02:00:16:18", begin))
+
     def test_set_by_eye(self):
         self.assertEqual(self.found("02:00:19:03", "02.00.19.03", "02:00:19:03"),
                          "The project starts at 02:00:19:03, the list says 02:00:19:04. If you set it by eye, yours stands.")
@@ -139,6 +152,12 @@ class SaveTests(Checker):
         self.row = {"cue_number": "2m23", "title": "", "in": "02:33:05:23"}
         self.assertIsNone(self.save("02:00:16:18", "02.00.16.18", "02:00:19:04"))
         self.assertEqual(self.notes, [])
+
+    def test_a_silent_check_is_in_the_log(self):
+        self.save("02:00:19:04", "02.00.19.04", "02:00:19:04")
+        self.assertEqual(self.notes, [])
+        self.assertIn("start 02:00:19:04, marker 02:00:19:04, list 02:00:19:04, 1 video clip(s) read", self.logs[0])
+        self.assertIn("nothing to report", self.logs[1])
 
     def test_the_project_is_only_read(self):
         self.save("02:00:16:18", "02.00.16.18", "02:00:19:04")

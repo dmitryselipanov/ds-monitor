@@ -73,8 +73,10 @@ def read_times(cpr, cue: str, rate: str = DEFAULT_RATE) -> dict:
         if first >= 0:
             for m in VIDEO_TRACK.finditer(d[first:first + VIDEO_AREA]):
                 begin, length, offset = struct.unpack(">3d", m.group(1))
-                if not (0 <= begin < 86400 and 0 < length < 86400 and 0.5 < offset < 86400):
-                    continue        # not trimmed yet, or not a video event
+                # A clip may begin before bar 1: a hair (2m24, moved there by hand) or a whole film.
+                if not (-86400 < begin < 86400 and 0 < length < 86400 and 0 <= offset < 86400
+                        and begin + length > 0 and offset - begin > 0.5):
+                    continue        # the file's own start is at bar 1 (not trimmed yet), or not a video event
                 videos.append(math.floor((offset - begin) * real + 0.001))
     return {"start": start, "marker": marker, "videos": videos}
 
@@ -254,6 +256,9 @@ class SaveCheck:
             self.saved(path)    # saved again while it was read
             return None
         found = compare(times, planned, frames(row.get("old_in"), RATES[rate][0]), rate)
+        shown = [None if t is None else tc_string(t, RATES[rate][0]) for t in (times["start"], times["marker"], planned)]
+        self.log(f"[conform check] {path.name}: start {shown[0]}, marker {shown[1]}, list {shown[2]}, "
+                 f"{len(times['videos'])} video clip(s) read")
         self._tell(path, f"{row['cue_number']} {row.get('title') or ''}".strip() + ": times differ",
                    describe(found, rate) if found else None)
         return found
@@ -262,6 +267,7 @@ class SaveCheck:
         """One notification per difference; one that went away and came back is told again."""
         key = str(path)
         if not text:
+            self.log(f"[conform check] {path.name}: nothing to report")
             if self.told.pop(key, None):
                 self._keep()
             return
