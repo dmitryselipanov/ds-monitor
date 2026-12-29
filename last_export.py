@@ -1,4 +1,5 @@
-"""Show Last Export: the newest audio Cubase exported, selected in Finder.
+"""Show Last Export: the newest audio Cubase exported, selected in Finder. Check Last Export in QC:
+the folder of the newest stem export, opened in DS QC.
 
 It looks only where exports go, so recordings and audio regions in a project's Audio folder never
 count:
@@ -56,7 +57,8 @@ def audio_files(folder: Path):
             continue  # replaced by the export while we looked
 
 
-def newest(projects: list[dict], watch_dirs: list[Path], locate=local_dropbox_project) -> Path | None:
+def newest(projects: list[dict], watch_dirs: list[Path], locate=local_dropbox_project,
+           roots=DROPBOX_ROOTS) -> Path | None:
     folders = [f for root in watch_dirs for f in export_folders(root)]
     for p in projects:
         base = (p.get("dropbox_base_path") or "").strip()
@@ -66,9 +68,22 @@ def newest(projects: list[dict], watch_dirs: list[Path], locate=local_dropbox_pr
             project_dir = locate(base)
         except (FileNotFoundError, ValueError):
             continue  # not synced to this Mac
-        folders += [project_dir / name for name in DROPBOX_ROOTS]
+        folders += [project_dir / name for name in roots]
     found = max((f for folder in folders for f in audio_files(folder)), default=None)
     return Path(found[1]) if found else None
+
+
+def newest_stems(projects: list[dict], locate=local_dropbox_project) -> Path | None:
+    """The newest file in a Mix/Prep folder: a mix in a Mixdown folder has no stems to check."""
+    return newest(projects, [], locate, ("Mix/Prep",))
+
+
+def open_in_qc(folder: Path, run=subprocess.run) -> None:
+    """DS QC (2.0.6 or later) loads the folder: 00_2MIX as the reference, the rest as stems. It waits
+    for a running export itself. An older DS QC only comes to the front."""
+    r = run(["/usr/bin/open", "-a", "DS QC", str(folder)], capture_output=True, text=True, timeout=20)
+    if r.returncode:
+        raise OSError(r.stderr.strip() or "DS QC couldn't open it")
 
 
 def reveal(path: Path, run=subprocess.run) -> None:

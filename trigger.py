@@ -9,6 +9,7 @@ A tiny web server on this Mac only (127.0.0.1:47291) that takes POST /<action>:
     sound    Find a Sound (again: close it)
     routing  Check Routing
     export   Show Last Export: the newest exported audio, in Finder
+    qc       Check Last Export in QC: the newest stem export, in DS QC
     palette  show or hide the palette
 
 From a MetaGrid button: an AppleScript action with
@@ -22,7 +23,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 47291
-ACTIONS = ("sort", "rescan", "data", "sound", "routing", "fix", "export", "palette")
+ACTIONS = ("sort", "rescan", "data", "sound", "routing", "fix", "export", "qc", "palette")
 
 
 def serve(run, log=lambda msg: None, port: int = PORT):

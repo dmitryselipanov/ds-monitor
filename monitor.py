@@ -1894,6 +1894,7 @@ class DSMonitorApp(rumps.App):
         self.data_item = rumps.MenuItem("Tracks with Data…", callback=self.tracks_with_data)
         self.sound_item = rumps.MenuItem("Find a Sound…", callback=self.find_sound)
         self.export_item = rumps.MenuItem("Show Last Export", callback=self.show_last_export)
+        self.qc_item = rumps.MenuItem("Check Last Export in QC", callback=self.check_last_export)
         self.conform_item = rumps.MenuItem("Conform to New Cut…", callback=self.conform_to_new_cut)
         self.sort_item = rumps.MenuItem("Sort into Folders…", callback=self.sort_folders)
         self.palette_item = rumps.MenuItem("Show Palette", callback=lambda _: self.run_action("palette"))
@@ -1964,6 +1965,8 @@ class DSMonitorApp(rumps.App):
                     self.check_routing(None)
             elif action == "export":
                 self.show_last_export(None)
+            elif action == "qc":
+                self.check_last_export(None)
             elif action == "palette":
                 import palette_window
                 palette_window.toggle(self.run_action, self.status_info())
@@ -2226,18 +2229,36 @@ class DSMonitorApp(rumps.App):
 
     def show_last_export(self, _):
         """The newest exported audio (Dropbox Mix/Prep and the like, Mixdown folders), in Finder."""
+        def show(last_export):
+            path = last_export.newest(stage_feed.last(), [WATCH_DIR] + load_extra_watch_dirs())
+            if path:
+                last_export.reveal(path)
+            return path
+        self._last_export("Show Last Export", show)
+
+    def check_last_export(self, _):
+        """The newest stem export's folder (Dropbox Mix/Prep), in DS QC."""
+        def check(last_export):
+            path = last_export.newest_stems(stage_feed.last())
+            if path:
+                last_export.open_in_qc(path.parent)
+            return path
+        self._last_export("Check Last Export in QC", check)
+
+    @staticmethod
+    def _last_export(title, find):
+        """In the background: Dropbox can be slow to list. find returns the file it used, or None."""
         def work():
             try:
                 import last_export
-                path = last_export.newest(stage_feed.last(), [WATCH_DIR] + load_extra_watch_dirs())
+                path = find(last_export)
                 if path is None:
-                    notify("DS Monitor", "Show Last Export", "No exported audio found")
-                    return
-                last_export.reveal(path)
-                log(f"[export] shown: {path}")
+                    notify("DS Monitor", title, "No export found")
+                else:
+                    log(f"[export] {title}: {path}")
             except Exception as e:
-                log(f"[export] failed: {e}")
-                notify("DS Monitor", "Show Last Export", f"Couldn't show it: {e}")
+                log(f"[export] {title} failed: {e}")
+                notify("DS Monitor", title, f"Didn't work: {e}")
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2424,6 +2445,7 @@ class DSMonitorApp(rumps.App):
                                      (self.data_item, "checklist", "data"),
                                      (self.sound_item, "waveform.badge.magnifyingglass", "sound"),
                                      (self.export_item, "square.and.arrow.up.on.square", "export"),
+                                     (self.qc_item, "checkmark.seal", "qc"),
                                      (self.routing_item, "arrow.triangle.branch", "routing"),
                                      (self.conform_item, "film", "conform"),
                                      (self.palette_item, "rectangle.on.rectangle", "palette")):

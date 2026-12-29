@@ -55,6 +55,15 @@ class LastExportTests(unittest.TestCase):
         mix = self.put("PROJECTS/33 Days/Film Score/1m01 A/Mixdown/1m01 A.wav", 1)
         self.assertEqual(self.newest([{"dropbox_base_path": "/Film/Gone"}, {"dropbox_base_path": None}]), mix)
 
+    def test_qc_gets_the_newest_stem_export(self):
+        stem = self.put("Dropbox/Film/33 Days/Mix/Prep/2m20 A/2m20 A 00_2MIX.wav", 200)
+        self.put("Dropbox/Film/33 Days/Rec Prep/2m21 B/2m21 B Click.wav", 300)
+        found = le.newest_stems([{"dropbox_base_path": "/Film/33 Days"}], lambda base: self.dropbox / base.strip("/"))
+        self.assertEqual(found, stem)
+        calls = []
+        le.open_in_qc(found.parent, lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0))
+        self.assertEqual(calls, [["/usr/bin/open", "-a", "DS QC", str(stem.parent)]])
+
     def test_reveal_selects_the_file_and_reports_failure(self):
         calls = []
         le.reveal(Path("/a/b.wav"), lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=0))
