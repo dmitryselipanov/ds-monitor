@@ -80,6 +80,21 @@ class PickerTests(unittest.TestCase):
         shot(ow._state["bg"], "rows.png")
         self.assertEqual(str(self.ctl.button.title()), "Fix 2 Outputs")
 
+    def test_the_boxs_late_action_keeps_the_place(self):
+        c = self.ctl.items[1]["menu"].controller()
+        self.type(c, "pads")
+        c.move(1)
+        c.searched_(None)                              # sent about 0.2 s after the last letter
+        self.assertEqual(c.shown[c.at], PADS_HIGH)
+        c.search.setStringValue_("")                   # the × button
+        c.searched_(None)
+        self.assertEqual(len(c.shown), 6)
+
+    def test_the_tooltip_has_the_whole_name(self):
+        b = self.ctl.items[1]["menu"]
+        b.chose(HALL)
+        self.assertIn(HALL, str(b.toolTip()))
+
     def test_a_click_chooses_an_fx_channel_not_in_the_menu(self):
         c = self.ctl.items[0]["menu"].controller()
         self.type(c, "hall")

@@ -4,7 +4,7 @@ was. With nothing typed the list stands at the group chosen now. Main thread onl
 """
 
 import objc
-from AppKit import (NSBezierPath, NSColor, NSControlSizeSmall, NSFont, NSMakeRect, NSPopover,
+from AppKit import (NSApp, NSBezierPath, NSColor, NSControlSizeSmall, NSFont, NSMakeRect, NSPopover,
                     NSPopUpButton, NSScrollView, NSView, NSViewController)
 from Foundation import NSIntersectsRect, NSObject
 
@@ -13,6 +13,7 @@ from group_search import matches
 from sound_window import _draw
 
 W, LIST_H, ROW, TOP, EDGE = 320, 312, 24, 44, 10
+CUT_MIDDLE = 5                # NSLineBreakByTruncatingMiddle: DRY, HALL and ROOM stay readable
 TRANSIENT = 1                 # NSPopoverBehaviorTransient: a click elsewhere closes it
 BELOW = 3                     # NSMaxYEdge: under the button (its view counts y downwards)
 
@@ -55,7 +56,7 @@ class _PickerController(NSObject):
     def setup(self, names, now, suggested, done):
         """done: called with the name chosen."""
         self.names, self.suggested, self.done = names, suggested, done
-        self.now = now
+        self.now, self.query = now, None
         self.shown, self.at = list(names), 0
         self.build()
         self.update()
@@ -84,6 +85,9 @@ class _PickerController(NSObject):
     @objc.python_method
     def update(self):
         query = str(self.search.stringValue())
+        if query == self.query:
+            return                    # the box sends its action again a moment after the last
+        self.query = query            # letter: it mustn't undo a ↓ pressed since
         self.shown = matches(self.names, query)
         self.at = self.shown.index(self.now) if not query.strip() and self.now in self.shown else 0
         size = self.view.enclosingScrollView().contentSize()
@@ -151,8 +155,17 @@ class GroupButton(NSPopUpButton):
         self.names, self.picked, self.suggested, self.keep = names, picked, suggested, keep
         self.setControlSize_(NSControlSizeSmall)
         self.setFont_(NSFont.systemFontOfSize_(11))
+        self.cell().setLineBreakMode_(CUT_MIDDLE)
+        self.why = ""
         self.addItemWithTitle_(title)
         return self
+
+    @objc.python_method
+    def explain(self, why):
+        """The tooltip: the whole name chosen, then why it was suggested."""
+        self.why = why
+        name = str(self.titleOfSelectedItem() or "")
+        self.setToolTip_("\n".join(t for t in (name, why if name == self.suggested or not self.suggested else "") if t))
 
     @objc.python_method
     def put(self, name):
@@ -160,6 +173,7 @@ class GroupButton(NSPopUpButton):
         if self.indexOfItemWithTitle_(name) < 0:
             self.addItemWithTitle_(name)
         self.selectItemWithTitle_(name)
+        self.explain(self.why)
 
     @objc.python_method
     def chose(self, name):
@@ -192,6 +206,7 @@ class GroupButton(NSPopUpButton):
         pop.setBehavior_(TRANSIENT)
         pop.setAnimates_(False)
         _open.update(popover=pop, ctl=ctl)
+        NSApp.activateIgnoringOtherApps_(True)       # the letters go here, not to Cubase
         self.window().makeKeyWindow()
         pop.showRelativeToRect_ofView_preferredEdge_(self.bounds(), self, BELOW)
         w = ctl.root.window()

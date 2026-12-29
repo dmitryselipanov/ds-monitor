@@ -459,7 +459,7 @@ def _list_view(groups, w, fix_of=None, ctl=None, channels=()):
             menu.setup(PICK, offered(likely, channels), lambda _, k=len(ctl.items): ctl.picked(k), f["target"])
             if f["target"]:
                 menu.put(f["target"])
-            menu.setToolTip_(f.get("why") or "")
+            menu.explain(f.get("why") or "")
             menu.setAutoresizingMask_(NSViewMinXMargin)
             doc.addSubview_(menu)
             ctl.tops.append(y)
