@@ -703,7 +703,7 @@ def keep_routing_result(project: Path, r: dict, secs: float = 0.0):
     """A routing_check result as what the Routing tab shows."""
     from cpr_routing import short
     routing_state.update(issues=r["issues"], cpr=project, fixes=r["fixes"],
-                         every=(r["every"], r["every_fixes"]), note="")
+                         every=(r["every"], r["every_fixes"]), channels=r.get("channels") or [], note="")
     # last: the panel opens as soon as the status changes
     _routing("issues" if r["issues"] else "ok", project.stem, [short(i) for i in r["issues"]], secs)
 
@@ -2254,6 +2254,7 @@ class DSMonitorApp(rumps.App):
                 routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
                                     recheck=lambda: self.check_routing(None),
                                     fixes=r.get("fixes"), log=log, select=False, every=r.get("every"),
+                                    channels=r.get("channels") or [],
                                     wrong_folder=sum(1 for m in folder_plan.to_sort(moves) if m.get("src")))
             else:
                 routing_window.placeholder(cpr.stem, recheck=lambda: self.check_routing(None))
@@ -2420,7 +2421,7 @@ class DSMonitorApp(rumps.App):
                 routing_window.show(r["project"], r.get("issues") or [], r.get("note", ""), r["secs"],
                                     recheck=lambda: self.check_routing(None, r.get("pinned")),
                                     fixes=r.get("fixes"), log=log, select=False, wrong_folder=wrong,
-                                    every=r.get("every"),
+                                    every=r.get("every"), channels=r.get("channels") or [],
                                     accept=(lambda i=list(r.get("issues") or []): routing_check.accept(cpr, i))
                                     if cpr and is_cue_project(cpr) else None)
                 if moves is not None:

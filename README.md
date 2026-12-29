@@ -175,6 +175,10 @@ acoustic instrument in the synth pads, arps, leads or FX is only asked about ("C
 only certain slips that put a track in the wrong stem or in none bring up the window on opening.
 Group channels are compared with the template's own outputs and are fixed by hand.
 
+**Picking a group** (2026-12-29): click a row's group (or **Group for ticked rows…**) and type a few
+letters from anywhere in its name ("pads low", "vln hall"); ↑ ↓ and Return, or a click, choose. The
+likely groups come first, then every group and FX channel of the project (`group_picker.py`).
+
 **Check these.** Doubles `(D)`, raw takes (`Audio 01`, names with a date) and hidden tracks are
 listed last and not ticked, in Check Routing too: they may be leftovers. Nothing is left out. A
 track's mute button can't be read from the `.cpr` yet, so a muted track is listed like any other.

@@ -1,8 +1,8 @@
 """The Check Routing result window: a translucent panel in the style of Tracks with Data.
 The cue's name, a one-line summary, then one section per kind of slip (what's wrong and what
 to do), each listing the tracks with where they go now and the suggested output
-(routing_fix). Tick the rows to fix (where nothing can be suggested, pick a group from the
-menu) and press Fix N Outputs: routing_apply changes them in Cubase, one after another,
+(routing_fix). Tick the rows to fix (where nothing can be suggested, pick a group: type a
+few letters of its name, group_picker) and press Fix N Outputs: routing_apply changes them in Cubase, one after another,
 through each track's Channel Settings. Main thread only (the fixing runs on a thread).
 """
 
@@ -21,7 +21,9 @@ from pick_model import Picker
 from PyObjCTools.AppHelper import callAfter
 from Foundation import NSObject
 
+import group_picker
 from cpr_routing import as_text, grouped, target
+from group_search import offered
 from data_window import (NSBackingStoreBuffered, NSControlSizeSmall, NSFloatingWindowLevel,
                          NSFontWeightBold, NSFontWeightMedium, NSPasteboardTypeString,
                          NSViewHeightSizable, NSViewMinXMargin, NSViewMinYMargin,
@@ -179,20 +181,18 @@ class _RoutingController(NSObject):
         self.refresh(follow=code != KEY_A)
         return True
 
-    def pickGroup_(self, sender):
-        """A row's menu: picking a group ticks the row (Pick a group… unticks it)."""
-        k = sender.tag()
-        self.picker.on[k] = str(sender.titleOfSelectedItem()) != PICK
+    @objc.python_method
+    def picked(self, k):
+        """A group was chosen in row k's picker: that ticks the row."""
+        self.picker.on[k] = True
         self.refresh()
 
-    def setTicked_(self, sender):
-        """The Group for ticked rows… menu: that group for every ticked row."""
-        t = str(sender.titleOfSelectedItem() or "")
-        if t and t != SET_TICKED:
-            for it, on in zip(self.items, self.picker.on):
-                if on and it["menu"].indexOfItemWithTitle_(t) >= 0:
-                    it["menu"].selectItemWithTitle_(t)
-        sender.selectItemAtIndex_(0)
+    @objc.python_method
+    def set_ticked(self, name):
+        """Group for ticked rows…: that group for every ticked row."""
+        for it, on in zip(self.items, self.picker.on):
+            if on:
+                it["menu"].put(name)
         self.refresh()
 
     def fixOutputs_(self, sender):
@@ -373,8 +373,9 @@ def _place(groups):
     return placed, y + 16
 
 
-def _list_view(groups, w, fix_of=None, ctl=None):
-    """fix_of: issue → its routing_fix suggestion (None: the window only reports)."""
+def _list_view(groups, w, fix_of=None, ctl=None, channels=()):
+    """fix_of: issue → its routing_fix suggestion (None: the window only reports). channels: every
+    group and FX channel of the project, for the pickers."""
     placed, list_h = _place(groups)
     fixing = fix_of is not None
     doc = (_FixList if fixing else _Flipped).alloc().initWithFrame_(NSMakeRect(0, 0, w, list_h))
@@ -450,19 +451,15 @@ def _list_view(groups, w, fix_of=None, ctl=None):
             box.setTitle_("")
             box.setEnabled_(True)
             doc.addSubview_(box)
-            # every fixable row: a menu set to the suggestion (or "Pick a group…"), every group in it
+            # every fixable row: a picker set to the suggestion (or "Pick a group…"), with a search
             sugg.setHidden_(True)
-            menu = NSPopUpButton.alloc().initWithFrame_pullsDown_(
+            menu = group_picker.GroupButton.alloc().initWithFrame_pullsDown_(
                 NSMakeRect(sx - 3, y, SUGGEST_W + 6, 24), False)
-            menu.setControlSize_(NSControlSizeSmall)
-            menu.setFont_(NSFont.systemFontOfSize_(11))
-            menu.addItemsWithTitles_([PICK] + list(f.get("menu") or ([f["target"]] if f["target"] else []) + list(f["choices"])))
+            likely = f.get("menu") or ([f["target"]] if f["target"] else []) + list(f["choices"])
+            menu.setup(PICK, offered(likely, channels), lambda _, k=len(ctl.items): ctl.picked(k), f["target"])
             if f["target"]:
-                menu.selectItemWithTitle_(f["target"])
-            menu.setToolTip_(f.get("why") or "")
-            menu.setTarget_(ctl)
-            menu.setAction_("pickGroup:")
-            menu.setTag_(len(ctl.items))
+                menu.put(f["target"])
+            menu.explain(f.get("why") or "")
             menu.setAutoresizingMask_(NSViewMinXMargin)
             doc.addSubview_(menu)
             ctl.tops.append(y)
@@ -478,11 +475,12 @@ def _list_view(groups, w, fix_of=None, ctl=None):
 
 def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, recheck=None,
          fixes: list[dict] | None = None, log=None, select=True, wrong_folder: int = 0,
-         every: tuple | None = None, everything=False, accept=None):
+         every: tuple | None = None, everything=False, accept=None, channels=()):
     """Fill the Routing tab of the Routing and Sort panel for `project` (organise_window).
     recheck: called by Check Again. fixes: routing_fix.fixes_for(issues …), in the same order,
     for the Fix Outputs column. select: bring the tab to the front. every: (issues, fixes) with the
-    empty and disabled tracks too, for the In use | Everything switch (it opens on In use). accept: called by Don't Warn Again."""
+    empty and disabled tracks too, for the In use | Everything switch (it opens on In use). accept: called by Don't Warn Again.
+    channels: every group and FX channel of the project, for the group pickers."""
     import organise_window as ow
     used = (issues, fixes)
     if everything and every:
@@ -493,6 +491,7 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
     body_h = _place(groups)[1] if groups else 40
     needed = head_h + body_h + 66                      # + the status line and button row
     _open.clear()
+    group_picker.close()
     panel, bg, w, h = ow.host(ow.ROUTING, project, needed)
     if recheck:
         ow._state["recheck"] = recheck
@@ -548,7 +547,7 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         bg.addSubview_(seg)
         ctl.everything = everything
         ctl.flip = lambda on: show(project, used[0], note, secs, recheck, used[1], log, True,
-                                   wrong_folder, every, on, accept)
+                                   wrong_folder, every, on, accept, channels)
 
     top = TOP
     if note:
@@ -585,13 +584,9 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
                    color=NSColor.tertiaryLabelColor())
     if batch_w:
         every = list(dict.fromkeys(g for f in fixes if f.get("fixable") for g in (f.get("menu") or [])))
-        batch = NSPopUpButton.alloc().initWithFrame_pullsDown_(
+        batch = group_picker.GroupButton.alloc().initWithFrame_pullsDown_(
             NSMakeRect(w - PAD - batch_w + 6, 41, batch_w - 6, 24), False)
-        batch.setControlSize_(NSControlSizeSmall)
-        batch.setFont_(NSFont.systemFontOfSize_(11))
-        batch.addItemsWithTitles_([SET_TICKED] + sorted(every))
-        batch.setTarget_(ctl)
-        batch.setAction_("setTicked:")
+        batch.setup(SET_TICKED, offered(sorted(every), channels), ctl.set_ticked, keep=False)
         batch.setToolTip_("Pick a group here to give it to every ticked row at once")
         batch.setAutoresizingMask_(NSViewMinXMargin)
         bg.addSubview_(batch)
@@ -606,7 +601,7 @@ def show(project: str, issues: list[dict], note: str = "", secs: float = 0.0, re
         scroll.setDrawsBackground_(False)
         scroll.contentView().setDrawsBackground_(False)
         scroll.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
-        scroll.setDocumentView_(_list_view(groups, w, fix_of, ctl))
+        scroll.setDocumentView_(_list_view(groups, w, fix_of, ctl, channels))
         bg.addSubview_(scroll)
     else:
         more = len(every[0]) if every else 0

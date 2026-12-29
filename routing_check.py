@@ -33,7 +33,7 @@ STORE = cr.TEMPLATE_CACHE.with_name("quiet-routing")     # one JSON file per cue
 SETTLE_SECONDS = 10.0       # quiet time after the last write before a save is read
 TIMEOUT = 300
 TASKPOLICY = "/usr/sbin/taskpolicy"
-VERSION = 4                 # of the stored result: raise it when the check itself changes
+VERSION = 5                 # of the stored result: raise it when the check itself changes
 
 # A double, Cubase's name for a new audio track, or a recording named by its date. Such tracks
 # may well be leftovers, so their slips are listed under "Check these" and not ticked.
@@ -107,7 +107,7 @@ def matters(i: dict, groups) -> bool:
 
 
 def run(project: Path, template: Path) -> dict:
-    """{"tracks", "issues", "every", "fixes", "every_fixes", "error", "secs"}. issues: slips on
+    """{"tracks", "issues", "every", "fixes", "every_fixes", "channels", "error", "secs"}. issues: slips on
     tracks in use; every: empty and disabled ones too; fixes: what each output should become
     (None, with "error", if that couldn't be worked out). Raises if the project can't be read."""
     t0 = time.time()
@@ -128,7 +128,7 @@ def run(project: Path, template: Path) -> dict:
     every = listed(records, True)
     issues = listed(folder_plan.used_records(tracks, records), False)
     out = {"tracks": len(records), "issues": issues, "every": every, "fixes": None,
-           "every_fixes": None, "error": ""}
+           "every_fixes": None, "channels": sorted(set(groups)), "error": ""}
     try:
         out["fixes"] = routing_fix.fixes_for(issues, tmpl, groups, history)
         out["every_fixes"] = routing_fix.fixes_for(every, tmpl, groups, history)
