@@ -409,6 +409,11 @@ KINDS = [
 CHECK = ("check", "Check these", "Maybe on purpose or leftovers: hover a name for why. Tick the ones to fix.")
 
 
+def label(issue: dict) -> str:
+    """The row's name: the track, and which of its sends."""
+    return issue["track"] + (f" · send {issue['slot']}" if issue["kind"] == "send" else "")
+
+
 def target(issue: dict) -> str:
     """Where the track goes now, for the window's right-hand column."""
     if issue["kind"] == "none":
@@ -435,7 +440,7 @@ def as_text(project: str, issues: list[dict], note: str = "") -> str:
     lines = [f"{project}: {n} routing issue{'s' if n != 1 else ''}" if n else f"{project}: routing OK"]
     for _, heading, hint, rows in grouped(issues):
         lines += ["", f"{heading} ({len(rows)}): {hint}"]
-        lines += [f"  {i['track']}  →  {target(i)}" for i in rows]
+        lines += [f"  {label(i)}  →  {target(i)}" for i in rows]
     if note:
         lines += ["", note]
     return "\n".join(lines)

@@ -22,7 +22,7 @@ from PyObjCTools.AppHelper import callAfter
 from Foundation import NSObject
 
 import group_picker
-from cpr_routing import as_text, grouped, target
+from cpr_routing import as_text, grouped, label, target
 from group_search import offered
 from data_window import (NSBackingStoreBuffered, NSControlSizeSmall, NSFloatingWindowLevel,
                          NSFontWeightBold, NSFontWeightMedium, NSPasteboardTypeString,
@@ -424,7 +424,7 @@ def _list_view(groups, w, fix_of=None, ctl=None, channels=()):
             r = it[1]
             f = fix_of(r) if fixing else None
             nx = PAD + (CHECK_W if fixing else 0)
-            name = _text(r["track"], NSMakeRect(nx, y + 3, tx - nx - 12, 18),
+            name = _text(label(r), NSMakeRect(nx, y + 3, tx - nx - 12, 18),
                          size=13, weight=NSFontWeightMedium)
             name.setAutoresizingMask_(NSViewWidthSizable)
             name.setToolTip_(r.get("unsure") or "")

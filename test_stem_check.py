@@ -232,7 +232,8 @@ class SendTests(unittest.TestCase):
                 [i] = rc.warns({**r, "cpr": str(cue)})
             self.assertEqual((i["track"], i["kind"], i["slot"], round(i["db"], 2)), ("VP Cello Solo", "send", 2, -14.64))
             [f] = r["fixes"]
-            self.assertEqual((f["fixable"], f["hand"]), (False, "send 2: 07a_STR MELODY DLY"))
+            self.assertEqual((f["fixable"], f["hand"]), (False, "07a_STR MELODY DLY"))
+            self.assertEqual(cr.label(i), "VP Cello Solo · send 2")
             self.assertIn("send 2 goes to 01a_WW MELODY DLY (-14.6 dB)", cr.describe(i))
             self.assertEqual(cr.grouped(r["issues"])[0][1], "Sends to another section")
 

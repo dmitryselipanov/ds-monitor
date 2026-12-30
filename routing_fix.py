@@ -188,7 +188,7 @@ def suggest(issue: dict, template: dict, groups, history: dict | None = None) ->
     elif kind == "send":
         like = issue.get("like") if issue.get("like") in groups else None
         out.update(why=f"set send {issue['slot']} by hand" + (f" to {like}" if like else ""),
-                   hand=f"send {issue['slot']}: " + (like or "fix by hand"))
+                   hand=like or "fix by hand")
     elif kind == "group":
         out.update(why=f"a group channel: set its output to {issue['belongs'][0]} by hand")
     elif kind == "same":
