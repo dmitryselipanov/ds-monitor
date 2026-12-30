@@ -15,6 +15,8 @@ issue kinds:
          or when only its folder says so. Drums count as at home in every drum and impact section
   group  a group channel that sections in use run through lost its way: Stereo Out, nothing, or
          another family, where the template has it going elsewhere
+  send   an active send of the track goes to another family's reverb or delay (2m27: VP Cello Solo
+         into 01a_WW MELODY DLY). To another section of its own family is only asked about
 """
 
 import re
@@ -27,6 +29,7 @@ SAME = {"04": "03", "14": "03"}
 PLAIN = {"01": "woodwinds", "02": "brass", "03": "percussion", "05": "harp", "06": "piano",
          "07": "strings", "08": "choir", "12": "synths", "13": "band"}
 CLICK = re.compile(r"^(audio )?click( track)?( \d+)?$", re.I)      # meant for Stereo Out or anywhere
+FX = re.compile(r" (DRY|SUM|RVB|HALL|SUPERHALL|ROOM|PLATE|DLY)$")
 DRUMS = tuple("abcdefghij")            # synth sections where any percussion is at home
 # synth sections an acoustic instrument is often sent to on purpose
 SOFT_SYNTH = tuple("lmnpqs")
@@ -170,6 +173,44 @@ def track_issues(project: dict, template: dict, history: dict | None = None, eve
                    "template": "the template says", "name": "its name says"}[says]
             issue["unsure"] = f"Maybe on purpose: {who} {_plain(belongs)}"
         out.append(issue)
+    return out
+
+
+def send_issues(tracks: list[dict], sends: list[list], stems: list[dict], everything=False) -> list[dict]:
+    """"send" issues, one per send: {"track", "kind", "groups": [where it goes], "slot", "db",
+    "like": the same effect in the track's own section}. sends: track_sends.read_sends(); stems:
+    track_issues(). A track whose output is wrong too is measured by its own family, not by that
+    output. Sends that are off, and those into 00_2MIX, 10_ORCH RVB, 15b_ABLETON or an effect of
+    Dmitry's own without a number, are left alone."""
+    wrong = {(i["track"], i["groups"][0]): set(i["belongs"]) for i in stems}
+    out, seen = [], set()
+    for t, slots in zip(tracks, sends):
+        name, g = t["name"].strip(), t["group"]
+        if (cr.STEREO_BY_DESIGN.match(name) or CLICK.match(name) or SECTION.match(name)
+                or cr.UTILITY_TRACK.match(name) or not (everything or in_use(t))):
+            continue
+        words = named_families(name)
+        home = {fam(g)} if fam(g) in PLAIN else words
+        home = home | wrong.get((name, g), set())
+        for s in slots:
+            to = s["to"]
+            if not s["on"] or not home or fam(to) not in PLAIN or (name, to) in seen:
+                continue
+            issue = {"track": name, "kind": "send", "groups": [to], "slot": s["slot"], "db": s["db"]}
+            here, there = SECTION.match(g or ""), SECTION.match(to)
+            if fam(to) not in home:
+                if fam(to) in words:
+                    issue["unsure"] = f"Maybe on purpose: its name says {_plain({fam(to)})}"
+            elif here and here.group(2) and there.group(2) and here.group(1) == there.group(1) \
+                    and here.group(2) != there.group(2):
+                issue["unsure"] = f"Its send goes to another section than its output ({g})"
+            else:
+                continue
+            seen.add((name, to))
+            fx = FX.search(to)
+            if here and here.group(2) and fx and (name, g) not in wrong:
+                issue["like"] = FX.sub("", g) + fx.group(0)
+            out.append(issue)
     return out
 
 

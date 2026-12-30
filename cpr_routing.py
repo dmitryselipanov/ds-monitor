@@ -315,10 +315,16 @@ def check_project(project_cpr: Path, template_cpr: Path) -> list[dict]:
     return project_issues(routing_records(Path(project_cpr).read_bytes()), template_records(Path(template_cpr)))
 
 
+def _level(issue: dict) -> str:
+    return f" ({issue['db']:.1f} dB)" if issue.get("db") is not None else ""
+
+
 def describe(issue: dict) -> str:
     g = issue["groups"]
     if issue["kind"] == "stem":
         return f'{issue["track"]}: goes to {g[0]}, the wrong stem.'
+    if issue["kind"] == "send":
+        return f'{issue["track"]}: send {issue["slot"]} goes to {g[0]}{_level(issue)}, another section.'
     if issue["kind"] == "group":
         return f'{issue["track"]}: this group channel goes to {issue["lost"]}; in the template it goes to {issue["belongs"][0]}.'
     if issue["kind"] == "same":
@@ -372,6 +378,8 @@ def short(issue: dict) -> str:
     g = issue["groups"]
     if issue["kind"] == "stem":
         return f'{issue["track"]} → {g[0]} (wrong stem)'
+    if issue["kind"] == "send":
+        return f'{issue["track"]}: send {issue["slot"]} → {g[0]}'
     if issue["kind"] == "group":
         return f'{issue["track"]} → {issue["lost"]} (group channel)'
     if issue["kind"] == "same":
@@ -387,6 +395,8 @@ def short(issue: dict) -> str:
 KINDS = [
     ("stem", "Wrong stem", "Goes to another family's stem, like strings into synth percussion. "
              "Route each to its own section."),
+    ("send", "Sends to another section", "The reverb or delay lands in another family's stem. Set "
+             "these sends by hand; the right column says which."),
     ("group", "Group channels off course", "Everything in this group goes with it. Set its output "
               "by hand, as in the template."),
     ("family", "Into a family bus", "Skips the section. Route each to its section's DRY group "
@@ -397,6 +407,11 @@ KINDS = [
              "Rename one or fix its output."),
 ]
 CHECK = ("check", "Check these", "Maybe on purpose or leftovers: hover a name for why. Tick the ones to fix.")
+
+
+def label(issue: dict) -> str:
+    """The row's name: the track, and which of its sends."""
+    return issue["track"] + (f" · send {issue['slot']}" if issue["kind"] == "send" else "")
 
 
 def target(issue: dict) -> str:
@@ -425,7 +440,7 @@ def as_text(project: str, issues: list[dict], note: str = "") -> str:
     lines = [f"{project}: {n} routing issue{'s' if n != 1 else ''}" if n else f"{project}: routing OK"]
     for _, heading, hint, rows in grouped(issues):
         lines += ["", f"{heading} ({len(rows)}): {hint}"]
-        lines += [f"  {i['track']}  →  {target(i)}" for i in rows]
+        lines += [f"  {label(i)}  →  {target(i)}" for i in rows]
     if note:
         lines += ["", note]
     return "\n".join(lines)

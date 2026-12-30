@@ -9,7 +9,7 @@ through each track's Channel Settings. Main thread only (the fixing runs on a th
 import threading
 
 import objc
-from AppKit import (NSApp, NSButton, NSColor, NSFont, NSMakeRect, NSPanel, NSPasteboard,
+from AppKit import (NSApp, NSButton, NSColor, NSFont, NSFontAttributeName, NSMakeRect, NSPanel, NSPasteboard,
                     NSPopUpButton, NSScreen, NSScrollView, NSSegmentedControl, NSView,
                     NSVisualEffectView)
 import bisect
@@ -19,11 +19,11 @@ from data_window import (KEY_A, KEY_DOWN, KEY_END, KEY_HOME, KEY_PAGE_DOWN, KEY_
                          NSEventModifierFlagShift)
 from pick_model import Picker
 from PyObjCTools.AppHelper import callAfter
-from Foundation import NSObject
+from Foundation import NSObject, NSString
 
 import group_picker
-from cpr_routing import as_text, grouped, target
-from group_search import offered
+from cpr_routing import as_text, grouped, label, target
+from group_search import offered, shorten
 from data_window import (NSBackingStoreBuffered, NSControlSizeSmall, NSFloatingWindowLevel,
                          NSFontWeightBold, NSFontWeightMedium, NSPasteboardTypeString,
                          NSViewHeightSizable, NSViewMinXMargin, NSViewMinYMargin,
@@ -354,6 +354,12 @@ def close_all():
     organise_window.close()
 
 
+def _fit(text: str, room: float, size: float) -> str:
+    """text with its middle cut to fit: a send's effect (HALL, DLY) is the end of the name."""
+    font = {NSFontAttributeName: NSFont.systemFontOfSize_(size)}
+    return shorten(text, room - 6, lambda t: NSString.stringWithString_(t).sizeWithAttributes_(font).width)
+
+
 def _hint_h(hint: str) -> int:
     return HINT_LINE * (1 + len(hint) // HINT_CHARS)
 
@@ -424,13 +430,14 @@ def _list_view(groups, w, fix_of=None, ctl=None, channels=()):
             r = it[1]
             f = fix_of(r) if fixing else None
             nx = PAD + (CHECK_W if fixing else 0)
-            name = _text(r["track"], NSMakeRect(nx, y + 3, tx - nx - 12, 18),
+            name = _text(label(r), NSMakeRect(nx, y + 3, tx - nx - 12, 18),
                          size=13, weight=NSFontWeightMedium)
             name.setAutoresizingMask_(NSViewWidthSizable)
             name.setToolTip_(r.get("unsure") or "")
             doc.addSubview_(name)
             # plain text: Cubase's output buses have no colour of their own
-            now = _text(target(r), NSMakeRect(tx, y + 4, TARGET_W, 17), size=12, color=secondary)
+            now = _text(_fit(target(r), TARGET_W, 12), NSMakeRect(tx, y + 4, TARGET_W, 17), size=12, color=secondary)
+            now.setToolTip_(target(r))
             now.setAutoresizingMask_(NSViewMinXMargin)
             doc.addSubview_(now)
             if not fixing:
@@ -442,7 +449,7 @@ def _list_view(groups, w, fix_of=None, ctl=None, channels=()):
             sugg.setAutoresizingMask_(NSViewMinXMargin)
             doc.addSubview_(sugg)
             if not f or not f.get("fixable"):
-                sugg.setStringValue_("fix by hand")
+                sugg.setStringValue_(_fit((f or {}).get("hand") or "fix by hand", SUGGEST_W, 12))
                 sugg.setTextColor_(tertiary)
                 sugg.setToolTip_((f or {}).get("why") or "")
                 continue

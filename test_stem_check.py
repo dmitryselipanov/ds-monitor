@@ -10,6 +10,7 @@ import cpr_routing as cr
 import routing_check as rc
 import routing_fix
 import stem_check as sc
+import track_sends as ts
 from test_check_project import cubase, monitor
 from test_cpr_routing import bus, channel
 from test_routing_check import row
@@ -187,6 +188,68 @@ class OpenTests(unittest.TestCase):
         for _ in range(rc.OpenCues.TRIES + 5):
             w.tick()
         self.assertEqual(seen.count("c"), rc.OpenCues.TRIES)
+
+
+# VP Cello Solo's SendFolder in 2m27 (first two slots, the first one's panner left out)
+SENDS = bytes.fromhex("""
+0000000b53656e64466f6c6465720000020006000000050000000a52756e7469
+6d654944000001000000000001c66f0000000742797061737300000100000000
+000000000000001353657061726174696f6e506f736974696f6e000001000000
+000000000000000005536c6f74000002000500000008000000060000000a5275
+6e74696d654944000001000000000001c670000000034f6e0000010000000000
+00000100000007566f6c756d650000020006000000020000000656616c756500
+000440d37b94800000000000000c416e63686f7256616c7565000004c012725b
+abbd83a2000000074f75747075740000020006000000010000000656616c7565
+0000010000000000000b890000000750616e6e65720000020006000000
+52756e74696d654944000001000000000001c671000000064f6c644f6e000001
+0000000000000000000000060000000a52756e74696d65494400000100000000
+0001c672000000034f6e000001000000000000000100000007566f6c756d6500
+00020006000000020000000656616c756500000440c638c7600000000000000c
+416e63686f7256616c7565000004c02d4844d9255359000000074f7574707574
+0000020006000000010000000656616c75650000010000000000000b8d000000
+0750616e6e65720000020006000000150000""")
+STR_HALL, WW_DLY, STR_DRY = "07a_STR MELODY HALL", "01a_WW MELODY DLY", "07a_STR MELODY DRY"
+
+
+class SendTests(unittest.TestCase):
+    def found(self, name, group, *to, stems=(), **kw):
+        slots = [{"slot": n + 1, "to": g, "on": True, "db": -6.0} for n, g in enumerate(to)]
+        return {i["groups"][0]: i.get("unsure") for i in sc.send_issues([track(name, group, **kw)], [slots], list(stems))}
+
+    def test_2m27s_cello_from_the_file_to_the_warning(self):
+        groups = bus(0xb89, 14, STR_HALL) + bus(0xb8d, 14, WW_DLY) + bus(9, 14, STR_DRY) + bus(8, 14, "07a_STR MELODY DLY")
+        with tempfile.TemporaryDirectory() as d:
+            cue, tmpl = Path(d) / "2m27" / "2m27.cpr", Path(d) / "t.cpr"
+            cue.parent.mkdir()
+            off = SENDS.replace(ts.ON + b"\0" * 7 + b"\1", b"")
+            stale = SENDS                              # a second folder on the same channel: an old copy
+            cue.write_bytes(groups + row("VP Cello Solo") + channel("VP Cello Solo", 9) + SENDS
+                            + row("VP Vla Solo") + channel("VP Vla Solo", 9) + off + b"." * 4000 + stale)
+            tmpl.write_bytes(groups)
+            with mock.patch.object(cr, "TEMPLATE_CACHE", Path(d) / "c.json"), \
+                    mock.patch.object(rc, "ACCEPTED", Path(d) / "ok.json"):
+                r = rc.run(cue, tmpl)
+                [i] = rc.warns({**r, "cpr": str(cue)})
+            self.assertEqual((i["track"], i["kind"], i["slot"], round(i["db"], 2)), ("VP Cello Solo", "send", 2, -14.64))
+            [f] = r["fixes"]
+            self.assertEqual((f["fixable"], f["hand"]), (False, "07a_STR MELODY DLY"))
+            self.assertEqual(cr.label(i), "VP Cello Solo · send 2")
+            self.assertIn("send 2 goes to 01a_WW MELODY DLY (-14.6 dB)", cr.describe(i))
+            self.assertEqual(cr.grouped(r["issues"])[0][1], "Sends to another section")
+
+    def test_what_is_left_alone_and_what_is_only_asked_about(self):
+        self.assertEqual(self.found("VP Vln", STR_DRY, STR_HALL, "10_ORCH RVB", "15b_ABLETON A SEND", None, "Big Verb"), {})
+        self.assertEqual(self.found("Piano", "06_PIANO ALL", "06a_PIANO HALL"), {})
+        self.assertEqual(self.found("Sketch Piano I", "00_2MIX", "06a_PIANO ROOM"), {})
+        self.assertEqual(self.found("Thing", "00_2MIX", "06a_PIANO ROOM"), {})
+        self.assertEqual(self.found("Vln", STR_DRY, WW_DLY, disabled=True), {})
+        self.assertIn("another section", self.found("Cello Arco", "07g_STR A DRY", "07h_STR B HALL")["07h_STR B HALL"])
+        self.assertTrue(self.found("Piano Pad", PAD, "06a_PIANO HALL")["06a_PIANO HALL"])
+        self.assertEqual(self.found("Mid Pad", PAD, STR_HALL), {STR_HALL: None})
+
+    def test_a_track_with_a_wrong_output_keeps_its_right_sends(self):
+        stem = {"track": "Vln", "groups": [PERC], "belongs": ["07"]}
+        self.assertEqual(self.found("Vln", PERC, STR_HALL, WW_DLY, stems=[stem]), {WW_DLY: None})
 
 
 if __name__ == "__main__":
