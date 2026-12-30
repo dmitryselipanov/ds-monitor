@@ -185,6 +185,10 @@ def suggest(issue: dict, template: dict, groups, history: dict | None = None) ->
                        if issue["says"] == "template" else "as in the film's other cues")
         else:
             out.update(choices=list(dict.fromkeys(good + mine)) or sections, why="pick its section")
+    elif kind == "send":
+        like = issue.get("like") if issue.get("like") in groups else None
+        out.update(why=f"set send {issue['slot']} by hand" + (f" to {like}" if like else ""),
+                   hand=f"send {issue['slot']}: " + (like or "fix by hand"))
     elif kind == "group":
         out.update(why=f"a group channel: set its output to {issue['belongs'][0]} by hand")
     elif kind == "same":
@@ -217,7 +221,7 @@ def fixes_for(issues: list[dict], template: dict, groups, history: dict | None =
         if i["kind"] == "same":
             s.update(fixable=False, now=None,
                      why="several tracks share this name: fix the wrong one by hand, or rename it")
-        elif i["kind"] == "group":
+        elif i["kind"] in ("group", "send"):
             s.update(fixable=False, now=None)
         elif i.get("copies", 1) > 1:
             s.update(fixable=False, now=None, why="several tracks share this name: fix the wrong one by hand")

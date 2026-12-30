@@ -179,6 +179,13 @@ only certain slips that put a track in the wrong stem or out of the mix bring up
 (straight to 00_2MIX is only listed: such tracks are exported on their own).
 Group channels are compared with the template's own outputs and are fixed by hand.
 
+**Sends** (2026-12-30, `track_sends.py`). 2m27's VP Cello Solo went to the right group, but two of its
+sends went to the woodwinds' delay and reverb. An active send into another family's section is now
+listed and brings up the window on opening; one into another section of the same family (07g → 07h) is
+only listed under "Check these". Sends that are off, Sketch tracks, and sends into 00_2MIX, 10_ORCH RVB,
+15b_ABLETON or an effect without a number are left alone. Sends are fixed by hand: Fix Outputs only
+changes outputs.
+
 **Picking a group** (2026-12-29): click a row's group (or **Group for ticked rows…**) and type a few
 letters from anywhere in its name ("pads low", "vln hall"); ↑ ↓ and Return, or a click, choose. The
 likely groups come first, then every group and FX channel of the project (`group_picker.py`).

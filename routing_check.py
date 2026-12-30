@@ -28,12 +28,13 @@ import cpr_routing as cr
 import folder_plan
 import routing_fix
 import stem_check
+import track_sends
 
 STORE = cr.TEMPLATE_CACHE.with_name("quiet-routing")     # one JSON file per cue project
 SETTLE_SECONDS = 10.0       # quiet time after the last write before a save is read
 TIMEOUT = 300
 TASKPOLICY = "/usr/sbin/taskpolicy"
-VERSION = 6                 # of the stored result: raise it when the check itself changes
+VERSION = 7                 # of the stored result: raise it when the check itself changes
 
 # A double, Cubase's name for a new audio track, or a recording named by its date. Such tracks
 # may well be leftovers, so their slips are listed under "Check these" and not ticked.
@@ -55,6 +56,8 @@ def mark_unsure(issues: list[dict], tracks: list[dict]) -> list[dict]:
             i["unsure"] = "Named like a demo or a reference"
         elif i["kind"] == "family" and stem_check.fam(i["groups"][0]) not in stem_check.PLAIN:
             i["unsure"] = "In the mix but in no section's stem: fine when it's exported on its own"
+        elif i.get("unsure"):
+            continue
         elif used and all(t.get("concealed") for t in used):
             i["unsure"] = "Hidden in the project"
     return issues
@@ -118,13 +121,15 @@ def run(project: Path, template: Path) -> dict:
     records = cr.routing_records(data)
     read = folder_plan.read(data)
     tracks = read["tracks"]
+    sends = track_sends.read_sends(data, tracks)
     history = routing_fix.cue_history(project)          # where these names go in the film's other cues
     stems = stem_check.template_stems(Path(template))
     groups_off = stem_check.group_issues(read, stem_check.group_outputs(data), stems["groups"])
     groups = list(cr.group_names(data).values())
     def listed(recs, everything):
-        found = stem_check.track_issues(read, stems["tracks"], history, everything) + groups_off
-        merged = stem_check.merge(cr.project_issues(recs, tmpl), found)
+        wrong = stem_check.track_issues(read, stems["tracks"], history, everything)
+        merged = stem_check.merge(cr.project_issues(recs, tmpl), wrong + groups_off)
+        merged += stem_check.send_issues(tracks, sends, wrong, everything)
         return mark_unsure([i for i in merged if matters(i, groups)], tracks)
     every = listed(records, True)
     issues = listed(folder_plan.used_records(tracks, records), False)

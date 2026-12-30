@@ -442,7 +442,7 @@ def _list_view(groups, w, fix_of=None, ctl=None, channels=()):
             sugg.setAutoresizingMask_(NSViewMinXMargin)
             doc.addSubview_(sugg)
             if not f or not f.get("fixable"):
-                sugg.setStringValue_("fix by hand")
+                sugg.setStringValue_((f or {}).get("hand") or "fix by hand")
                 sugg.setTextColor_(tertiary)
                 sugg.setToolTip_((f or {}).get("why") or "")
                 continue
